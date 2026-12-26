@@ -67,7 +67,7 @@ impl RuralSitePlacer<'_> {
             + (if is_wooded { 0.35 } else { 0.0 })
             + (if has_stream { 0.35 } else { 0.0 })
             + (if b_part.on_land_route[c as usize] == 1 { 0.25 } else { 0.0 })
-            + b_part.rng.next() * 0.2;
+            + b_part.rng.next_unit() * 0.2;
         self.buckets[RuralSiteKind::Smelter as usize].push(SiteCandidate { cell_id: c, score });
     }
 }

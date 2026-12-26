@@ -29,7 +29,7 @@ fn reach_nearest_center(riv: &LocalRiverRun, cx: f64, cy: f64) -> RiverReach {
         if l2 < 1e-4 {
             continue;
         }
-        let u = f64::max(0.0, f64::min(1.0, ((cx - a[0]) * rdx + (cy - a[1]) * rdy) / l2));
+        let u = crate::math::clamp_nan_hi(((cx - a[0]) * rdx + (cy - a[1]) * rdy) / l2, 0.0, 1.0);
         let px = a[0] + u * rdx;
         let py = a[1] + u * rdy;
         let d_sq = (px - cx) * (px - cx) + (py - cy) * (py - cy);
@@ -52,7 +52,7 @@ fn emit_riverbank_lotus_basins(part: &mut WallsAndWaterState, ctx: &CitySiteCont
     let nx = -best_uy;
     let ny = best_ux;
     let bank_off = riv.half_width_m + 48.0;
-    let basin_r = f64::max(24.0, f64::min(48.0, base_radius_m * 0.048));
+    let basin_r = crate::math::clamp_nan_hi(base_radius_m * 0.048, 24.0, 48.0);
     for side in [-1.0, 1.0] {
         for extra_along in [75.0, 145.0, -135.0] {
             let bx = best_pt[0] + nx * (bank_off + 14.0) * side + best_ux * (side * extra_along);
@@ -96,7 +96,7 @@ fn emit_fallback_tidal_pool(part: &mut WallsAndWaterState, ctx: &CitySiteContext
     if ctx.is_dry(px, py, 24.0) {
         part.push_water_area(
             CityWaterKind::TidalPool,
-            &regular_poly(8.0, f64::max(26.0, f64::min(52.0, base_radius_m * 0.06)), pool_ang, px, py),
+            &regular_poly(8.0, crate::math::clamp_nan_hi(base_radius_m * 0.06, 26.0, 52.0), pool_ang, px, py),
             10,
             None,
         );

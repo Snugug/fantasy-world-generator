@@ -6,6 +6,7 @@ use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::collections::BTreeMap;
@@ -42,11 +43,11 @@ pub fn record_road_economy(state: &mut WorldState, result: &RoadEconomyResult) {
 
 /// log1p(tonnes) / log1p(maxTonnes), clamped to 0..1; 0 when maxTonnes is 0.
 pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
-    if !(max_tonnes > 0.0) {
+    if max_tonnes <= 0.0 || max_tonnes.is_nan() {
         return 0.0;
     }
     let v = f64::ln_1p(f64::max(0.0, tonnes)) / f64::ln_1p(max_tonnes);
-    f64::min(1.0, f64::max(0.0, v))
+    crate::math::clamp_nan_lo(v, 0.0, 1.0)
 }
 
 /// `laneKey(mode, a, b)` as `(is sea, low, high)`.
@@ -134,17 +135,15 @@ pub struct RoadChain {
     pub pts: Vec<Point2D>,
 }
 
-/// Decomposes the road graph into chains between topological nodes and smooths each chain once.
-/// `class_of_edge` returns a comparable class (the TS builds a string; only equality is used).
-pub fn build_road_chains<C: PartialEq>(
-    state: &WorldState,
+/// The cells where chains of the road graph end: settlements, junctions, dead ends and changes
+/// of edge class.
+fn chain_end_nodes<C: PartialEq>(
     net: &LandNetwork,
     settlement_by_cell: &SettlementByCell,
     class_of_edge: impl Fn(&RoadEdgeKey) -> C,
-) -> FxHashMap<RoadEdgeKey, Rc<RoadChain>> {
-    let road_graph = &net.road_graph;
+) -> FxHashSet<usize> {
     let mut topo_nodes: FxHashSet<usize> = FxHashSet::default();
-    for (&cell, nbs) in road_graph.node_neighbors.iter() {
+    for (&cell, nbs) in net.road_graph.node_neighbors.iter() {
         if nbs.len() != 2 || settlement_by_cell.contains_key(&cell) {
             topo_nodes.insert(cell);
             continue;
@@ -156,8 +155,14 @@ pub fn build_road_chains<C: PartialEq>(
             topo_nodes.insert(cell);
         }
     }
+    topo_nodes
+}
 
-    let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
+/// The cells of every chain of the road graph between two of `topo_nodes`, walking out of each
+/// node (in cell order) along each of its edges (in neighbour order) not yet walked.
+fn chain_cell_runs(net: &LandNetwork, topo_nodes: &FxHashSet<usize>) -> Vec<Vec<usize>> {
+    let road_graph = &net.road_graph;
+    let mut runs: Vec<Vec<usize>> = Vec::new();
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut starts: Vec<usize> = topo_nodes.iter().copied().collect();
     starts.sort_unstable();
@@ -166,34 +171,48 @@ pub fn build_road_chains<C: PartialEq>(
             road_graph.node_neighbors.get(&start_node).map(|s| s.iter().copied().collect()).unwrap_or_default();
         nbs.sort_unstable();
         for first_step in nbs {
-            let fk = road_edge_key(start_node, first_step);
-            if visited.contains(&fk) {
+            if !visited.insert(road_edge_key(start_node, first_step)) {
                 continue;
             }
-            visited.insert(fk);
             let mut chain_cells = vec![start_node, first_step];
             let mut prev = start_node;
             let mut curr = first_step;
             while !topo_nodes.contains(&curr) {
                 let Some(cnbs) = road_graph.node_neighbors.get(&curr) else { break };
-                let mut next: Option<usize> = None;
-                for &cand in cnbs.iter() {
-                    if cand != prev && !visited.contains(&road_edge_key(curr, cand)) {
-                        next = Some(cand);
-                        break;
-                    }
-                }
+                let next = cnbs.iter().copied().find(|&cand| cand != prev && !visited.contains(&road_edge_key(curr, cand)));
                 let Some(next) = next else { break };
                 visited.insert(road_edge_key(curr, next));
                 chain_cells.push(next);
                 prev = curr;
                 curr = next;
             }
-            let pts = smooth_single_road_chain_coords(state, &chain_cells, settlement_by_cell);
-            let chain = Rc::new(RoadChain { u: start_node, v: chain_cells[chain_cells.len() - 1], cells: chain_cells, pts });
-            for i in 0..chain.cells.len() - 1 {
-                chain_by_edge.insert(road_edge_key(chain.cells[i], chain.cells[i + 1]), chain.clone());
-            }
+            runs.push(chain_cells);
+        }
+    }
+    runs
+}
+
+/// Decomposes the road graph into chains between topological nodes and smooths each chain once.
+/// `class_of_edge` returns a comparable class (the TS builds a string; only equality is used).
+///
+/// A chain's smoothed line depends on its own cells alone, so the chains are smoothed in parallel.
+pub fn build_road_chains<C: PartialEq>(
+    state: &WorldState,
+    net: &LandNetwork,
+    settlement_by_cell: &SettlementByCell,
+    class_of_edge: impl Fn(&RoadEdgeKey) -> C,
+) -> FxHashMap<RoadEdgeKey, Rc<RoadChain>> {
+    let topo_nodes = chain_end_nodes(net, settlement_by_cell, class_of_edge);
+    let runs = chain_cell_runs(net, &topo_nodes);
+    let smoothed: Vec<Vec<Point2D>> = runs
+        .par_iter()
+        .map_init(crate::memo::MemoScope::enter, |_memo, cells| smooth_single_road_chain_coords(state, cells, settlement_by_cell))
+        .collect();
+    let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
+    for (cells, pts) in runs.into_iter().zip(smoothed) {
+        let chain = Rc::new(RoadChain { u: cells[0], v: cells[cells.len() - 1], cells, pts });
+        for i in 0..chain.cells.len() - 1 {
+            chain_by_edge.insert(road_edge_key(chain.cells[i], chain.cells[i + 1]), chain.clone());
         }
     }
     chain_by_edge

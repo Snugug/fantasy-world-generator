@@ -2,7 +2,7 @@
 //! anchors (rail station, transit hubs, waterfront, central plaza) or street-side search,
 //! reserves ground occupancy, and emits the `CityLandmarkFeature`.
 
-use super::build_landmark_parts::{build_landmark_parts, parts_bounds_meters};
+use super::build_landmark_parts::{build_landmark_parts, parts_bounds_meters, LandmarkStyle, LandmarkSpot};
 use super::place_city_landmarks::LandmarkPlacer;
 use super::rail_station_building::{rail_station_building, RailStationBuildingSite};
 use super::street_segment_index::{scale_size_meters, PendingInstitution};
@@ -46,13 +46,11 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             it.rail_mode = sb.mode;
             it.pos = Some(sb.center);
             it.angle = sb.angle_rad;
-        } else if it.item.kind == InstitutionKind::Skyport && ctx.transit_hubs.skyport_hub_meters.is_some() {
-            let h = ctx.transit_hubs.skyport_hub_meters.unwrap();
+        } else if let (InstitutionKind::Skyport, Some(h)) = (it.item.kind, ctx.transit_hubs.skyport_hub_meters) {
             let p = [h[0], h[1]];
             it.pos = Some(p);
             it.angle = f64::atan2(p[1] - center[1], p[0] - center[0]);
-        } else if it.item.kind == InstitutionKind::TeleportationCircle && ctx.transit_hubs.teleport_hub_meters.is_some() {
-            let h = ctx.transit_hubs.teleport_hub_meters.unwrap();
+        } else if let (InstitutionKind::TeleportationCircle, Some(h)) = (it.item.kind, ctx.transit_hubs.teleport_hub_meters) {
             it.pos = Some([h[0], h[1]]);
             it.angle = ctx.primary_axis_rad;
         } else if it.item.kind == InstitutionKind::Harbor || it.item.kind == InstitutionKind::NavalYard {
@@ -111,16 +109,9 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
         let pos = it.pos.expect("placed landmark");
         self.reserve_landmark_ground(it, pos);
         let parts = build_landmark_parts(
-            it.item.kind,
-            it.item.scale,
-            ctx,
-            pos[0],
-            pos[1],
-            it.angle,
-            it.rail_mode,
-            Some(&mut self.street_index),
-            Some(it.lm_style),
-            Some(it.lm_spec),
+            it.item.kind, it.item.scale, ctx, LandmarkSpot { cx: pos[0], cy: pos[1], angle_rad: it.angle },
+            it.rail_mode, Some(&mut self.street_index),
+            LandmarkStyle { style_override: Some(it.lm_style), style_spec_override: Some(it.lm_spec) },
         );
         let bounds_meters = parts_bounds_meters(&parts);
         let localized_label = resolve_institution_label(it.item.kind, it.lm_style, it.item.scale);

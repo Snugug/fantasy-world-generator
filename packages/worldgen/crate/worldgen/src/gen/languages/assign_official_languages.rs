@@ -54,17 +54,19 @@ pub fn resolve_living_language_id(
     fallback_living_id
 }
 
-fn resolve_religion_liturgical_language(
-    r: &crate::core::Religion,
-    languages: &[Language],
-    lang_by_id: &BTreeMap<u32, usize>,
-    cultures: &[crate::core::Culture],
-    culture_by_id: &BTreeMap<u32, usize>,
-    settlements: &[Settlement],
-    settlement_by_id: &BTreeMap<u32, usize>,
-    cells: &crate::core::WorldCells,
-    fallback_lang_id: u32,
-) -> u32 {
+/// The world's languages, cultures and settlements with their indices by id, and its cells.
+struct SacredLanguageSources<'a> {
+    languages: &'a [Language],
+    lang_by_id: &'a BTreeMap<u32, usize>,
+    cultures: &'a [crate::core::Culture],
+    culture_by_id: &'a BTreeMap<u32, usize>,
+    settlements: &'a [Settlement],
+    settlement_by_id: &'a BTreeMap<u32, usize>,
+    cells: &'a crate::core::WorldCells,
+}
+
+fn resolve_religion_liturgical_language(r: &crate::core::Religion, src: &SacredLanguageSources<'_>, fallback_lang_id: u32) -> u32 {
+    let SacredLanguageSources { languages, lang_by_id, cultures, culture_by_id, settlements, settlement_by_id, cells } = *src;
     let hearth = settlement_by_id.get(&r.center_settlement_id).map(|&i| &settlements[i]);
     let origin_culture = hearth
         .and_then(|h| culture_by_id.get(&h.culture_id))
@@ -123,25 +125,21 @@ pub fn assign_liturgical_languages(state: &mut WorldState) {
     let culture_by_id: BTreeMap<u32, usize> = state.cultures.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     let settlement_by_id: BTreeMap<u32, usize> = state.settlements.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
     let fallback_lang_id = languages[0].id;
-    let cultures = &state.cultures;
-    let settlements = &state.settlements;
-    let cells = &state.cells;
+    let src = SacredLanguageSources {
+        languages,
+        lang_by_id: &lang_by_id,
+        cultures: &state.cultures,
+        culture_by_id: &culture_by_id,
+        settlements: &state.settlements,
+        settlement_by_id: &settlement_by_id,
+        cells: &state.cells,
+    };
 
     for r in state.religions.iter_mut() {
         if r.pinned && r.liturgical_language_id.is_some_and(|l| lang_by_id.contains_key(&l)) {
             continue;
         }
-        let lid = resolve_religion_liturgical_language(
-            r,
-            languages,
-            &lang_by_id,
-            cultures,
-            &culture_by_id,
-            settlements,
-            &settlement_by_id,
-            cells,
-            fallback_lang_id,
-        );
+        let lid = resolve_religion_liturgical_language(r, &src, fallback_lang_id);
         r.liturgical_language_id = Some(lid);
     }
 }
@@ -196,7 +194,7 @@ fn select_polity_official_languages(
 
     let is_decentralized =
         matches!(p.regime, PolityRegime::Republic | PolityRegime::Confederation | PolityRegime::Oligarchy);
-    if is_decentralized && top.1 >= 0.72 && rng.next() < 0.25 {
+    if is_decentralized && top.1 >= 0.72 && rng.next_unit() < 0.25 {
         return Vec::new();
     }
 
@@ -214,7 +212,7 @@ fn select_polity_official_languages(
         }
     }
 
-    if (p.regime == PolityRegime::Theocracy || p.regime == PolityRegime::Magocracy) && rng.next() < 0.45 {
+    if (p.regime == PolityRegime::Theocracy || p.regime == PolityRegime::Magocracy) && rng.next_unit() < 0.45 {
         let state_rel_id = p.official_religion_ids.first().copied().or(p.state_religion_id);
         let state_rel = state_rel_id.and_then(|id| rel_by_id.get(&id)).map(|&i| &religions[i]);
         let rel_lit = state_rel

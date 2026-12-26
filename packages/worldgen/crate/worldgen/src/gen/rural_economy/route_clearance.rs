@@ -2,10 +2,12 @@
 //! (`Watermill`, `Saltworks`, `TanneryDyeworks`, `Farmstead`, etc.) is bisected by a passing
 //! highway, railway, or 3-way road junction.
 
+use super::river_bank_snapper::ReachBoxes;
 use crate::core::{LandRouteSurface, Route, RouteMedium, RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land::{is_on_rendered_dry_land, near_any_waterfall};
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 use std::f64::consts::PI;
 
 const GRID_RES: usize = 128;
@@ -30,6 +32,8 @@ pub struct RouteClearanceIndex {
     buckets: Vec<Vec<usize>>,
     junctions: Vec<[f64; 2]>,
     junc_buckets: Vec<Vec<usize>>,
+    /// Stretch boxes of the world's river centerlines, built on the first river-bank snap.
+    reach_boxes: OnceCell<ReachBoxes>,
 }
 
 /// Minimum center-to-road-edge clearance radius protecting each site kind's primary compound.
@@ -60,6 +64,7 @@ impl RouteClearanceIndex {
             buckets: vec![Vec::new(); GRID_RES * GRID_RES],
             junctions: Vec::new(),
             junc_buckets: vec![Vec::new(); GRID_RES * GRID_RES],
+            reach_boxes: OnceCell::new(),
         };
         let mut node_deg: FxHashMap<(i32, i32), (u16, f64, f64)> = FxHashMap::default();
 
@@ -79,6 +84,11 @@ impl RouteClearanceIndex {
             }
         }
         index
+    }
+
+    /// The stretch boxes of `state`'s river centerlines (the world this index was built for).
+    pub(super) fn reach_boxes(&self, state: &WorldState) -> &ReachBoxes {
+        self.reach_boxes.get_or_init(|| ReachBoxes::of(state))
     }
 
     /// Indexes a trunk road or railway: its segments into the grid, its vertices into `node_deg`
@@ -301,6 +311,7 @@ impl RouteClearanceIndex {
     /// - `Watermill` / `TanneryDyeworks`: snaps to exact flowing riverbank (`+y` riverward, dry, road-clear)
     /// - `Saltworks`: snaps to ocean coast or `SaltwaterLake` (`+y` seaward/lakeward, dry, road-clear)
     /// - All other 10 kinds: ensures rendered dry land, river/waterfall clearance, and road/junction setback
+    ///
     /// Always re-binds `cell_id` to the nearest dry Voronoi cell after snapping/offsetting!
     pub fn resolve_rural_site_coords(
         &self,
@@ -309,10 +320,10 @@ impl RouteClearanceIndex {
         lon: f64,
         lat: f64,
         hint_cell: u32,
-    ) -> Option<(u32, f64, f64, Option<f64>, bool, Option<bool>)> {
+    ) -> Option<super::snap_waterfront::ResolvedSiteCoords> {
         use super::snap_shoreline::{find_nearest_dry_cell, is_near_real_river, snap_saltworks_to_shoreline};
-        use super::snap_waterfront::snap_to_flowing_river_bank;
-        let (final_lon, final_lat, orient, on_river, on_coast_opt) = match kind {
+        use super::snap_waterfront::{snap_to_flowing_river_bank, ResolvedSiteCoords};
+        let (lon, lat, waterfront_orient, on_river, on_coast) = match kind {
             RuralSiteKind::Watermill => {
                 let s = snap_to_flowing_river_bank(state, self, lon, lat, 12_000.0, true)?;
                 (s.lon, s.lat, Some(s.orientation_rad), true, Some(false))
@@ -332,7 +343,7 @@ impl RouteClearanceIndex {
                 (dx, dy, None, near_riv, None)
             }
         };
-        let bound_cell = find_nearest_dry_cell(state, final_lon, final_lat, hint_cell);
-        Some((bound_cell, final_lon, final_lat, orient, on_river, on_coast_opt))
+        let cell = find_nearest_dry_cell(state, lon, lat, hint_cell);
+        Some(ResolvedSiteCoords { cell, lon, lat, waterfront_orient, on_river, on_coast })
     }
 }

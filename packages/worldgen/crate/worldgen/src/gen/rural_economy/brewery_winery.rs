@@ -31,7 +31,7 @@ pub fn describe_rural_site_brewery_winery(args: &DescribeRuralSiteArgs) -> SiteD
             suffixes: &["Chicha Brewery"],
         };
     }
-    let is_cider = temp_c >= 4.0 && temp_c < 15.0 && roll < 0.45;
+    let is_cider = (4.0..15.0).contains(&temp_c) && roll < 0.45;
     if is_cider {
         return SiteDescriptor {
             specialty: "Pressed Cider",

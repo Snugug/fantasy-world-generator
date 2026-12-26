@@ -89,7 +89,7 @@ impl CutLineState<'_, '_> {
             for i in 0..t.pts.len().saturating_sub(1) {
                 let a = t.pts[i];
                 let b = t.pts[i + 1];
-                let Some(hit) = segment_intersection(p[0], p[1], q[0], q[1], a[0], a[1], b[0], b[1]) else { continue };
+                let Some(hit) = segment_intersection(p, q, a, b) else { continue };
                 let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                 hits.push(RailHit { at: [hit.x, hit.y], dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
             }

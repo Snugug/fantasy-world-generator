@@ -1,6 +1,6 @@
 //! Exact floating-point quantized-zoom (`z_q = floor(zoom)`) world-pixel label layout cache
-//! (`LabelCullGrid`), per-layer world symbol bucketing, and compact visible-symbol picking
-//! snapshots (`DrawnSymbolBox`).
+//! (`LabelCullGrid`), per-layer world symbol bucketing, the compact visible-symbol picking
+//! snapshot, and the streamed label index buffers.
 
 use fmg_worldgen::bakeoff_world_gpu::{
     point_layer_rank, settlement_zoom_scale, solve_world_label_layout, BoxHashGrid, GpuLabelRecord,
@@ -14,7 +14,7 @@ use super::gl_helpers::u32_slice_as_bytes;
 use super::label_layout::{cache_key_for, drawn_symbol_box_off, LayoutCacheKey};
 
 pub use super::label_layout::{
-    label_screen_box, label_zoom_scale, label_zoom_visible, world_symbol_bucket, DrawnSymbolBox,
+    label_screen_box, label_zoom_scale, label_zoom_visible, world_symbol_bucket,
     DRAWN_SYMBOL_STRIDE, WORLD_SYMBOL_LAYER_COUNT,
 };
 
@@ -28,13 +28,13 @@ pub struct LabelCullGrid {
     world_ran_this_frame: bool,
     pending_seed_world: bool,
     micro_grid: BoxHashGrid,
-    drawn_symbols: Vec<DrawnSymbolBox>,
+    drawn_symbols: Vec<f32>,
 }
 
 impl LabelCullGrid {
     /// Resets the per-frame micro-label collision grid while preserving the quantized-zoom world
     /// layout cache across pan & fractional-zoom frames.
-    pub fn reset(&mut self, _viewport_w: f64, _viewport_h: f64) {
+    pub fn reset(&mut self) {
         self.micro_grid.clear();
         self.pending_seed_world = self.world_ran_this_frame;
     }
@@ -57,53 +57,21 @@ impl LabelCullGrid {
         self.pending_seed_world = false;
     }
 
+    /// All surviving drawn symbols, `DRAWN_SYMBOL_STRIDE` `f32` each:
+    /// `[left, top, right, bottom, ax, ay, lon, lat, cat, layer_id, entity_id, symbol_kind]`.
     #[inline]
-    pub fn drawn_symbols(&self) -> &[DrawnSymbolBox] {
+    pub fn drawn_symbols_packed(&self) -> &[f32] {
         &self.drawn_symbols
-    }
-
-    /// Packs all surviving drawn symbols as `[left, top, right, bottom, ax, ay, lon, lat, cat, layer_id, entity_id, symbol_kind]` (12 `f32`/entry).
-    pub fn pack_drawn_symbols_f32(&self) -> Vec<f32> {
-        let mut out = Vec::with_capacity(self.drawn_symbols.len() * DRAWN_SYMBOL_STRIDE);
-        for s in &self.drawn_symbols {
-            out.extend_from_slice(&[
-                s.left_css, s.top_css, s.right_css, s.bottom_css,
-                s.anchor_x_css, s.anchor_y_css, s.lon, s.lat,
-                s.category as f32, s.layer_id as f32, s.entity_id as f32, s.symbol_kind as f32,
-            ]);
-        }
-        out
-    }
-
-    /// Exact floating-point AABB occupancy test on `micro_grid` (rejects off-viewport rects).
-    pub fn try_claim(&mut self, rect: [f64; 4], viewport_w: f64, viewport_h: f64) -> bool {
-        let [x0, y0, x1, y1] = rect;
-        if x1 < 0.0 || x0 > viewport_w || y1 < 0.0 || y0 > viewport_h {
-            return false;
-        }
-        if self.micro_grid.collides(rect) {
-            return false;
-        }
-        self.micro_grid.insert(rect);
-        true
     }
 
     fn record_drawn(&mut self, rec: &GpuLabelRecord, rect: [f64; 4], sx: f64, sy: f64) {
         let [lon, lat] = mercator_to_lon_lat(f64::from(rec.anchor_nx), f64::from(rec.anchor_ny));
-        self.drawn_symbols.push(DrawnSymbolBox {
-            left_css: rect[0] as f32,
-            top_css: rect[1] as f32,
-            right_css: rect[2] as f32,
-            bottom_css: rect[3] as f32,
-            anchor_x_css: sx as f32,
-            anchor_y_css: sy as f32,
-            lon: lon as f32,
-            lat: lat as f32,
-            category: rec.category,
-            layer_id: rec.layer_id,
-            entity_id: rec.entity_id,
-            symbol_kind: rec.symbol_kind,
-        });
+        let packed: [f32; DRAWN_SYMBOL_STRIDE] = [
+            rect[0] as f32, rect[1] as f32, rect[2] as f32, rect[3] as f32,
+            sx as f32, sy as f32, lon as f32, lat as f32,
+            rec.category as f32, rec.layer_id as f32, rec.entity_id as f32, rec.symbol_kind as f32,
+        ];
+        self.drawn_symbols.extend_from_slice(&packed);
     }
 
     /// Exact world-pixel collision at quantized integer zoom `z_q = floor(cam.zoom)` for city
@@ -239,15 +207,47 @@ impl LabelCullGrid {
     }
 }
 
-/// Uploads a compact visible glyph index slice into a streaming `ELEMENT_ARRAY_BUFFER`.
-pub fn upload_visible_label_indices(gl: &GL, ebo: &WebGlBuffer, indices: &[u32]) {
-    if indices.is_empty() {
-        return;
+/// The visible-glyph indices last streamed into one label `ELEMENT_ARRAY_BUFFER`, so a frame
+/// whose surviving labels did not change (a still camera) uploads nothing.
+#[derive(Default)]
+pub struct LabelIndexStream {
+    ebo_tag: u64,
+    uploaded: Vec<u32>,
+}
+
+impl LabelIndexStream {
+    /// Streams `indices` into `ebo` (identified by its nonzero `ebo_tag`) unless the buffer
+    /// already holds them. An empty slice draws nothing, so the buffer is left as it is.
+    pub fn upload(&mut self, gl: &GL, ebo: &WebGlBuffer, ebo_tag: u64, indices: &[u32]) {
+        if !self.needs_upload(ebo_tag, indices) {
+            return;
+        }
+        // The element-array binding belongs to the bound VAO; unbind so none is re-pointed.
+        gl.bind_vertex_array(None);
+        gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(ebo));
+        gl.buffer_data_with_u8_array(
+            GL::ELEMENT_ARRAY_BUFFER,
+            u32_slice_as_bytes(indices),
+            GL::STREAM_DRAW,
+        );
     }
-    gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(ebo));
-    gl.buffer_data_with_u8_array(
-        GL::ELEMENT_ARRAY_BUFFER,
-        u32_slice_as_bytes(indices),
-        GL::STREAM_DRAW,
-    );
+
+    /// Decides whether `indices` must be sent to the buffer tagged `ebo_tag`, and records them
+    /// as the buffer's contents when they must.
+    pub fn needs_upload(&mut self, ebo_tag: u64, indices: &[u32]) -> bool {
+        if indices.is_empty() || (self.ebo_tag == ebo_tag && self.uploaded == indices) {
+            return false;
+        }
+        self.ebo_tag = ebo_tag;
+        self.uploaded.clear();
+        self.uploaded.extend_from_slice(indices);
+        true
+    }
+}
+
+/// The two streamed label index buffers: world labels, and the one shared by all city labels.
+#[derive(Default)]
+pub struct LabelIndexStreams {
+    pub world: LabelIndexStream,
+    pub city: LabelIndexStream,
 }

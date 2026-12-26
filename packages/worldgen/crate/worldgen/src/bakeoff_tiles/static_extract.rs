@@ -91,13 +91,18 @@ pub fn extract_static_lines_indexed(
     z: u32,
     x: u32,
     y: u32,
-    coast_sink: &mut LineSink<'_>,
-    border_sink: &mut LineSink<'_>,
-    frame_sink: &mut LineSink<'_>,
+    sinks: StaticLineSinks<'_, '_>,
 ) {
-    compile_static_line_vec!(&static_cache.coastlines, &grids.coastlines, z, x, y, coast_sink);
-    compile_static_line_vec!(&static_cache.borders, &grids.borders, z, x, y, border_sink);
-    compile_static_line_vec!(&static_cache.map_frame, &grids.map_frame, z, x, y, frame_sink);
+    compile_static_line_vec!(&static_cache.coastlines, &grids.coastlines, z, x, y, sinks.coast);
+    compile_static_line_vec!(&static_cache.borders, &grids.borders, z, x, y, sinks.border);
+    compile_static_line_vec!(&static_cache.map_frame, &grids.map_frame, z, x, y, sinks.frame);
+}
+
+/// Where a tile's coastlines, borders and map frame are written.
+pub struct StaticLineSinks<'a, 'm> {
+    pub coast: &'a mut LineSink<'m>,
+    pub border: &'a mut LineSink<'m>,
+    pub frame: &'a mut LineSink<'m>,
 }
 
 #[inline]

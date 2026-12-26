@@ -14,8 +14,7 @@ use crate::bakeoff_runtime::TileKey;
 
 use super::programs::{ProgramBank, ProgramId, TERRAIN_RTT_UBO_BINDING};
 pub use super::terrain_rtt_pack::{
-    data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
-    DATA_TEX_SHIFT, DATA_TEX_WIDTH,
+    data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_WIDTH,
 };
 use super::terrain_rtt_pack::{
     build_base_rtt_uniforms, pack_pos_elev_rgba, pack_relief_rgba, pack_u32_grid_tables,
@@ -23,13 +22,11 @@ use super::terrain_rtt_pack::{
 };
 
 pub const TERRAIN_TILE_SIDE: i32 = 260;
-pub const TERRAIN_TILE_R32F_BYTES: u64 = (TERRAIN_TILE_SIDE as u64) * (TERRAIN_TILE_SIDE as u64) * 4;
 
 /// Cached GPU-resident `260×260` `R32F` terrain elevation tile texture.
 pub struct TerrainTileTex {
     pub tex: WebGlTexture,
     pub tag: u64,
-    pub gpu_bytes: u64,
 }
 
 impl TerrainTileTex {
@@ -48,19 +45,18 @@ pub struct TerrainRttGpu {
     rtt_fbo: WebGlFramebuffer,
     rtt_ubo: WebGlBuffer,
     base_uniforms: TerrainRttUniforms,
-    pub table_gpu_bytes: u64,
 }
 
 impl TerrainRttGpu {
     pub fn upload(gl: &GL, tables: &WorldTerrainGpuTables) -> Result<Self, String> {
         let pos_elev = pack_pos_elev_rgba(tables);
-        let (cell_pos_elev_tex, b0) = upload_rgba32f_data_tex(gl, &pos_elev)?;
-        let (cell_ground_tex, b1) = upload_rgba32f_data_tex(gl, &tables.cell_ground)?;
-        let (cand_ids_tex, b2) = upload_r32ui_data_tex(gl, &tables.ground_cand_ids)?;
+        let cell_pos_elev_tex = upload_rgba32f_data_tex(gl, &pos_elev)?;
+        let cell_ground_tex = upload_rgba32f_data_tex(gl, &tables.cell_ground)?;
+        let cand_ids_tex = upload_r32ui_data_tex(gl, &tables.ground_cand_ids)?;
         let (grid_buf, bases0, bases1, esc_bases, land_mode_base) = pack_u32_grid_tables(tables);
-        let (grid_data_tex, b3) = upload_r32ui_data_tex(gl, &grid_buf)?;
+        let grid_data_tex = upload_r32ui_data_tex(gl, &grid_buf)?;
         let (relief_buf, esc_hdr_v4_base, esc_prof_v4_base) = pack_relief_rgba(tables);
-        let (relief_tex, b4) = upload_rgba32f_data_tex(gl, &relief_buf)?;
+        let relief_tex = upload_rgba32f_data_tex(gl, &relief_buf)?;
         gl.bind_texture(GL::TEXTURE_2D, None);
 
         let rtt_fbo = gl.create_framebuffer().ok_or("create_framebuffer (terrain RTT) failed")?;
@@ -87,7 +83,6 @@ impl TerrainRttGpu {
             rtt_fbo,
             rtt_ubo,
             base_uniforms,
-            table_gpu_bytes: b0 + b1 + b2 + b3 + b4 + std::mem::size_of::<TerrainRttUniforms>() as u64,
         })
     }
 
@@ -130,7 +125,7 @@ impl TerrainRttGpu {
         gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.rtt_ubo));
         gl.buffer_sub_data_with_i32_and_u8_array(GL::UNIFORM_BUFFER, 0, u.as_bytes());
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
-        Ok(TerrainTileTex { tex, tag, gpu_bytes: TERRAIN_TILE_R32F_BYTES })
+        Ok(TerrainTileTex { tex, tag })
     }
 
     pub fn end_rtt_batch(&self, gl: &GL) {
@@ -168,7 +163,7 @@ fn alloc_terrain_r32f_tex(gl: &GL, float_linear: bool) -> Result<WebGlTexture, S
 pub fn compute_terrain_tile_elev_cpu(world: &LoadedWorld, key: TileKey) -> Result<Vec<f32>, String> {
     let tc = world.terrain_tile_cache().ok_or("terrain_tile_cache not initialized")?;
     let rgba = build_terrain_field_tile(&world.state, tc, key.z, key.x, key.y);
-    Ok(rgba.chunks_exact(4).map(|c| c[0]).collect())
+    Ok(rgba.as_chunks::<4>().0.iter().map(|c| c[0]).collect())
 }
 
 /// Uploads a CPU-computed `260×260` `f32` elevation plane into an immutable `R32F` texture.
@@ -189,17 +184,5 @@ pub fn upload_terrain_tile_elev(
     )
     .map_err(|e| format!("texSubImage2D terrain fallback failed: {e:?}"))?;
     gl.bind_texture(GL::TEXTURE_2D, None);
-    Ok(TerrainTileTex { tex, tag, gpu_bytes: TERRAIN_TILE_R32F_BYTES })
-}
-
-/// Graceful CPU fallback when `EXT_color_buffer_float` is absent or running on software WebGL2.
-pub fn rasterize_tile_cpu_fallback(
-    gl: &GL,
-    world: &LoadedWorld,
-    key: TileKey,
-    float_linear: bool,
-    tag: u64,
-) -> Result<TerrainTileTex, String> {
-    let elev = compute_terrain_tile_elev_cpu(world, key)?;
-    upload_terrain_tile_elev(gl, &elev, float_linear, tag)
+    Ok(TerrainTileTex { tex, tag })
 }

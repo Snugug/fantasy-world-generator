@@ -118,6 +118,9 @@ impl SiteBuild<'_> {
         let street_axis_style = self.palimpsest.street_style();
         let street_axis_spec = self.palimpsest.street_style_spec();
         let mut primary_axis_rad = self.contour_angle_rad;
+        // Seafaring styles lay their streets along the shore.
+        let faces_the_water =
+            street_axis_style == ArchitecturalStyle::NorseScandinavian || street_axis_style == ArchitecturalStyle::Polynesian;
         if street_axis_spec.tile_anchor.snap_axes_to_incoming_routes && !self.bearings.land.is_empty() {
             primary_axis_rad = self.bearings.land[0];
         } else if street_axis_style == ArchitecturalStyle::EastAsian
@@ -125,15 +128,10 @@ impl SiteBuild<'_> {
             || street_axis_style == ArchitecturalStyle::CentralMexican
         {
             primary_axis_rad = 0.0; // cardinal / astronomical axis
-        } else if self.harbor_waterfront.is_some()
-            && (street_axis_style == ArchitecturalStyle::NorseScandinavian || street_axis_style == ArchitecturalStyle::Polynesian)
-        {
-            let hw = self.harbor_waterfront.as_ref().unwrap();
+        } else if let (Some(hw), true) = (self.harbor_waterfront.as_ref(), faces_the_water) {
             primary_axis_rad = f64::atan2(hw.water_normal[1], hw.water_normal[0]) + PI * 0.5;
-        } else if self.water_bearing_rad.is_some()
-            && (street_axis_style == ArchitecturalStyle::NorseScandinavian || street_axis_style == ArchitecturalStyle::Polynesian)
-        {
-            primary_axis_rad = self.water_bearing_rad.unwrap() + PI * 0.5;
+        } else if let (Some(water_bearing_rad), true) = (self.water_bearing_rad, faces_the_water) {
+            primary_axis_rad = water_bearing_rad + PI * 0.5;
         }
         self.primary_axis_rad = primary_axis_rad;
     }

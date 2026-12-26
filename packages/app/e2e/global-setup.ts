@@ -45,18 +45,14 @@ async function waitForIdbWarm(page: import('@playwright/test').Page): Promise<vo
             };
           };
         });
-      const [worlds, atlases] = await Promise.all([
-        countStore('fantasy-maps-world-cache', 'worlds'),
-        countStore('fantasy-maps-glyph-atlas-cache', 'atlases'),
-      ]);
-      return { worlds, atlases };
+      return { worlds: await countStore('fantasy-maps-world-cache', 'worlds') };
     });
-    if (counts.worlds >= 1 && counts.atlases >= 1) return;
-    seen = `${counts.worlds} worlds, ${counts.atlases} atlases`;
+    if (counts.worlds >= 1) return;
+    seen = `${counts.worlds} worlds`;
     await page.waitForTimeout(200);
   }
   throw new Error(
-    `Timed out waiting for IndexedDB world/atlas caches to flush (need 1 world, 1 atlas; saw ${seen})`,
+    `Timed out waiting for the IndexedDB world cache to flush (need 1 world; saw ${seen})`,
   );
 }
 

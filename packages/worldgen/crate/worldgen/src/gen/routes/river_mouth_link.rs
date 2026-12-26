@@ -2,7 +2,7 @@
 
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates_with_tangent;
 use super::emit_sea_route::RoutesEmitSeaRoute;
-use super::find_sea_path::find_sea_path;
+use super::find_sea_path::{find_sea_path, OceanCellOverrides, SeaEnds};
 use super::land_clearance_at::DEG_TO_RAD;
 use super::river_mouth_exit::RiverMouthExit;
 use super::river_mouth_seam::smooth_mouth_seam;
@@ -73,14 +73,12 @@ impl MouthToHarborLeg<'_> {
         virtual_mouth.lon = mouth_exit.mouth_sea_pt[0];
         virtual_mouth.lat = mouth_exit.mouth_sea_pt[1];
         let Some(sea_leg) = find_sea_path(
-            state,
-            &virtual_mouth,
-            mouth_port,
-            &part.existing_sea_edges,
-            self.d_sea.max(5_000.0) * 4.5,
-            Some(&mut part.route_scratch),
-            Some(&[mouth_exit.mouth_ocean_cell]),
-            Some(&port_harbor.ocean_cells),
+            state, SeaEnds { from_settlement: &virtual_mouth, to_settlement: mouth_port }, &part.existing_sea_edges,
+            self.d_sea.max(5_000.0) * 4.5, Some(&mut part.route_scratch),
+            OceanCellOverrides {
+                start_oceans_override: Some(&[mouth_exit.mouth_ocean_cell]),
+                goal_oceans_override: Some(&port_harbor.ocean_cells),
+            },
             Some(&mut part.harbor_cache),
         ) else {
             return false;
@@ -89,13 +87,8 @@ impl MouthToHarborLeg<'_> {
             return false;
         }
         let sea_coords = build_safe_sea_coordinates_with_tangent(
-            state,
-            &sea_leg.ocean_path,
-            &virtual_mouth,
-            mouth_port,
-            Some(mouth_exit.mouth_sea_pt),
-            Some(port_harbor.sea_pt),
-            Some(&mut part.harbor_cache),
+            state, &sea_leg.ocean_path, SeaEnds { from_settlement: &virtual_mouth, to_settlement: mouth_port },
+            Some(mouth_exit.mouth_sea_pt), Some(port_harbor.sea_pt), Some(&mut part.harbor_cache),
             Some(mouth_exit.exit_dir),
         );
         let mut k = 0usize;
@@ -113,18 +106,25 @@ impl MouthToHarborLeg<'_> {
     }
 }
 
+/// Where a river route leaves its river for the sea: the river, the vertex the route docks at,
+/// and the river's way out of its mouth.
+pub struct MouthDock<'a> {
+    pub river: &'a River,
+    pub dock_vi: usize,
+    pub exit: &'a RiverMouthExit,
+}
+
 /// Appends a continuous, gap-free estuary-to-sea connector from a river route ending at `dock_vi`
 /// (on `mouth_rv`) through `mouth_exit.river_end_idx -> mouth_exit.mouth_sea_pt -> harbor.sea_pt`.
 pub fn append_mouth_to_harbor_connector<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,
-    mouth_rv: &River,
-    dock_vi: usize,
-    mouth_exit: &RiverMouthExit,
+    dock: MouthDock<'_>,
     mouth_port: &'s Settlement,
     port_harbor: &ResolvedHarbor,
     coords: &mut Vec<f32>,
 ) {
+    let MouthDock { river: mouth_rv, dock_vi, exit: mouth_exit } = dock;
     let r = state.meta.planet_radius_meters;
     let end_vi = mouth_exit.river_end_idx.min((mouth_rv.coordinates.len() / 2).saturating_sub(1));
     if dock_vi < end_vi {

@@ -181,7 +181,7 @@ fn spread_substrate(state: &mut WorldState, inp: &PrecursorInputs<'_>, origin: u
         let cells = &mut state.cells;
         if dry_land_mask[curr] == 1 && (cells.pinned_mask[curr] & PIN_CULTURE) == 0 {
             let norm = f64::min(1.0, key / f64::max(1.0, max_cost));
-            let strength = f64::max(36.0, f64::min(255.0, (255.0 * f64::exp(-1.85 * norm * norm)).round()));
+            let strength = (255.0 * f64::exp(-1.85 * norm * norm)).round().clamp(36.0, 255.0);
             if strength > cells.substrate_strength[curr] as f64 {
                 cells.substrate_culture_id[curr] = precursor_id as u16;
                 cells.substrate_strength[curr] = strength as i64 as u8;

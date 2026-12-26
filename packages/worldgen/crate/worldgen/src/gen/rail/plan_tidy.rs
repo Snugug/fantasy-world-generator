@@ -177,10 +177,9 @@ impl<'a> Plan<'a> {
             }
             // Not to a station a seat's second-pass line or barred main/bulk line was barred from.
             let xs = self.world.settlement_by_cell[&x];
-            let banned = &self.args.late_banned;
-            if banned.contains(&LateBan::To(t_s.id, xs.id))
-                || banned.contains(&LateBan::To(xs.id, t_s.id))
-                || self.args.crowding_lines.contains(&pair_key_of(t_s.id, xs.id))
+            if self.args.late_ban(LateBan::To(t_s.id, xs.id))
+                || self.args.late_ban(LateBan::To(xs.id, t_s.id))
+                || self.args.crowding_line(pair_key_of(t_s.id, xs.id))
             {
                 continue;
             }

@@ -1,6 +1,7 @@
 //! Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer
 //! pastures, each laid out the way the settlement's agrarian regime works its land.
 
+use super::peri_emit::PeriFootprint;
 use super::belt_context::PeriUrbanBelt;
 use super::parcel_classification::{ParcelBody, ParcelProximity};
 use super::parcel_seeding::PeriShape;
@@ -61,9 +62,12 @@ impl PeriUrbanBelt<'_, '_> {
         let pr = self.produce(CityGroundKind::Pasture, self.pick_pasture_roll(produce_roll), false, true, false);
         self.push_ground(poly, CityGroundKind::Pasture, ci % 4, Some(pr.label), Some(pr.good), Some(pr.form));
         self.push_enclosure(poly, None);
-        if self.rng.next() < 0.28 {
+        if self.rng.next_unit() < 0.28 {
             if let Some(spot) = body.pick_interior_corner(15.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
             }
         }
     }
@@ -74,9 +78,12 @@ impl PeriUrbanBelt<'_, '_> {
         let pr = self.produce_no_ctx(CityGroundKind::Pasture, self.pick_pasture_roll(produce_roll));
         self.push_ground(poly, CityGroundKind::Pasture, ci % 4, Some(pr.label), Some(pr.good), Some(pr.form));
         self.push_enclosure(poly, None);
-        if self.rng.next() < 0.26 {
+        if self.rng.next_unit() < 0.26 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 17.0, 11.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 17.0, d: 11.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
             }
         }
     }
@@ -86,13 +93,16 @@ impl PeriUrbanBelt<'_, '_> {
         let (poly, ci, cell_ang) = (&body.poly, body.ci, body.cell_ang);
         let basins = bisect_convex_poly(poly, 2.0, 2.2, self.rng, 1400.0, 16.0);
         for (bi, basin) in basins.iter().enumerate() {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(CityGroundKind::Paddy, roll);
             self.push_ground(basin, CityGroundKind::Paddy, (ci + bi) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
         }
-        if self.rng.next() < 0.25 {
+        if self.rng.next_unit() < 0.25 {
             if let Some(spot) = body.pick_interior_corner(14.0) {
-                self.push_peri_building(spot[0], spot[1], 13.0, 9.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 1, 0);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 13.0, d: 9.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 1, 0,
+                );
             }
         }
     }
@@ -103,7 +113,7 @@ impl PeriUrbanBelt<'_, '_> {
         let beds = slice_convex_poly_into_strips(poly, cell_ang, 3.0, 5.2);
         for (bi, bed) in beds.iter().enumerate() {
             let b_kind = if bi % 2 == 0 { CityGroundKind::Paddy } else { CityGroundKind::Field };
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(b_kind, roll);
             self.push_ground(bed, b_kind, (ci + bi) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
         }
@@ -115,7 +125,7 @@ impl PeriUrbanBelt<'_, '_> {
         let (poly, ci) = (&body.poly, body.ci);
         let bands = slice_convex_poly_into_strips(poly, self.ctx.contour_angle_rad, 3.0, 2.6);
         for (bi, band) in bands.iter().enumerate() {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(CityGroundKind::Terrace, roll);
             self.push_ground(band, CityGroundKind::Terrace, (ci + bi) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
             self.push_enclosure(band, None);
@@ -132,14 +142,17 @@ impl PeriUrbanBelt<'_, '_> {
         };
         for (bi, close) in closes.iter().enumerate() {
             let c_kind = if bi % 2 == 0 { CityGroundKind::Field } else { CityGroundKind::Pasture };
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(c_kind, roll);
             self.push_ground(close, c_kind, (ci + bi) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
             self.push_enclosure(close, None);
         }
-        if self.rng.next() < 0.28 {
+        if self.rng.next_unit() < 0.28 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::L, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::L, 2, 1,
+                );
             }
         }
     }
@@ -149,7 +162,7 @@ impl PeriUrbanBelt<'_, '_> {
         let (poly, ci) = (&body.poly, body.ci);
         let halves = bisect_convex_poly(poly, 1.0, 4.4, self.rng, 1050.0, 15.0);
         for (bi, half) in halves.iter().enumerate() {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(CityGroundKind::Field, roll);
             self.push_ground(half, CityGroundKind::Field, (ci + bi * 2) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
         }
@@ -185,7 +198,7 @@ impl PeriUrbanBelt<'_, '_> {
         let (poly, ci) = (&body.poly, body.ci);
         let blocks = bisect_convex_poly(poly, 1.0, 3.0, self.rng, 1050.0, 15.0);
         for (bi, block) in blocks.iter().enumerate() {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let pr = self.produce_no_ctx(CityGroundKind::Field, roll);
             self.push_ground(block, CityGroundKind::Field, (ci + bi) % 4, Some(pr.label), Some(pr.good), Some(pr.form));
             self.push_enclosure(block, None);
@@ -209,9 +222,9 @@ impl PeriUrbanBelt<'_, '_> {
         let fallow_prod = self.produce_no_ctx(CityGroundKind::Field, 0.96);
         let n = strips.len();
         for (si, strip) in strips.iter().enumerate() {
-            let strip_prod = if si == n - 1 && self.rng.next() < 0.28 {
+            let strip_prod = if si == n - 1 && self.rng.next_unit() < 0.28 {
                 &fallow_prod
-            } else if si % 2 == 1 && self.rng.next() < 0.35 {
+            } else if si % 2 == 1 && self.rng.next_unit() < 0.35 {
                 &secondary_prod
             } else {
                 &primary_prod
@@ -219,13 +232,19 @@ impl PeriUrbanBelt<'_, '_> {
             let (label, good, form) = (strip_prod.label, strip_prod.good, strip_prod.form);
             self.push_ground(strip, CityGroundKind::Field, (ci + si) % 4, Some(label), Some(good), Some(form));
         }
-        if self.rng.next() < 0.24 {
+        if self.rng.next_unit() < 0.24 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 17.0, 10.5, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 17.0, d: 10.5, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
                 let cot_x = spot[0] + f64::cos(cell_ang) * 16.0;
                 let cot_y = spot[1] + f64::sin(cell_ang) * 16.0;
                 if point_in_poly(cot_x, cot_y, poly) {
-                    self.push_peri_building(cot_x, cot_y, 11.0, 8.5, cell_ang, CityBuildingKind::Residential, PeriShape::Rect, 1, 0);
+                    self.push_peri_building(
+                        PeriFootprint { x: cot_x, y: cot_y, w: 11.0, d: 8.5, ang: cell_ang },
+                        CityBuildingKind::Residential, PeriShape::Rect, 1, 0,
+                    );
                 }
             }
         }

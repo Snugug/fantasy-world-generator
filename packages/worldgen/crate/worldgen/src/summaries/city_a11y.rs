@@ -57,8 +57,8 @@ impl CityFrame {
         let [ox, oy] = lon_lat_to_mercator_normalized(self.origin_lon, self.origin_lat);
         let cos_lat = f64::max(1e-4, deg_to_rad(self.origin_lat).cos());
         let world_m = 2.0 * std::f64::consts::PI * self.planet_radius_meters * cos_lat;
-        let nx = f64::min(1.0, f64::max(0.0, ox + dx / world_m));
-        let ny = f64::min(1.0 - 1e-7, f64::max(1e-7, oy - dy / world_m));
+        let nx = crate::math::clamp_nan_lo(ox + dx / world_m, 0.0, 1.0);
+        let ny = crate::math::clamp_nan_lo(oy - dy / world_m, 1e-7, 1.0 - 1e-7);
         // `mercatorNormalizedToLonLat` as the TS writes it (sinh spelled out).
         let n = std::f64::consts::PI - 2.0 * std::f64::consts::PI * ny;
         [nx * 360.0 - 180.0, rad_to_deg((0.5 * (n.exp() - (-n).exp())).atan())]
@@ -73,7 +73,7 @@ pub fn city_a11y_details(frame: CityFrame, wards: &[CityWardPolygon], landmarks:
             let [lon, lat] = frame.to_lon_lat(w.centroid[0], w.centroid[1]);
             let outline = w
                 .ring
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .flat_map(|p| frame.to_lon_lat(p[0] as f64 / CITY_METER_SCALE, p[1] as f64 / CITY_METER_SCALE))
                 .collect();
             CityA11yWard { id: w.ward_id.clone(), name: w.name.clone(), land_use: w.land_use, lon, lat, outline }

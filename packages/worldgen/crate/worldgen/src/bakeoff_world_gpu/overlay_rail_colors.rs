@@ -119,14 +119,14 @@ fn color_order_assign(services: &[RailService], meets: &FxHashMap<u32, FxHashSet
     for sv in order {
         let near: Vec<usize> = meets[&sv.id].iter().filter_map(|o| colour.get(o).map(|&c| c as usize)).collect();
         let (mut best, mut best_key) = (0usize, (-1i32, -1.0_f64, i32::MIN));
-        for k in 0..10 {
+        for (k, &times_used) in used.iter().enumerate() {
             let free = if near.contains(&k) { 0 } else { 1 };
             let gap = if near.is_empty() {
                 1.0
             } else {
                 near.iter().map(|&c| palette_dist(k, c)).fold(f64::INFINITY, f64::min)
             };
-            let key = (free, gap, -used[k]);
+            let key = (free, gap, -times_used);
             let better = key.0 > best_key.0
                 || (key.0 == best_key.0
                     && (key.1 > best_key.1 + 1e-9 || ((key.1 - best_key.1).abs() <= 1e-9 && key.2 > best_key.2)));

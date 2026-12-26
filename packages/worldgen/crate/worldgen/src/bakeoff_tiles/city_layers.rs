@@ -2,6 +2,7 @@
 //! `CityRailGround`, `CityWater`, `CityBuildings`, `CityStreets`, `CityRailTracks`, `CityWalls`)
 //! plus `CityMicroLabels` extraction, reading straight from `RealizedSettlementGeometry`.
 
+use super::city_poly_acc::{PolyScratch, QuantizedPoly};
 use super::city_codes::{
     ground_role_code, project_quantized_into, street_draw_order, street_line_kind, wall_line_kind, water_role_code,
     CityClipScratch, PolyMeshAcc, LINE_KIND_FREIGHT_TRACK, LINE_KIND_RAIL_BRIDGE_DECK, LINE_KIND_WATER,
@@ -133,15 +134,8 @@ pub(super) fn emit_ground_areas(acc: &mut CityTileAcc, p: &CityPlace, areas: &[C
         let attrs = [g.id as f32, style as f32, ground_role_code(g.kind), (g.min_zoom * 10 + (g.tone & 3)) as f32];
         let target = if is_rail { &mut acc.rail_ground } else { &mut acc.ground };
         target.push_quantized_poly(
-            &g.ring[..],
-            g.holes.as_ref(),
-            p.ox,
-            p.oy,
-            p.scale,
-            0.0,
-            attrs,
-            &mut acc.clip,
-            &mut acc.scratch,
+            QuantizedPoly { outer_q: &g.ring[..], holes_q: g.holes.as_ref(), ox: p.ox, oy: p.oy, scale: p.scale },
+            0.0, attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
         );
     }
 }
@@ -153,15 +147,8 @@ fn emit_water_and_lines(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSet
         }
         let attrs = [w.id as f32, p.wall_style as f32, water_role_code(w.kind), (w.min_zoom * 10) as f32];
         acc.water.push_quantized_poly(
-            &w.ring[..],
-            w.holes.as_ref(),
-            p.ox,
-            p.oy,
-            p.scale,
-            0.0,
-            attrs,
-            &mut acc.clip,
-            &mut acc.scratch,
+            QuantizedPoly { outer_q: &w.ring[..], holes_q: w.holes.as_ref(), ox: p.ox, oy: p.oy, scale: p.scale },
+            0.0, attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
         );
     }
     emit_water_lines(acc, p, &geom.water_lines, p.wall_style, 0.0);

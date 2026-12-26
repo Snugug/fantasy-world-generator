@@ -17,26 +17,39 @@ pub struct OutletOutput {
     pub water_polygons: Vec<RiverWaterPolygon>,
 }
 
+/// A main stem's two ends: whether a lake start was prepended and which lake it leaves, the water
+/// it runs into, the kind of mouth, and the shore's outward normal there.
+pub struct StemEnds {
+    pub prepended_lake_start: bool,
+    pub source_lake_wid: Option<i32>,
+    pub mouth_wid: i32,
+    pub mouth_kind: RiverMouthKind,
+    pub shore_outward_normal: Option<[f64; 2]>,
+}
+
+/// What branching already laid over the trunk: the vertices its polygons cover, the bank widths it
+/// overrides, and the islands it left in the trunk.
+pub struct TrunkCover<'p> {
+    pub poly_covered: &'p [bool],
+    pub bank_overrides: &'p [Option<(f64, f64)>],
+    pub trunk_islands: Vec<(Vec<Point2D>, RiverIslandKind)>,
+}
+
 /// Computes physically scaled Savenije estuary / ria / simple mouth widths & `mouth_blends`
 /// (`pts.len() == mouth_blends.len()` ALWAYS!), emits `mouth_opening_span` for ALL ocean/lake
 /// mouths, and sweeps continuous unified `RiverWaterPolygon` ribbons (starting trunk sweep at
 /// `i = out_end` when `prepended_lake_start == true` to prevent lake-collar overpaint!).
-#[allow(clippy::too_many_arguments)]
 pub fn build_outlets_and_trunk_polygons(
     surf: &HydroSurface<'_>,
     pts: &[Point2D],
     flux: &[f64],
     widths: &mut [f64],
-    poly_covered: &[bool],
-    bank_overrides: &[Option<(f64, f64)>],
-    trunk_islands: Vec<(Vec<Point2D>, RiverIslandKind)>,
-    prepended_lake_start: bool,
-    source_lake_wid: Option<i32>,
-    mouth_wid: i32,
-    mouth_kind: RiverMouthKind,
-    shore_outward_normal: Option<[f64; 2]>,
+    cover: TrunkCover<'_>,
+    ends: StemEnds,
     rng: &mut Prng,
 ) -> OutletOutput {
+    let TrunkCover { poly_covered, bank_overrides, trunk_islands } = cover;
+    let StemEnds { prepended_lake_start, source_lake_wid, mouth_wid, mouth_kind, shore_outward_normal } = ends;
     let mouth_target = mouth_target_for_waterbody(&surf.state.waterbodies, mouth_wid);
     let source_target = source_lake_wid
         .map(|lwid| mouth_target_for_waterbody(&surf.state.waterbodies, lwid))

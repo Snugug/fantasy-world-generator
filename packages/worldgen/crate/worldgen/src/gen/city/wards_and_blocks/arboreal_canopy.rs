@@ -106,7 +106,7 @@ impl CanopyCrowns<'_, '_> {
             }
             let [x0, y0, x1, y1] = lm.bounds_meters;
             let crown_r =
-                f64::max(24.0, f64::min(48.0, crate::math::len2(x1 - x0, y1 - y0) * 0.58 + self.rng.range(4.0, 10.0)));
+                crate::math::clamp_nan_hi(crate::math::len2(x1 - x0, y1 - y0) * 0.58 + self.rng.range(4.0, 10.0), 24.0, 48.0);
             self.push_crown(&lm.ward_id, [cx, cy], crown_r, s_idx);
         }
     }

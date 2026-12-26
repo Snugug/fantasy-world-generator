@@ -2,7 +2,7 @@
 
 use super::layout_context::StationLayoutContext;
 use super::station_calls::Lane;
-use super::station_layout::{diverge_length, diverge_pts, StationEnd, StationTrackRole};
+use super::layout_types::{diverge_length, diverge_pts, StationEnd, StationTrackRole};
 
 impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// Builds lane `i`'s polyline (a side to b side) through each end's fan or release crossover.
@@ -24,8 +24,8 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
         }
         // b end
         let fan_b_toe = self.throats.fan_b.as_ref().map(|fb| fb.toe.get(&i).copied());
-        if ln.conn_b && fan_b_toe.is_some() {
-            if let Some(ft) = fan_b_toe.unwrap() {
+        if let (true, Some(toe)) = (ln.conn_b, fan_b_toe) {
+            if let Some(ft) = toe {
                 let start = self.zone_b + ft.toe;
                 let mut dp = diverge_pts(start, ft.run_y, -1.0, ln.y - ft.run_y, n_turn);
                 dp.reverse();

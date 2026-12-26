@@ -19,7 +19,7 @@ impl EdgeCostCache {
     /// biome × river multiplier precomputed.
     pub(super) fn new(state: &WorldState, dry_mask: &[u8], deg_to_meters: f64) -> Self {
         let n = dry_mask.len();
-        let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)));
+        let river_threshold = (13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)).clamp(9.5, 26.0);
         let major_river_flux = river_threshold * 1.5;
         let inv_major_river2 = 1.0 / (major_river_flux * 2.0);
         let biome_mult = biome_mult_table();

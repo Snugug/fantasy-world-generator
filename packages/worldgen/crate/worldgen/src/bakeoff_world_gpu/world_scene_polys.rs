@@ -162,16 +162,21 @@ pub(super) fn build_river_poly_layers(grid: &mut WorldChunkGrid, polys: &[PreTri
     (finalize_poly_buckets(b_water), finalize_poly_buckets(b_bars))
 }
 
+/// A polygon's packed attributes with its lon/lat rings (outer first, then holes).
+pub(super) type RawPoly = ([f32; 4], Vec<Vec<[f64; 2]>>);
+/// A polygon's packed attributes with the triangles that fill it.
+type TriangulatedPoly = ([f32; 4], Vec<[[f64; 2]; 3]>);
+
 /// Triangulates raw lon/lat outer+hole polygons (in parallel via Rayon) and partitions them into
 /// the 8×8 RTC `WorldChunkGrid` for lazy world polygon overlays.
 pub(super) fn build_raw_poly_layer(
     grid: &mut WorldChunkGrid,
-    raw_polys: &[([f32; 4], Vec<Vec<[f64; 2]>>)],
+    raw_polys: &[RawPoly],
 ) -> ChunkedPolyLayer {
     if raw_polys.is_empty() {
         return ChunkedPolyLayer::default();
     }
-    let triangulated: Vec<([f32; 4], Vec<[[f64; 2]; 3]>)> = raw_polys
+    let triangulated: Vec<TriangulatedPoly> = raw_polys
         .par_iter()
         .map_init(FillScratch::default, |scratch, (attrs, rings)| {
             let mut pts = Vec::new();

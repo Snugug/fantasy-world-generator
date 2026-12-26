@@ -1,5 +1,5 @@
 //! 6. Channels: self-intersections, elevation monotonicity, cross-river delta collisions,
-//! overlapping mouth spans, and delta distributary shape and coastal incidence.
+//!    overlapping mouth spans, and delta distributary shape and coastal incidence.
 
 use super::elevation::check_elev_mono;
 use super::mouths::delta_corrugation;

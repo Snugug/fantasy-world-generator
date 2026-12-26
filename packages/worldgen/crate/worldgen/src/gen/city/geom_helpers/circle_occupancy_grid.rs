@@ -101,7 +101,7 @@ pub fn dist_point_to_segment_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by:
     if len_sq < 1e-8 {
         return (px - ax) * (px - ax) + (py - ay) * (py - ay);
     }
-    let t = f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
+    let t = crate::math::clamp_nan_hi(((px - ax) * dx + (py - ay) * dy) / len_sq, 0.0, 1.0);
     let cx = ax + t * dx;
     let cy = ay + t * dy;
     (px - cx) * (px - cx) + (py - cy) * (py - cy)
@@ -116,17 +116,8 @@ pub struct SegmentHit {
     pub y: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn segment_intersection(
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
-    cx: f64,
-    cy: f64,
-    dx: f64,
-    dy: f64,
-) -> Option<SegmentHit> {
+/// Where segment `a`-`b` meets segment `c`-`d`.
+pub fn segment_intersection([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<SegmentHit> {
     let r_x = bx - ax;
     let r_y = by - ay;
     let s_x = dx - cx;
@@ -170,8 +161,6 @@ struct Circle {
 /// Fast spatial occupancy grid for O(1) overlap rejection when placing buildings & landmarks.
 #[derive(Clone, Debug)]
 pub struct CircleOccupancyGrid {
-    #[allow(dead_code)]
-    cell_size: f64,
     inv_cell_size: f64,
     large_threshold: f64,
     max_small_r: f64,
@@ -183,7 +172,6 @@ impl CircleOccupancyGrid {
     /// `new CircleOccupancyGrid(cellSize = 28)`.
     pub fn new(cell_size: f64) -> Self {
         CircleOccupancyGrid {
-            cell_size,
             inv_cell_size: 1.0 / cell_size,
             large_threshold: cell_size * 0.75,
             max_small_r: 0.0,

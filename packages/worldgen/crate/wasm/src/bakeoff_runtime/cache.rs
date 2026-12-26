@@ -30,12 +30,6 @@ pub struct LruTileCache<T> {
     entries: FxHashMap<TileKey, CacheEntry<T>>,
 }
 
-impl<T> Default for LruTileCache<T> {
-    fn default() -> Self {
-        Self::new(DEFAULT_TILE_CACHE_CAPACITY)
-    }
-}
-
 impl<T> LruTileCache<T> {
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
@@ -44,21 +38,6 @@ impl<T> LruTileCache<T> {
             tick: 0,
             entries: FxHashMap::with_capacity_and_hasher(cap, Default::default()),
         }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[inline]
-    pub fn capacity(&self) -> usize {
-        self.capacity
     }
 
     #[inline]
@@ -77,19 +56,6 @@ impl<T> LruTileCache<T> {
         let entry = self.entries.get_mut(&key)?;
         entry.last_used = tick;
         Some(&entry.value)
-    }
-
-    pub fn get_mut(&mut self, key: TileKey) -> Option<&mut T> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        let entry = self.entries.get_mut(&key)?;
-        entry.last_used = tick;
-        Some(&mut entry.value)
-    }
-
-    /// Inserts `value` at `key` (unpinned) and returns any replaced or LRU-evicted entries.
-    pub fn insert(&mut self, key: TileKey, value: T) -> Vec<(TileKey, T)> {
-        self.insert_pinned(key, value, false)
     }
 
     /// Inserts `value` at `key`, pinning automatically when `key.z <= DEFAULT_PIN_MAX_ZOOM`.

@@ -7,7 +7,7 @@ use super::confluence_approach::{approach_end_directions, ConfluenceApproach};
 use super::confluence_hydraulics::{
     ensure_min_pts, nearest_parent_vertex, parent_tangent, truncate_before_crossing, unit_vec,
 };
-use super::confluence_join_search::find_non_crossing_join;
+use super::confluence_join_search::{find_non_crossing_join, JoinSearch};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
 use crate::core::River;
@@ -50,23 +50,33 @@ pub fn attach_acute_confluence(
         let (pi, vi, _, _) = grid.find_nearest_parent(surf, approx_target, search_r)?;
         (pi, vi)
     };
-    attach_acute_confluence_to_parent(surf, grid, rivers, parent_idx, raw_v_idx, None, pts, flux)
+    attach_acute_confluence_to_parent(
+        surf, grid, rivers, ParentJoinHint { parent_slot: parent_idx, raw_v_hint: raw_v_idx, max_parent_v: None },
+        pts, flux,
+    )
+}
+
+/// Where a tributary is expected to join: its parent's slot, the parent vertex it was traced to, and
+/// the last parent vertex it may join at.
+#[derive(Clone, Copy)]
+pub struct ParentJoinHint {
+    pub parent_slot: usize,
+    pub raw_v_hint: usize,
+    pub max_parent_v: Option<usize>,
 }
 
 /// Re-routes a tributary's approach cleanly onto an ALREADY-FINALIZED `parent` river in strict
 /// topological order (truncating upstream of any crossing in `grid` and NEVER emitting an unchecked
 /// crossing fallback!).
-#[allow(clippy::too_many_arguments)]
 pub fn attach_acute_confluence_to_parent(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
     rivers: &[River],
-    mut parent_slot: usize,
-    mut raw_v_hint: usize,
-    max_parent_v: Option<usize>,
+    hint: ParentJoinHint,
     pts: &mut Vec<Point2D>,
     flux: &mut Vec<f64>,
 ) -> Option<ConfluenceResult> {
+    let ParentJoinHint { mut parent_slot, mut raw_v_hint, max_parent_v } = hint;
     // 1. Scan `pts` against `grid` (all finalized stems & channels): truncate strictly upstream
     //    of the earliest crossing so NO tributary stem ever crosses its parent or another river!
     let mut eff_max_v = max_parent_v;
@@ -99,17 +109,9 @@ pub fn attach_acute_confluence_to_parent(
     let precip = surf.state.cells.precip_mm[cell] as f64;
     let target_angle_deg: f64 = if precip < 500.0 { 28.0 } else { 36.0 };
 
-    let (chosen_anchor, chosen_v) = find_non_crossing_join(
-        surf,
-        grid,
-        &parent_pt,
-        pv_count,
-        pv_max,
-        parent_slot,
-        raw_v_idx,
-        pts,
-        target_angle_deg,
-    )?;
+    let search =
+        JoinSearch { surf, grid, parent_pt: &parent_pt, pv_count, pv_max, parent_slot, raw_v_idx, pts, target_angle_deg };
+    let (chosen_anchor, chosen_v) = find_non_crossing_join(&search)?;
 
     let p_anchor = pts[chosen_anchor];
     let p_join = parent_pt(chosen_v);

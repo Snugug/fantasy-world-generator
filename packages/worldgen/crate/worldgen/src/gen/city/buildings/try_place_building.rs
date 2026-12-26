@@ -83,6 +83,19 @@ fn near_any_pt(x: f64, y: f64, pts: &[Pt], radius_m: f64) -> bool {
     false
 }
 
+/// The plot a building is tried on: its centre, width and depth, its bearing, the gap kept to its
+/// neighbours, and the scale of the street it fronts.
+#[derive(Clone, Copy)]
+pub(super) struct BuildingPlot {
+    pub(super) px: f64,
+    pub(super) py: f64,
+    pub(super) w: f64,
+    pub(super) d: f64,
+    pub(super) angle_rad: f64,
+    pub(super) gap: f64,
+    pub(super) street_scale: f64,
+}
+
 impl BuildingPlacer<'_, '_> {
     fn is_blocked_water_area(&self, x: f64, y: f64) -> bool {
         for e in &self.water_area_entries {
@@ -111,10 +124,7 @@ impl BuildingPlacer<'_, '_> {
                 return false;
             }
         }
-        if self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py) {
-            return false;
-        }
-        true
+        !(self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py))
     }
 
     /// `None` when the point lies in a water area; otherwise whether one is within `river_pad`.
@@ -185,7 +195,7 @@ impl BuildingPlacer<'_, '_> {
         use CityBuildingKind as K;
         if base_kind == K::Residential || base_kind == K::Commercial || base_kind == K::Workshop {
             if !self.grain_hubs.is_empty() && near_any_pt(px, py, &self.grain_hubs, 95.0) {
-                let gr = rng.next();
+                let gr = rng.next_unit();
                 if gr < 0.36 {
                     return K::Granary;
                 }
@@ -197,7 +207,7 @@ impl BuildingPlacer<'_, '_> {
                 }
             }
             if !self.freight_hubs.is_empty() && near_any_pt(px, py, &self.freight_hubs, 110.0) {
-                let fr = rng.next();
+                let fr = rng.next_unit();
                 if fr < 0.44 {
                     return K::Warehouse;
                 }
@@ -209,7 +219,7 @@ impl BuildingPlacer<'_, '_> {
                 }
             }
             if !self.craft_hubs.is_empty() && near_any_pt(px, py, &self.craft_hubs, 82.0) {
-                let cr = rng.next();
+                let cr = rng.next_unit();
                 if cr < 0.36 {
                     return K::Workshop;
                 }
@@ -221,21 +231,15 @@ impl BuildingPlacer<'_, '_> {
         resolve_ward_building_kind(base_kind, land_use, &self.ctx.settlement.economy, rng)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_place_building(
         &mut self,
         rng: &mut Prng,
         occupancy: &mut CircleOccupancyGrid,
-        px: f64,
-        py: f64,
-        w: f64,
-        d: f64,
-        angle_rad: f64,
-        gap: f64,
-        street_scale: f64,
+        plot: BuildingPlot,
         ward_style_override: Option<PlotStyle>,
         resolved_ward_id: Option<String>,
     ) -> bool {
+        let BuildingPlot { px, py, w, d, angle_rad, gap, street_scale } = plot;
         let footprint_radius = crate::math::len2(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
         if !self.ground_is_open(px, py, footprint_radius, river_pad) {

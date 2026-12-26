@@ -21,9 +21,12 @@ use rayon::prelude::*;
 #[derive(Default)]
 pub(super) struct GroundFixes {
     pub(super) max_uphill: f64,
-    pub(super) caps: Vec<(usize, f32)>,
-    pub(super) floors: Vec<(usize, f32)>,
+    pub(super) caps: CellHeights,
+    pub(super) floors: CellHeights,
 }
+
+/// Cells with a height each is to be held to.
+type CellHeights = Vec<(usize, f32)>;
 
 /// One pass over the polylines marked in `active` (`poly_cells`: the cell under each vertex of
 /// each polyline). `uphill` holds every polyline's largest ground rise as last measured, and is
@@ -185,7 +188,7 @@ fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &
     let mut rises: Vec<(Spot, Spot, f64, f64)> = Vec::new();
     visit_polyline_rises(state, ground, coords, pcells, &mut out.max_uphill, |r| rises.push(r));
     if rises.len() >= 64 {
-        let chunks: Vec<(Vec<(usize, f32)>, Vec<(usize, f32)>)> = rises
+        let chunks: Vec<(CellHeights, CellHeights)> = rises
             .par_chunks(48)
             .map(|chunk| {
                 SCRATCH.with_borrow_mut(|local_sc| {

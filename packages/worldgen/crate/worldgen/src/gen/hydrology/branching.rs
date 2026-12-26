@@ -4,7 +4,7 @@
 //!   into the continuous trunk bank-envelope profile (zero butt-joint seams, zero pinched channels,
 //!   and `rv.coordinates` shifted strictly along the open-water main thalweg BEFORE sweeping!).
 
-use super::branching_braid::build_bank_first_braid;
+use super::branching_braid::{build_bank_first_braid, SplitReach};
 use super::island_split::build_coupled_island_split;
 use super::terrain_surface::HydroSurface;
 use crate::core::{compute_river_mean_discharge_m3s, Prng, RiverChannel, RiverIslandKind, RiverWaterPolygon};
@@ -23,20 +23,26 @@ pub struct BranchingOutput {
     pub trunk_islands: Vec<(Vec<Point2D>, RiverIslandKind)>,
 }
 
+/// What marks the centerline's vertices for branching: the slope at each, and which are waterfalls and confluences.
+#[derive(Clone, Copy)]
+pub struct ChainMarks<'p> {
+    pub slopes: &'p [f64],
+    pub waterfall_verts: &'p [usize],
+    pub confluence_verts: &'p [usize],
+}
+
 /// Generates non-overlapping `braid` and coupled clearance-conserving `island-split` formations
 /// strictly clear of both `waterfall_verts` (`±5`) and `confluence_verts` (`±8`).
-#[allow(clippy::too_many_arguments)]
 pub fn generate_river_branching(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
     flux: &[f64],
     widths: &mut [f64],
-    slopes: &[f64],
-    waterfall_verts: &[usize],
-    confluence_verts: &[usize],
+    marks: ChainMarks<'_>,
     river_nav_threshold: f64,
     rng: &mut Prng,
 ) -> BranchingOutput {
+    let ChainMarks { slopes, waterfall_verts, confluence_verts } = marks;
     let n = pts.len();
     let mut out = BranchingOutput {
         channels: Vec::new(),
@@ -76,25 +82,25 @@ fn mark_guarded_vertices(
     confluence_verts: &[usize],
 ) {
     let n = occupied.len();
-    for k in 0..head_guard {
-        occupied[k] = true;
+    for guarded in occupied.iter_mut().take(head_guard) {
+        *guarded = true;
     }
-    for k in n.saturating_sub(tail_guard)..n {
-        occupied[k] = true;
+    for guarded in occupied.iter_mut().skip(n.saturating_sub(tail_guard)) {
+        *guarded = true;
     }
     for &wv in waterfall_verts {
         let lo = wv.saturating_sub(5);
         let hi = (wv + 6).min(n);
-        for k in lo..hi {
-            occupied[k] = true;
+        for guarded in occupied.iter_mut().take(hi).skip(lo) {
+            *guarded = true;
         }
     }
     // Keep braid/split windows strictly `±6` vertices clear of every tributary confluence!
     for &cv in confluence_verts {
         let lo = cv.saturating_sub(6);
         let hi = (cv + 7).min(n);
-        for k in lo..hi {
-            occupied[k] = true;
+        for guarded in occupied.iter_mut().take(hi).skip(lo) {
+            *guarded = true;
         }
     }
 }
@@ -123,7 +129,7 @@ impl BranchingReach<'_> {
         let (surf, flux, slopes, cum_s) = (self.surf, self.flux, self.slopes, self.cum_s);
         let n = pts.len();
         //    Sample a per-river sediment-load propensity once so long rivers don't roll repeatedly.
-        let river_braid_roll = rng.next();
+        let river_braid_roll = rng.next_unit();
         let mut i = self.head_guard;
         let mut braid_count = 0usize;
         while i + 12 < n - self.tail_guard && braid_count < 1 {
@@ -149,9 +155,9 @@ impl BranchingReach<'_> {
                 let span_m = cum_s[end] - cum_s[start];
                 let accept_p = if s >= s_crit * 1.45 { 0.42 } else { 0.24 };
                 if end >= start + 8 && span_m >= 3200.0 && river_braid_roll < accept_p {
-                    let braid_intensity = ((s / s_crit - 1.0).clamp(0.0, 2.0) * 0.45 + 0.35 * rng.next()).clamp(0.22, 1.0);
+                    let braid_intensity = ((s / s_crit - 1.0).clamp(0.0, 2.0) * 0.45 + 0.35 * rng.next_unit()).clamp(0.22, 1.0);
                     if let Some((b_polys, threads)) =
-                        build_bank_first_braid(surf, pts, flux, widths, start, end, braid_intensity, rng)
+                        build_bank_first_braid(surf, pts, SplitReach { flux, widths, start, end }, braid_intensity, rng)
                     {
                         out.water_polygons.extend(b_polys);
                         out.channels.extend(threads);
@@ -201,7 +207,7 @@ impl BranchingReach<'_> {
     ) {
         let (surf, flux, slopes, cum_s) = (self.surf, self.flux, self.slopes, self.cum_s);
         let n = pts.len();
-        let max_islands = match (rng.next() * 4.0).floor() as usize {
+        let max_islands = match (rng.next_unit() * 4.0).floor() as usize {
             0 => 0,
             1 => 1,
             2 => 2,
@@ -214,13 +220,13 @@ impl BranchingReach<'_> {
                 i += 5;
                 continue;
             }
-            if rng.next() > 0.25 {
+            if rng.next_unit() > 0.25 {
                 i += 16;
                 continue;
             }
             let w_trunk = widths[i];
-            let island_w = (w_trunk * (0.85 + 1.05 * rng.next())).clamp(110.0, 460.0);
-            let target_len = (island_w * (4.4 + 3.2 * rng.next())).clamp(2400.0, 7800.0);
+            let island_w = (w_trunk * (0.85 + 1.05 * rng.next_unit())).clamp(110.0, 460.0);
+            let target_len = (island_w * (4.4 + 3.2 * rng.next_unit())).clamp(2400.0, 7800.0);
             let mut end = i + 8;
             while end + 1 < n - self.tail_guard && !occupied[end] && cum_s[end] - cum_s[i] < target_len {
                 end += 1;
@@ -228,7 +234,9 @@ impl BranchingReach<'_> {
             let span_m = cum_s[end] - cum_s[i];
             if end >= i + 9 && !occupied[end] && span_m >= island_w * 4.0 {
                 if let Some((isl_ring, side_ch, env_ov)) =
-                    build_coupled_island_split(surf, pts, flux, widths, i, end, island_w, river_nav_threshold, rng)
+                    build_coupled_island_split(
+                        surf, pts, SplitReach { flux, widths, start: i, end }, island_w, river_nav_threshold, rng,
+                    )
                 {
                     out.trunk_islands.push((isl_ring, RiverIslandKind::Alluvial));
                     out.channels.push(side_ch);
@@ -238,7 +246,7 @@ impl BranchingReach<'_> {
                         out.bank_overrides[k] = Some(ov);
                     }
                     island_count += 1;
-                    let min_gap_m = 20_000.0 + rng.next() * 30_000.0;
+                    let min_gap_m = 20_000.0 + rng.next_unit() * 30_000.0;
                     let mut skip = end + 10;
                     while skip + 1 < n && cum_s[skip] - cum_s[end] < min_gap_m {
                         skip += 1;

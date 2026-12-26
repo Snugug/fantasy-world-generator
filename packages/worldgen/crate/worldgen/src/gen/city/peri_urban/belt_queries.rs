@@ -11,7 +11,7 @@ impl PeriUrbanBelt<'_, '_> {
     /// that test false when all four points lie on one line to within rounding.
     pub fn segment_crosses_corridor(&self, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
         for s in &self.corridor_segs {
-            if segs_intersect(ax, ay, bx, by, s[0], s[1], s[2], s[3]) {
+            if segs_intersect([ax, ay], [bx, by], [s[0], s[1]], [s[2], s[3]]) {
                 return true;
             }
         }
@@ -65,7 +65,6 @@ impl PeriUrbanBelt<'_, '_> {
         RailProximityInfo { squeezed_between_two_rails: squeezed }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn raw_polys_abut(&self, a: &[Pt], b: &[Pt], acx: f64, acy: f64, bcx: f64, bcy: f64) -> bool {
         if self.segment_crosses_corridor(acx, acy, bcx, bcy) {
             return false;

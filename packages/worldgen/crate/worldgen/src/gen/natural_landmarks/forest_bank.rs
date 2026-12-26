@@ -86,7 +86,7 @@ fn major_rivers(rivers: &[River]) -> Vec<&River> {
 fn index_river(ctx: &LandmarkContext, grid: &Grid, idx: &mut ForestBankIndex, dist2: &mut [f64], r_idx: usize) {
     let rv = idx.major_rivers[r_idx];
     let has_name = !rv.name.is_empty();
-    let pts: Vec<(f64, f64)> = rv.coordinates.chunks_exact(2).map(|p| (p[0] as f64, p[1] as f64)).collect();
+    let pts: Vec<(f64, f64)> = rv.coordinates.as_chunks::<2>().0.iter().map(|p| (p[0] as f64, p[1] as f64)).collect();
     for seg in pts.windows(2) {
         let ((ax, ay), (bx, by)) = (seg[0], seg[1]);
         let (dx, dy) = (bx - ax, by - ay);

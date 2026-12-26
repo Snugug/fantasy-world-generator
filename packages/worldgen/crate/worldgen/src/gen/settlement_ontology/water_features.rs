@@ -7,23 +7,44 @@ use crate::core::{
 };
 use crate::gen::city::walls_and_water::build_wall_circuit_ring::always_unwalled_styles_has;
 
-#[allow(clippy::too_many_arguments)]
+/// A settlement's walls as far as its water works go: their style, the settlement's scale band and
+/// the wall topology.
+#[derive(Clone, Copy)]
+pub(crate) struct WallForm {
+    pub(crate) wall_style: ArchitecturalStyle,
+    pub(crate) scale_band: SettlementScaleBand,
+    pub(crate) wall_topology: WallTopology,
+}
+
+/// The natural setting of a settlement's water: biome, height, precipitation and river flux.
+#[derive(Clone, Copy)]
+pub(crate) struct WaterSetting {
+    pub(crate) biome: Biome,
+    pub(crate) elev: f64,
+    pub(crate) precip: f64,
+    pub(crate) flux: f64,
+}
+
+/// A settlement's standing: its administrative tier, population, prosperity and trade by land and sea.
+#[derive(Clone, Copy)]
+pub(crate) struct SettlementStanding {
+    pub(crate) tier: AdministrativeTier,
+    pub(crate) pop: f64,
+    pub(crate) prosperity: f64,
+    pub(crate) land_trade: f64,
+    pub(crate) sea_trade: f64,
+}
+
 pub(crate) fn select_settlement_water_features(
-    wall_style: ArchitecturalStyle,
-    scale_band: SettlementScaleBand,
-    wall_topology: WallTopology,
+    walls: WallForm,
     features: &[SettlementTerrainFeature],
-    biome: Biome,
-    elev: f64,
-    precip: f64,
-    flux: f64,
-    tier: AdministrativeTier,
-    pop: f64,
-    prosperity: f64,
-    land_trade: f64,
-    sea_trade: f64,
+    setting: WaterSetting,
+    standing: SettlementStanding,
     rng: &mut Prng,
 ) -> Vec<ManmadeWaterFeature> {
+    let SettlementStanding { tier, pop, prosperity, land_trade, sea_trade } = standing;
+    let WaterSetting { biome, elev, precip, flux } = setting;
+    let WallForm { wall_style, scale_band, wall_topology } = walls;
     let has = |f: SettlementTerrainFeature| features.contains(&f);
     let mut water_features: Vec<ManmadeWaterFeature> = Vec::new();
     if has(SettlementTerrainFeature::Canals)
@@ -48,7 +69,7 @@ pub(crate) fn select_settlement_water_features(
         && elev < 550.0
         && has_moat_water_supply
         && (flux > 4.0 || precip > 600.0 || has(SettlementTerrainFeature::RiverCrossing) || has(SettlementTerrainFeature::Harbor))
-        && (tier == AdministrativeTier::Capital || tier == AdministrativeTier::Provincial || rng.next() < 0.45)
+        && (tier == AdministrativeTier::Capital || tier == AdministrativeTier::Provincial || rng.next_unit() < 0.45)
     {
         water_features.push(ManmadeWaterFeature::Moat);
     }

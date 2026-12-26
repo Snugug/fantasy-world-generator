@@ -1,9 +1,7 @@
 //! A*-accelerated shortest-path queries over the current road network (`road_path_km`,
 //! `ends_joined_by_road_tracked`, `network_per_tonne`) used by `find_upgrade_line`.
 
-use super::{
-    mode_of_surface, per_tonne_cost, surface_change, surface_rank, trail_terrain_factor, REDUNDANT_DETOUR_RATIO,
-};
+use super::{mode_of_surface, surface_change, surface_rank, StepCosts, REDUNDANT_DETOUR_RATIO};
 use super::through_towns_on_the_way::pop_cell;
 use super::upgrade_valid_box::include_cell;
 use crate::core::WorldState;
@@ -122,16 +120,8 @@ fn cheapest_network_surface(net: &LandNetwork) -> RoadSurface {
 
 /// Cheapest per-tonne cost between cells a and b over the network as it stands, or Infinity above
 /// `bound` (recording every settled cell into `visited` when provided).
-pub fn network_per_tonne(
-    state: &WorldState,
-    net: &LandNetwork,
-    a: usize,
-    b: usize,
-    river_threshold: f64,
-    bound: f64,
-    mut visited: Option<&mut [f64; 4]>,
-) -> f64 {
-    let spatial = get_route_spatial_cache(state);
+pub fn network_per_tonne(costs: &StepCosts<'_>, a: usize, b: usize, bound: f64, mut visited: Option<&mut [f64; 4]>) -> f64 {
+    let (state, net, spatial) = (costs.state, costs.net, costs.spatial());
     let min_per_m = mode_cost_per_tonne_km(mode_of_surface(cheapest_network_surface(net))) * 0.999 / 1000.0;
     let heur_scale = state.meta.planet_radius_meters * min_per_m;
     let heur = |c: usize| -> f64 { if c == b { 0.0 } else { spatial.chord_meters(c, b, heur_scale) } };
@@ -172,9 +162,7 @@ pub fn network_per_tonne(
                 let nb = mesh.cell_neighbor_ids[he] as usize;
                 let rank_s = net.surface_of_edge.code_of_he(he).saturating_sub(1).min(2) as usize;
                 let surface = RANKED[rank_s];
-                let step = per_tonne_cost(state, c, nb, he, surface, || {
-                    trail_terrain_factor(state, net, c, nb, he, river_threshold, b, false)
-                }) + if c == a { 0.0 } else { surface_change(RANKED[rank], surface) };
+                let step = costs.per_tonne([c, nb], he, surface, b) + if c == a { 0.0 } else { surface_change(RANKED[rank], surface) };
                 let d = g_id + step;
                 let next = nb * 3 + rank_s;
                 let h_nb = heur(nb);

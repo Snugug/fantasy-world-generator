@@ -22,18 +22,25 @@ pub(super) struct BuildingGenArgs<'a, 'c> {
     pub landmarks: &'a [CityLandmarkFeature],
 }
 
+/// What is already laid in a city when its buildings go in: its wards, streets, walls and water,
+/// and landmarks.
+#[derive(Clone, Copy)]
+pub struct BuiltSoFar<'p> {
+    pub ward_part: &'p WardPartitionResult,
+    pub streets: &'p StreetNetworkResult,
+    pub walls_water: &'p WallsAndWaterResult,
+    pub landmarks: &'p [CityLandmarkFeature],
+}
+
 /// Generates building footprints across street frontages, interior blocks, and station yards.
-#[allow(clippy::too_many_arguments)]
 pub fn generate_city_buildings(
     ctx: &CitySiteContext,
     profile: &CityStyleProfile,
-    ward_part: &WardPartitionResult,
-    streets: &StreetNetworkResult,
-    walls_water: &WallsAndWaterResult,
+    fabric: BuiltSoFar<'_>,
     occupancy: &mut CircleOccupancyGrid,
     rng: &mut Prng,
-    landmarks: &[CityLandmarkFeature],
 ) -> Vec<CityBuildingFootprint> {
+    let BuiltSoFar { ward_part, streets, walls_water, landmarks } = fabric;
     let mut args = BuildingGenArgs { ctx, profile, ward_part, streets, walls_water, occupancy, rng, landmarks };
     let mut placer = init_building_placer(&args);
     run_placement_passes(&mut args, &mut placer);

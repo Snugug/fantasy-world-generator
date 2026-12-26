@@ -1,57 +1,11 @@
 //! Edge surfaces (`TrailCostContext`, `LandLink`, `max_grade`, `switchback_grade`) for land network.
 
 pub use super::edge_surfaces_map::EdgeSurfaces;
-use crate::core::{Biome, LandRouteSurface, WorldState};
+pub use super::road_tiers::*;
+use crate::core::{Biome, WorldState};
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::road_graph::{get_river_crossing_index, get_route_spatial_cache, PlanarRoadGraphState, RouteSpatialCache};
-
-/// `'trail' | 'unpaved-road' | 'paved-road'`.
-pub type RoadSurface = LandRouteSurface;
-
-/// Absolute grade limit per buildable tier (`MAX_GRADE[tier]`).
-pub fn max_grade(tier: RoadSurface) -> f64 {
-    match tier {
-        RoadSurface::PavedRoad => 0.03,
-        _ => 0.05,
-    }
-}
-
-/// Switchback grade per tier (`SWITCHBACK_GRADE[tier]`).
-pub fn switchback_grade(tier: RoadSurface) -> f64 {
-    match tier {
-        RoadSurface::PavedRoad => 0.005,
-        _ => 0.012,
-    }
-}
-
-pub const RISE_AND_FALL_KM_PER_METER: f64 = 0.08;
-
-/// Yearly build + upkeep cost per km (`BUILD_COST_PER_KM[tier]`).
-pub fn build_cost_per_km(tier: RoadSurface) -> f64 {
-    match tier {
-        RoadSurface::PavedRoad => 1300.0,
-        _ => 550.0,
-    }
-}
-
-pub const GRADE_MIN_RUN_METERS: f64 = 120.0;
-pub const GRADE_MAX_RUN_METERS: f64 = 38_000.0;
-pub const TRAIL_GRADE_FACTOR: f64 = 180.0;
-pub const TRAIL_ALTITUDE_FREE_METERS: f64 = 300.0;
-pub const TRAIL_ALTITUDE_SCALE_METERS: f64 = 1500.0;
-/// `TRAIL_BIOME_FACTOR` = `{ ice: 60, alpine: 3, wetland: 1.6 }`.
-pub const TRAIL_BIOME_FACTOR_ICE: f64 = 60.0;
-pub const TRAIL_BIOME_FACTOR_ALPINE: f64 = 3.0;
-pub const TRAIL_BIOME_FACTOR_WETLAND: f64 = 1.6;
-pub const TRAIL_SUMMIT_FACTOR: f64 = 20.0;
-pub const TRAIL_SUB_SUMMIT_FACTOR: f64 = 6.0;
-pub const TRAIL_FORD_FACTOR: f64 = 1.8;
-pub const TRAIL_REUSE_FACTOR: f64 = 0.5;
-pub const BUILD_WETLAND_FACTOR: f64 = 1.3;
-pub const BUILD_FOREST_FACTOR: f64 = 1.1;
-pub const RIVER_CROSSING_BASE_COST: f64 = 20.0;
-pub const RIVER_CROSSING_REFERENCE_PER_KM: f64 = 400.0;
-pub const RIVER_CROSSING_MAX_FLUX_RATIO: f64 = 5.0;
-pub const DELAUNAY_DETOUR_RATIO: f64 = 2.0;
+use std::sync::Arc;
 
 fn biome_index(b: Biome) -> u8 {
     Biome::ALL.iter().position(|&x| x == b).unwrap() as u8
@@ -90,7 +44,11 @@ pub fn half_edge_grade(state: &WorldState, u: usize, v: usize, half_edge_index: 
 }
 
 fn grade_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
-    let run = f64::min(GRADE_MAX_RUN_METERS, f64::max(GRADE_MIN_RUN_METERS, spatial.half_edge_dist_meters[half_edge_index] as f64));
+    let run = crate::math::clamp_nan_lo(
+        spatial.half_edge_dist_meters[half_edge_index] as f64,
+        GRADE_MIN_RUN_METERS,
+        GRADE_MAX_RUN_METERS,
+    );
     rise_fall_on(spatial, u, v, half_edge_index) / run
 }
 
@@ -102,13 +60,17 @@ pub fn switchback_factor(grade: f64, tier: RoadSurface) -> f64 {
 
 /// Effective length (km) of a road at `tier` along a half-edge.
 pub fn road_effective_km(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
-    let spatial = get_route_spatial_cache(state);
+    road_effective_km_with(state, &get_route_spatial_cache(state), u, v, half_edge_index, tier)
+}
+
+/// `road_effective_km` for a caller that holds `state`'s route spatial cache.
+pub fn road_effective_km_with(state: &WorldState, spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
     if !is_step(state, u, v, half_edge_index) {
-        return road_effective_km_on(&spatial, u, v, half_edge_index, tier);
+        return road_effective_km_on(spatial, u, v, half_edge_index, tier);
     }
     let n = state.mesh.cell_neighbor_ids.len();
     spatial.memo_half_edge(crate::memo::HE_ROAD_EFFECTIVE_KM + surface_slot(tier), 0, half_edge_index, n, || {
-        road_effective_km_on(&spatial, u, v, half_edge_index, tier)
+        road_effective_km_on(spatial, u, v, half_edge_index, tier)
     })
 }
 
@@ -159,9 +121,38 @@ pub fn trail_cost_per_meter(
     river_threshold: f64,
     context: &TrailCostContext,
 ) -> f64 {
+    let caches = TrailCostCaches::of(state);
+    trail_cost_per_meter_with(state, &caches, u, v, half_edge_index, river_threshold, context)
+}
+
+/// The world's cached measures that `trail_cost_per_meter` reads on every edge.
+pub struct TrailCostCaches {
+    pub(crate) spatial: Arc<RouteSpatialCache>,
+    hydro: Arc<RiverCrossingIndex>,
+}
+
+impl TrailCostCaches {
+    pub fn of(state: &WorldState) -> Self {
+        Self { spatial: get_route_spatial_cache(state), hydro: get_river_crossing_index(state) }
+    }
+}
+
+/// `trail_cost_per_meter` for a caller that holds `state`'s caches.
+pub fn trail_cost_per_meter_with(
+    state: &WorldState,
+    caches: &TrailCostCaches,
+    u: usize,
+    v: usize,
+    half_edge_index: usize,
+    river_threshold: f64,
+    context: &TrailCostContext,
+) -> f64 {
     let cells = &state.cells;
-    let spatial = get_route_spatial_cache(state);
-    if context.forbid_ice_and_summits && Some(v) != context.goal_cell && is_trail_forbidden_cell(state, v) {
+    let (spatial, hydro_idx) = (&*caches.spatial, &*caches.hydro);
+    if context.forbid_ice_and_summits
+        && Some(v) != context.goal_cell
+        && (cells.biome_id[v] == ice_biome() || spatial.peak_class[v] == 4)
+    {
         return f64::INFINITY;
     }
     // `(1 + G * grade) * (1 + altitude) * biome`: the leading products of the TS expression (same
@@ -169,9 +160,9 @@ pub fn trail_cost_per_meter(
     let step = is_step(state, u, v, half_edge_index);
     let base = if step {
         let n = state.mesh.cell_neighbor_ids.len();
-        spatial.memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
+        spatial.memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, spatial, u, v, half_edge_index))
     } else {
-        trail_base_cost(state, &spatial, u, v, half_edge_index)
+        trail_base_cost(state, spatial, u, v, half_edge_index)
     };
     let peak = if Some(v) == context.goal_cell { 0 } else { spatial.peak_class[v] };
     let summit = if peak == 4 {
@@ -181,7 +172,6 @@ pub fn trail_cost_per_meter(
     } else {
         1.0
     };
-    let hydro_idx = get_river_crossing_index(state);
     let hydro = if step {
         hydro_idx.edge_hydro_cost_cached(state, u, v, half_edge_index)
     } else {
@@ -237,7 +227,22 @@ pub fn build_cost(state: &WorldState, u: usize, v: usize, half_edge_index: usize
     if !is_step(state, u, v, half_edge_index) {
         return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
     }
-    let spatial = get_route_spatial_cache(state);
+    build_cost_with(state, &get_route_spatial_cache(state), u, v, half_edge_index, tier, river_threshold)
+}
+
+/// `build_cost` for a caller that holds `state`'s route spatial cache.
+pub fn build_cost_with(
+    state: &WorldState,
+    spatial: &RouteSpatialCache,
+    u: usize,
+    v: usize,
+    half_edge_index: usize,
+    tier: RoadSurface,
+    river_threshold: f64,
+) -> f64 {
+    if !is_step(state, u, v, half_edge_index) {
+        return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
+    }
     let n = state.mesh.cell_neighbor_ids.len();
     spatial.memo_half_edge(crate::memo::HE_BUILD_COST + surface_slot(tier), river_threshold.to_bits(), half_edge_index, n, || {
         build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold)

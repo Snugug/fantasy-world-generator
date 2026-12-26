@@ -8,19 +8,29 @@ use crate::core::{ArchitecturalSphere, ArchitecturalStyle, Prng, WorldState, BIO
 use crate::gen::min_heap::MinHeap;
 use rustc_hash::FxHashSet;
 
+/// The land architectural spheres spread over: which cells are dry, how habitable each is, each
+/// cell's neighbourhood, the dry cells no culture is pinned to, the map's diagonal and each
+/// half-edge's length.
+#[derive(Clone, Copy)]
+pub struct SphereLand<'p> {
+    pub dry_land_mask: &'p [u8],
+    pub habitability: &'p [f32],
+    pub neighborhoods: &'p [Option<CellNeighborhood>],
+    pub unpinned_dry_cells: &'p [usize],
+    pub diag_meters: f64,
+    pub half_edge_meters: &'p [f64],
+}
+
 /// `buildArchitecturalSpheres`: `(spheres, cellSphereId)`.
-#[allow(clippy::too_many_arguments)]
 pub fn build_architectural_spheres(
     state: &WorldState,
-    dry_land_mask: &[u8],
-    habitability: &[f32],
-    neighborhoods: &[Option<CellNeighborhood>],
-    unpinned_dry_cells: &[usize],
-    diag_meters: f64,
-    half_edge_meters: &[f64],
+    land: SphereLand<'_>,
     style_pool: &[ArchitecturalStyle],
     rng: &mut Prng,
 ) -> (Vec<ArchitecturalSphere>, Vec<u8>) {
+    let SphereLand {
+        dry_land_mask, habitability, neighborhoods, unpinned_dry_cells, diag_meters, half_edge_meters,
+    } = land;
     let landmasses = find_major_landmass_anchors(state, dry_land_mask, habitability);
     let sphere_count = sphere_count_for(state, landmasses.len(), unpinned_dry_cells.len());
     let anchor_cells = pick_sphere_anchors(state, &landmasses, habitability, unpinned_dry_cells, diag_meters, sphere_count);

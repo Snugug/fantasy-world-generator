@@ -5,6 +5,14 @@ use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 
 use std::f64::consts::PI;
 
+/// Where ranges leave their volcano marks: the tectonic setting they are raised in, and each cell's
+/// volcano score and setting, written as ridges are sculpted.
+pub struct VolcanoMarks<'p> {
+    pub setting_code: u8,
+    pub score: &'p mut [f32],
+    pub setting: &'p mut [u8],
+}
+
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     /// How high the ridge stands at the spine cell `c`, a fraction `u` along it: tapered at the
     /// ends, dipped at the two passes `pass_pos` and roughened by ridged noise.
@@ -19,8 +27,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     self.cell_y[c] as f64 * 10.5 - ridge_salt * 2.3,
                     3,
                 );
-        let prominence = (0.62 + 0.38 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
-        prominence
+        (0.62 + 0.38 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod
     }
 
     /// Sprout natural branching lateral spur ridges (FMG signature!): up to two random steps
@@ -42,7 +49,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 break;
             }
             self.bfs_stamp[nb] = id;
-            self.bfs_change[nb] = (self.bfs_change[spur_cur] as f64 * (0.70 + self.rng.next() * 0.16)) as f32;
+            self.bfs_change[nb] = (self.bfs_change[spur_cur] as f64 * (0.70 + self.rng.next_unit() * 0.16)) as f32;
             queue.push(nb);
             touched.push(nb);
             spur_cur = nb;
@@ -68,7 +75,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if self.bfs_stamp[nb] == id {
                     continue;
                 }
-                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.87 + self.rng.next() * 0.26);
+                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.87 + self.rng.next_unit() * 0.26);
                 if next_val > 1.6 {
                     self.bfs_stamp[nb] = id;
                     self.bfs_change[nb] = next_val as f32;
@@ -102,17 +109,17 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     }
 
     /// FMG `expandRidgeAlongSpine` along a tectonic spine (`sculptTectonicRidge`).
-    #[allow(clippy::too_many_arguments)]
     pub fn sculpt_tectonic_ridge(
         &mut self,
         spine: &[usize],
         peak_base: f64,
         ridge_salt: f64,
         prefer_land: bool,
-        volc_setting_code: u8,
-        volc_score_out: &mut [f32],
-        volc_setting_out: &mut [u8],
+        volcanoes: VolcanoMarks<'_>,
     ) {
+        let VolcanoMarks {
+            setting_code: volc_setting_code, score: volc_score_out, setting: volc_setting_out,
+        } = volcanoes;
         if spine.len() < 3 {
             return;
         }

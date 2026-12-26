@@ -15,7 +15,7 @@ pub const LINE_LAYER_COUNT: usize = 9;
 /// Number of `f32` scalars per compact clipped line segment exported for GPU compute extrusion.
 pub const CLIPPED_SEGMENT_FLOATS: usize = 16;
 
-/// Analytic SDF rank-marker codepoints matching `packages/tiles/src/sdf-atlas/render-rank-marker-glyph.ts`:
+/// Analytic SDF rank-marker codepoints (drawn by `crate::glyph_atlas`):
 /// index 0 = rank 1 (hollow ring), 1 = rank 2 (solid dot), 2 = rank 3 (dot in ring), 3 = rank 4 (capital star).
 pub const RANK_MARKER_CHARS: [char; 4] = ['\u{E000}', '\u{E002}', '\u{E003}', '\u{E001}'];
 
@@ -290,7 +290,7 @@ impl GlyphMetricsTable {
         let mut ascii = [None; 128];
         let mut glyphs = FxHashMap::default();
         if data.len() > 2 {
-            for rec in data[2..].chunks_exact(10) {
+            for rec in data[2..].as_chunks::<10>().0 {
                 let cp = rec[0].round() as u32;
                 let e = GlyphEntry {
                     u0: rec[1], v0: rec[2], u1: rec[3], v1: rec[4],
@@ -327,4 +327,15 @@ impl GlyphMetricsTable {
             self.glyphs.get(&cp)
         }
     }
+}
+
+/// A run of text to lay out: where its first glyph starts and its baseline sits about the anchor, its
+/// font size and its tracking.
+#[derive(Clone, Copy)]
+pub struct GlyphRun<'p> {
+    pub text: &'p str,
+    pub start_x: f64,
+    pub baseline_y: f64,
+    pub font_size: f64,
+    pub tracking: f64,
 }

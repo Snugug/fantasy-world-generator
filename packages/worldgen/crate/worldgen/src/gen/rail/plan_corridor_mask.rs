@@ -31,7 +31,6 @@ pub(super) fn unit_vec_deg(lon: f64, lat: f64) -> [f64; 3] {
 /// mathematically sound unit-sphere chord bounds (falls back to `haversine_meters` only in the
 /// thin boundary shell).
 #[inline]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn within_ellipse_exact(
     ua: [f64; 3],
     ub: [f64; 3],
@@ -39,8 +38,7 @@ pub(super) fn within_ellipse_exact(
     (a_lon, a_lat): (f64, f64),
     (b_lon, b_lat): (f64, f64),
     (c_lon, c_lat): (f64, f64),
-    r: f64,
-    reach: f64,
+    (r, reach): (f64, f64),
 ) -> bool {
     let (dxa, dya, dza) = (ua[0] - uc[0], ua[1] - uc[1], ua[2] - uc[2]);
     let ca = (dxa * dxa + dya * dya + dza * dza).sqrt();
@@ -138,7 +136,7 @@ impl<'a> Plan<'a> {
                         continue;
                     }
                     let (lon, lat) = (mesh.cell_lon[nbu] as f64, mesh.cell_lat[nbu] as f64);
-                    if within_ellipse_exact(ua, ub, uxyz[nbu], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), r, reach) {
+                    if within_ellipse_exact(ua, ub, uxyz[nbu], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), (r, reach)) {
                         mask[nbu] = 1;
                         queue.push(nb);
                     }

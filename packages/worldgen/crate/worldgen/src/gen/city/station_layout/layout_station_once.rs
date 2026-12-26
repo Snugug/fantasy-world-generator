@@ -2,7 +2,7 @@
 
 use super::layout_context::StationLayoutContext;
 use super::station_calls::{end_of, StationLayoutInput};
-use super::station_layout::{StationEnd, StationLayout, AB};
+use super::layout_types::{StationEnd, StationLayout, AB};
 use std::collections::BTreeMap;
 
 /// Runs one complete station layout pass (platforms, throats, goods/depot, structures, service paths).

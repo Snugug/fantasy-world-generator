@@ -5,7 +5,7 @@ use super::river_bridge_probes::{compute_wet_run_alignment, deflect_out_of_water
 use super::river_crossing_index::{RiverCrossingIndex, RiverWaterHit};
 use super::route_bridge_cleanup::smooth_deflected_bank_run;
 use super::square_crossing::{emit_crossing, CrossingCtx};
-use super::terminal_wet_bridge::emit_terminal_wet_run;
+use super::terminal_wet_bridge::{emit_terminal_wet_run, TerminalWetRun, BridgeLimits};
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::gen::spline::Point2D;
@@ -87,17 +87,7 @@ impl WetRunRouter<'_> {
     /// Moves point `k` of the road out of the water onto the bank `bank_ref` is on.
     fn deflect_point(&self, k: usize, bank_ref: Point2D) -> Option<Point2D> {
         let h = self.wet_hits[k].unwrap();
-        deflect_out_of_water(
-            self.state,
-            self.idx,
-            self.dense[k],
-            h.axis_pt,
-            h.tangent,
-            h.width_m,
-            bank_ref,
-            self.m_per_deg,
-            false,
-        )
+        deflect_out_of_water(self.state, self.idx, self.dense[k], &h, bank_ref, self.m_per_deg, false)
     }
 
     /// Moves the points `ks` of a wet run onto one bank, each following the one before
@@ -126,16 +116,7 @@ impl WetRunRouter<'_> {
                 .copied()
                 .or_else(|| deflected_pts.last().copied())
                 .unwrap_or(entry_dry);
-            if let Some((b0, b1, span)) = snap_perpendicular_crossing(
-                self.state,
-                self.idx,
-                approach_pt,
-                self.dense[pk],
-                exit_dry,
-                ph.tangent,
-                ph.width_m,
-                self.m_per_deg,
-            ) {
+            if let Some((b0, b1, span)) = snap_perpendicular_crossing(self.state, self.idx, [approach_pt, self.dense[pk], exit_dry], ph.tangent, ph.width_m, self.m_per_deg) {
                 if best_cross.is_none_or(|(_, _, bs, _)| span < bs) {
                     best_cross = Some((b0, b1, span, pk - run.start));
                 }
@@ -219,16 +200,7 @@ impl WetRunRouter<'_> {
 
         if is_longitudinal {
             self.emit_along_bank(run, same_bank, clean);
-        } else if let Some((b0, b1, _)) = snap_perpendicular_crossing(
-            self.state,
-            self.idx,
-            entry_dry,
-            dense[mid_idx],
-            exit_dry,
-            mid_hit.tangent,
-            max_w,
-            m_per_deg,
-        ) {
+        } else if let Some((b0, b1, _)) = snap_perpendicular_crossing(self.state, self.idx, [entry_dry, dense[mid_idx], exit_dry], mid_hit.tangent, max_w, m_per_deg) {
             let cx = CrossingCtx {
                 state: self.state,
                 idx: self.idx,
@@ -278,17 +250,11 @@ pub(super) fn deflect_and_snap_pass(
         let run = router.wet_run_from(i);
         if run.start == 0 || run.end + 1 == dense.len() {
             emit_terminal_wet_run(
-                state,
-                idx,
-                dense,
-                &wet_hits,
-                run.start,
-                run.end,
-                run.len_m,
-                run.max_w,
-                min_bridge_w,
-                m_per_deg,
-                &mut clean,
+                state, idx,
+                TerminalWetRun {
+                    dense, wet_hits: &wet_hits, run_start: run.start, run_end: run.end, run_len_m: run.len_m,
+                },
+                BridgeLimits { max_w: run.max_w, min_bridge_w, m_per_deg }, &mut clean,
             );
             i = run.end + 1;
             continue;

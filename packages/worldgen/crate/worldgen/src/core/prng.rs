@@ -42,15 +42,15 @@ pub fn create_prng(seed: u32) -> Prng {
 }
 
 impl Prng {
-    /// `next()`: all state words are uint32/int32 bit patterns; the arithmetic wraps exactly as the
-    /// JS `| 0` / `>>> 0` chain does.
+    /// The next number, in `[0, 1)`: all state words are uint32/int32 bit patterns; the arithmetic
+    /// wraps exactly as the JS `| 0` / `>>> 0` chain does.
     #[inline]
-    pub fn next(&mut self) -> f64 {
+    pub fn next_unit(&mut self) -> f64 {
         let (a, b, c, d) = (self.a, self.b, self.c, self.d);
         let t = a.wrapping_add(b);
         let na = b ^ (b >> 9);
         let nb = c.wrapping_add(c << 3);
-        let mut nc = (c << 21) | (c >> 11);
+        let mut nc = c.rotate_right(11);
         let nd = d.wrapping_add(1);
         let res = t.wrapping_add(nd);
         nc = nc.wrapping_add(res);
@@ -64,13 +64,13 @@ impl Prng {
     /// `range(min, max)`.
     #[inline]
     pub fn range(&mut self, min: f64, max: f64) -> f64 {
-        min + (max - min) * self.next()
+        min + (max - min) * self.next_unit()
     }
 
     /// `int(minIncl, maxIncl)`.
     #[inline]
     pub fn int(&mut self, min_incl: f64, max_incl: f64) -> f64 {
-        min_incl + (self.next() * (max_incl - min_incl + 1.0)).floor()
+        min_incl + (self.next_unit() * (max_incl - min_incl + 1.0)).floor()
     }
 
     /// `pick(items)`: index `Math.floor(next() * items.length)`. Throws (panics) on an empty array.
@@ -79,7 +79,7 @@ impl Prng {
         if len == 0 {
             panic!("Cannot pick from an empty array");
         }
-        (self.next() * len as f64).floor() as usize
+        (self.next_unit() * len as f64).floor() as usize
     }
 
     /// `pick(items)`.

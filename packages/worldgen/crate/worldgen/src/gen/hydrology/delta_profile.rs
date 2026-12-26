@@ -1,6 +1,7 @@
 //! Delta distributary width profiles (`C¹` Hermite bifurcation tapers with zero `|--|` step-seams),
 //! parent-collar ribbon welding, mouth-bar islands, and exact coastal opening spans.
 
+use super::delta_fan::DeltaSetting;
 use super::delta_clearance::{violates_arm_clearance, ExistingDeltaArm};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
@@ -53,7 +54,7 @@ pub fn build_delta_mouth_bars(
         let bar_hw = (w_loc * 0.14).clamp(24.0, 90.0);
         let span_m = surf.dist_m(arm_pts[mid0], arm_pts[mid1]);
         if span_m <= bar_hw * 11.0 && span_m >= bar_hw * 3.2 {
-            let side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+            let side = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
             let off = side * (bar_hw + w_loc * 0.14).min(w_loc * 0.34);
             if off.abs() > bar_hw + 12.0 {
                 let isl = super::bank_polygons::build_streamlined_island(
@@ -61,7 +62,7 @@ pub fn build_delta_mouth_bars(
                     &arm_pts[mid0..=mid1],
                     off,
                     bar_hw,
-                    rng.next() * 71.0,
+                    rng.next_unit() * 71.0,
                 );
                 if isl.len() >= 5 {
                     islands.push((isl, crate::core::RiverIslandKind::DeltaLobe));
@@ -166,11 +167,8 @@ pub fn compute_delta_arm_profile(
 
 /// Ensures the final coastal approach of a delta distributary meets the shoreline cleanly
 /// (`incidence >= 40°`) without crossing sibling arms or other rivers.
-#[allow(clippy::too_many_arguments)]
 pub fn align_delta_mouth_incidence(
-    surf: &HydroSurface<'_>,
-    world_grid: &RiverSpatialGrid,
-    self_river_idx: usize,
+    setting: DeltaSetting<'_>,
     start: Point2D,
     arm_w_m: f64,
     existing_arms: &[ExistingDeltaArm<'_>],
@@ -178,6 +176,7 @@ pub fn align_delta_mouth_incidence(
     shore: Point2D,
     wn: [f64; 2],
 ) {
+    let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     let n = pts.len();
     if n < 5 {
         return;

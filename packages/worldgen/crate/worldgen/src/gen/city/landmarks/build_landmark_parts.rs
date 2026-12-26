@@ -97,20 +97,33 @@ pub(super) fn parts_bounds_meters(parts: &[CityLandmarkPart]) -> [f64; 4] {
     [min_x, min_y, max_x, max_y]
 }
 
+/// Where a landmark stands and which way it faces.
+#[derive(Clone, Copy)]
+pub(super) struct LandmarkSpot {
+    pub(super) cx: f64,
+    pub(super) cy: f64,
+    pub(super) angle_rad: f64,
+}
+
+/// The architectural style a landmark is built in when it is not the city's own, with its spec.
+#[derive(Clone, Copy)]
+pub(super) struct LandmarkStyle {
+    pub(super) style_override: Option<ArchitecturalStyle>,
+    pub(super) style_spec_override: Option<&'static ArchitecturalStyleSpec>,
+}
+
 /// Builds the full set of `CityLandmarkPart` sub-buildings for an institution at `(cx, cy)`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_landmark_parts(
     kind: InstitutionKind,
     scale: InstitutionScale,
     ctx: &CitySiteContext,
-    cx: f64,
-    cy: f64,
-    angle_rad: f64,
+    spot: LandmarkSpot,
     rail_mode: RailAnchorMode,
     streets: Option<&mut StreetSegmentIndex>,
-    style_override: Option<ArchitecturalStyle>,
-    style_spec_override: Option<&'static ArchitecturalStyleSpec>,
+    style: LandmarkStyle,
 ) -> Vec<CityLandmarkPart> {
+    let LandmarkStyle { style_override, style_spec_override } = style;
+    let LandmarkSpot { cx, cy, angle_rad } = spot;
     let spec = LandmarkPartSpec { kind, scale, ctx, cx, cy, angle_rad, rail_mode, style_override, style_spec_override };
     let mut builder = LandmarkPartBuilder::new(&spec);
     push_landmark_kind_parts(&spec, streets, &mut builder);

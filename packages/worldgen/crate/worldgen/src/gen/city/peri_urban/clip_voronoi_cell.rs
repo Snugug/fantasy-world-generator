@@ -121,7 +121,7 @@ impl PeriUrbanBelt<'_, '_> {
                     next.push(part);
                     continue;
                 }
-                next.extend(clip_poly_outside_wall_segment(&part, center[0], center[1], ws[0], ws[1], ws[2], ws[3], ws[4]));
+                next.extend(clip_poly_outside_wall_segment(&part, center, [ws[0], ws[1]], [ws[2], ws[3]], ws[4]));
             }
             parts = next;
             if parts.is_empty() {

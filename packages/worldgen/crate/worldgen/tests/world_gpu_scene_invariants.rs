@@ -3,14 +3,14 @@
 use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, RawMesh, SliceTileCache, CLIPPED_SEGMENT_FLOATS};
 use fmg_worldgen::bakeoff_world_gpu::{
     pack_label_records_bytes, pack_label_records_u32, pack_share_nibbles, service_lane_code, ChunkedLineLayer,
-    ChunkedPolyLayer, CityGpuScene, GpuLabelRecord, StudioLayerId, WorldGpuCache, WorldGpuLabels, WorldGpuScene,
+    ChunkedPolyLayer, CityGpuScene, GpuLabelRecord, SceneWarmup, StudioLayerId, WarmScene, WorldGpuCache, WorldGpuLabels, WorldGpuScene,
     WorldTerrainGpuTables, GPU_LABEL_RECORD_WORDS, STUDIO_LAYER_COUNT, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
     WORLD_CHUNK_COUNT, WORLD_CHUNK_SCALE,
 };
 use fmg_worldgen::core::LandmassTemplate;
 use fmg_worldgen::loaded_world::LoadedWorld;
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 fn assert_send_sync<T: Send + Sync>() {}
 
@@ -24,12 +24,47 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
-        let mut world = LoadedWorld::from_state(state);
-        let slice_cache = SliceTileCache::build(&mut world);
+        let world = LoadedWorld::from_state(state);
+        let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
-        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
         (world, slice_cache, gpu_cache, atlas)
     })
+}
+
+/// The scene a renderer attaches is the same whether it was warmed on the pool while the caller
+/// did other work, or built in one go at attach.
+#[test]
+fn a_scene_warmed_on_the_pool_is_the_scene_built_at_attach() {
+    let (world, _, built, atlas) = shared_world();
+    let fresh = Arc::new(LoadedWorld::from_state(world.state.clone()));
+    let warm = SceneWarmup::start(Arc::clone(&fresh), Arc::new(atlas.clone())).finish().expect("the pool builds the scene");
+    let (warmed, _) = WorldGpuCache::from_warm(&fresh, warm);
+    assert_eq!(format!("{:?}", warmed.terrain), format!("{:?}", built.terrain));
+    assert_eq!(format!("{:?}", warmed.scene), format!("{:?}", built.scene));
+    assert_eq!(format!("{:?}", warmed.labels), format!("{:?}", built.labels));
+}
+
+/// The tile caches built alongside a world's last generation stage are the ones its finished
+/// state gives: the same tiles and the same scene as that state loaded afresh.
+#[test]
+fn caches_built_during_the_last_stage_match_the_finished_world() {
+    for (template, world_seed) in [(LandmassTemplate::Continents, 7), (LandmassTemplate::Mediterranean, 31337)] {
+        let params =
+            GenerateWorldParams { world_seed, target_cell_count: Some(4_000), template: Some(template), ..Default::default() };
+        let params_jsb = fmg_worldgen::jsb::to_bytes(&params).expect("params encode");
+        let mut generated = LoadedWorld::generate_mesh_jsb(&params_jsb).expect("mesh");
+        generated.finish_generate(&mut |_, _| {});
+        let fresh = LoadedWorld::from_state(generated.state.clone());
+        for (z, x, y) in [(0, 0, 0), (3, 4, 3), (5, 16, 15)] {
+            assert_eq!(generated.compile_tile_bundle(z, x, y), fresh.compile_tile_bundle(z, x, y), "tile {z}/{x}/{y}");
+        }
+        let atlas = GlyphMetricsTable::ascii_default();
+        let (early, late) = (WarmScene::build(&generated, &atlas), WarmScene::build(&fresh, &atlas));
+        assert_eq!(format!("{:?}", early.terrain), format!("{:?}", late.terrain));
+        assert_eq!(format!("{:?}", early.scene), format!("{:?}", late.scene));
+        assert_eq!(format!("{:?}", early.labels), format!("{:?}", late.labels));
+    }
 }
 
 #[test]
@@ -149,11 +184,11 @@ fn assert_city_lines_and_micro_labels(city: &CityGpuScene) {
         assert!(segs.iter().all(|v| v.is_finite()), "{name} finite");
     }
     assert!(!city.city_details.is_empty(), "capital city must emit detail outlines");
-    for seg in city.city_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+    for seg in city.city_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
         let kind = seg[9].round() as i32;
         assert!((20..=23).contains(&kind) || (36..=38).contains(&kind), "city_details lineKind: {kind}");
     }
-    for seg in city.city_rail_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+    for seg in city.city_rail_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
         let kind = seg[9].round() as i32;
         assert!(kind == 24 || (26..=34).contains(&kind), "city_rail_details lineKind: {kind}");
     }
@@ -190,7 +225,7 @@ fn city_gpu_scene_is_lazy_single_triangulated_and_valid() {
     assert_valid_raw_mesh(&city.micro_label_mesh, 10, "micro_label_mesh");
     assert!(!city.city_ground.is_empty() && !city.city_buildings.is_empty() && !city.city_streets.is_empty());
 
-    for v in city.city_buildings.vertices.chunks_exact(6) {
+    for v in city.city_buildings.vertices.as_chunks::<6>().0 {
         assert!((v[4] - 20.0).abs() > 0.5, "city_buildings must not contain duplicated shadow triangles");
     }
     let (mut cursor, mut total_shadow_indices) = (city.shadow_ranges[0].first_index, 0u32);
@@ -247,10 +282,10 @@ fn studio_layer_id_covers_all_49_layers_with_roundtrip_and_unique_bits() {
         assert_eq!(bit, 1u64 << idx);
         assert_eq!(mask & bit, 0, "duplicate bit for {layer:?}");
         mask |= bit;
-        assert_eq!(StudioLayerId::from_str(layer.as_str()), Some(layer));
+        assert_eq!(StudioLayerId::from_id(layer.as_str()), Some(layer));
     }
     assert_eq!(mask, (1u64 << 49) - 1);
-    assert_eq!(StudioLayerId::from_str("nonexistent-layer"), None);
+    assert_eq!(StudioLayerId::from_id("nonexistent-layer"), None);
     assert_eq!(StudioLayerId::MapOcean.as_str(), "map-ocean");
     assert_eq!(StudioLayerId::RuralSites.as_str(), "rural-sites");
 }
@@ -291,7 +326,7 @@ fn assert_poly_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
         assert!(!mesh.indices.is_empty(), "{layer:?} should produce polygons");
     }
     if matches!(layer, StudioLayerId::Religions | StudioLayerId::Languages | StudioLayerId::Cultures) {
-        for v in mesh.vertices.chunks_exact(6) {
+        for v in mesh.vertices.as_chunks::<6>().0 {
             let (m0, m1, m2) = (v[3].round() as u32, v[4].round() as u32, v[5].round() as u32);
             assert!(m0 > 0 || m1 > 0 || m2 > 0, "{layer:?} share vertex must have >= 1 active nibble");
         }
@@ -306,22 +341,22 @@ fn assert_line_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
         assert!(!lines.segments.is_empty(), "cells wireframe must be non-empty");
     }
     if layer == StudioLayerId::RailServices && !lines.segments.is_empty() {
-        for seg in lines.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in lines.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             assert!((8..=10).contains(&(seg[7].round() as i32)));
             assert!((0..10).contains(&(seg[8].round() as i32)));
             assert!(seg[9] > 999_999.5);
         }
     }
     if layer == StudioLayerId::Teleportation && !lines.segments.is_empty() {
-        assert!(lines.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|seg| seg[7] > 7.5));
+        assert!(lines.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|seg| seg[7] > 7.5));
     }
 }
 
 #[test]
 fn lazy_world_overlays_have_zero_startup_cost_and_valid_geometry() {
     let (world, slice_cache, _, atlas) = shared_world();
-    let mut fresh_world = LoadedWorld::from_state(world.state.clone());
-    let fresh_gpu = WorldGpuCache::build(&mut fresh_world, slice_cache, atlas);
+    let fresh_world = LoadedWorld::from_state(world.state.clone());
+    let fresh_gpu = WorldGpuCache::build(&fresh_world, slice_cache, atlas);
 
     let poly_overlays = [
         StudioLayerId::Biomes,
@@ -464,7 +499,7 @@ fn river_segments_pack_per_vertex_interpolated_taper_and_mouth_blend() {
         assert!(!layer.segments.is_empty(), "{name} non-empty");
         let mut saw_taper = false;
         let mut saw_blend_ramp = false;
-        for seg in layer.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in layer.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             let flags = seg[14].round() as u32;
             assert_ne!(flags & 4, 0, "{name} must set SEG_FLAG_INTERP_SCALARS");
             let (w0, w1) = (unpack_width(seg[8], false), unpack_width(seg[8], true));

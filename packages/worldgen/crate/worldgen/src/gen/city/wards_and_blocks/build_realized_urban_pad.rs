@@ -68,7 +68,7 @@ impl PadSamples {
     }
 
     /// 1. All placed buildings (covers interior blocks AND buildings just outside the outer ring).
-    /// Returns each building's distance from the center, sorted.
+    ///    Returns each building's distance from the center, sorted.
     fn sample_buildings(&mut self, buildings: &[CityBuildingFootprint]) -> Vec<f64> {
         let mut bldg_radii: Vec<f64> = Vec::with_capacity(buildings.len());
         for b in buildings {
@@ -182,8 +182,8 @@ pub fn build_realized_urban_pad(
 
     // Fill any empty angular sector by interpolating across neighboring populated sectors
     let mut populated_count = 0;
-    for k in 0..N {
-        if raw_r[k] > 0.0 {
+    for &r in raw_r.iter().take(N) {
+        if r > 0.0 {
             populated_count += 1;
         }
     }
@@ -241,11 +241,11 @@ fn clamp_to_dry_bank(ctx: &CitySiteContext, cur: &[f64; N]) -> Vec<Pt> {
     let two_pi = PI * 2.0;
     let single_bank = ctx.is_single_bank_estuary();
     let mut poly: Vec<Pt> = Vec::with_capacity(N);
-    for k in 0..N {
+    for (k, &cur_r) in cur.iter().enumerate() {
         let a = ((k as f64 + 0.5) / N as f64) * two_pi;
         let ux = f64::cos(a);
         let uy = f64::sin(a);
-        let mut r = cur[k];
+        let mut r = cur_r;
         let blocked = |x: f64, y: f64| -> bool {
             (ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(x, y))
                 || (single_bank && (ctx.is_in_river(x, y, 4.0) || !ctx.is_on_allowed_bank(x, y)))

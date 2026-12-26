@@ -13,6 +13,7 @@ use super::lay_pricer::Pricer;
 use super::lay_rules::{ChordCache, LaidStretch, LayRules};
 use super::lay_stretch::{lay_stretch_both, lay_stretch_core, StretchSpec};
 use super::plan_memo::LaidKey;
+use super::plan_memo_keys::LaidEnds;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -54,17 +55,16 @@ pub(super) fn prelay_independent_chains(emit: &mut Emit<'_, '_>, chains: &[Chain
 
 /// Pre-lays a batch of `(throat_meters, choice)` candidates for one trunk-branch chain in parallel.
 /// When `also_unsmoothed` is true, computes both `smooth=true` and `smooth=false` in a single DP pass.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn prelay_choice_batch(
     emit: &mut Emit<'_, '_>,
     ch: &Chain,
-    ends: (&crate::core::Settlement, &crate::core::Settlement, usize, usize, Option<usize>, Option<usize>, Option<[f64; 2]>, Option<[f64; 2]>),
+    ends: &super::emit_routes::StretchEnds<'_>,
     (head_plan, tail_plan): (Option<&super::emit_trunks::TrunkJunction>, Option<&super::emit_trunks::TrunkJunction>),
     throat_meters: f64,
     range: std::ops::Range<usize>,
     also_unsmoothed: bool,
 ) {
-    let (s_u, s_v, pre, suf, head_trunk, tail_trunk, at_u, at_v) = ends;
+    let super::emit_routes::StretchEnds { s_u, s_v, pre, suf, head_trunk, tail_trunk, at_u, at_v } = *ends;
     let mut specs = Vec::with_capacity(range.len());
     for choice in range {
         let h = head_trunk.and_then(|ht| head_plan.and_then(|p| emit.on_trunk_choice(ht, p, choice)));
@@ -82,25 +82,31 @@ pub(super) fn prelay_choice_batch(
             None => emit.station_end(ch.v, s_v, at_v),
         };
         let je = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: (throat_meters > 0.0).then_some(throat_meters) };
-        specs.push((cells_in, start, end, start_out, end_out, je, true, also_unsmoothed));
+        specs.push(PrelaySpec { cells: cells_in, ends: (start, end, start_out, end_out), junction_ends: je, smooth: true, also_unsmoothed });
     }
     prelay_stretch_specs(emit, specs);
 }
 
-/// Pre-lays a batch of `(cells, start, end, start_out, end_out, junction_ends, smooth, also_unsmoothed)`
-/// jobs in parallel and inserts the laid stretches into `emit.args.memo.laid`.
-#[allow(clippy::type_complexity)]
-pub(super) fn prelay_stretch_specs<'a>(
-    emit: &mut Emit<'_, '_>,
-    specs: Vec<(&'a [u32], [f64; 2], [f64; 2], Option<[f64; 2]>, Option<[f64; 2]>, JunctionEnds, bool, bool)>,
-) {
+/// A stretch to pre-lay: its cells and ends, the trunks it leaves, and whether it is smoothed
+/// (and laid unsmoothed as well).
+pub(super) struct PrelaySpec<'a> {
+    cells: &'a [u32],
+    ends: LaidEnds,
+    junction_ends: JunctionEnds,
+    smooth: bool,
+    also_unsmoothed: bool,
+}
+
+/// Pre-lays a batch of stretches in parallel and inserts the laid stretches into `emit.args.memo.laid`.
+pub(super) fn prelay_stretch_specs<'a>(emit: &mut Emit<'_, '_>, specs: Vec<PrelaySpec<'a>>) {
     let mut queued: FxHashSet<LaidKey> = FxHashSet::default();
     let mut jobs: Vec<ParLayJob<'a>> = Vec::with_capacity(specs.len());
-    for (cells, start, end, start_out, end_out, junction_ends, smooth, also_unsmoothed) in specs {
+    for PrelaySpec { cells, ends, junction_ends, smooth, also_unsmoothed } in specs {
+        let (start, end, start_out, end_out) = ends;
         let throat = junction_ends.throat_meters.unwrap_or(0.0);
-        let key = LaidKey::new(cells, start, end, start_out, end_out, junction_ends.start, junction_ends.end, throat, smooth);
+        let key = LaidKey::new(cells, ends, (junction_ends.start, junction_ends.end), throat, smooth);
         let uns_key = (also_unsmoothed && smooth).then(|| {
-            LaidKey::new(cells, start, end, start_out, end_out, junction_ends.start, junction_ends.end, throat, false)
+            LaidKey::new(cells, ends, (junction_ends.start, junction_ends.end), throat, false)
         });
         let need_main = !emit.args.memo.laid.contains_key(&key);
         let need_uns = uns_key.as_ref().is_some_and(|k| !emit.args.memo.laid.contains_key(k));
@@ -148,7 +154,7 @@ pub(super) fn prelay_ready_branch_wave(emit: &mut Emit<'_, '_>, chains: &[Chain]
         };
         let throat = super::emit_trunks::JUNCTION_THROATS_M[0];
         let junction_ends = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: Some(throat) };
-        let key = LaidKey::new(cells_in, start, end, start_out, end_out, h.is_some(), t.is_some(), throat, true);
+        let key = LaidKey::new(cells_in, (start, end, start_out, end_out), (h.is_some(), t.is_some()), throat, true);
         if let Some(ht) = head_trunk {
             used_trunks.insert(ht);
         }
@@ -180,6 +186,7 @@ fn commit_lay_jobs(emit: &mut Emit<'_, '_>, jobs: Vec<ParLayJob<'_>>) {
                 emit.args.memo.laid.insert(uk, us);
             }
         }
+        emit.args.laid_ground.chords.reserve(local_chords.len());
         for (ck, cv) in local_chords {
             emit.args.laid_ground.chords.entry(ck).or_insert(cv);
         }
@@ -207,7 +214,7 @@ fn independent_jobs<'c>(emit: &Emit<'_, '_>, chains: &'c [Chain]) -> Vec<ParLayJ
         }
         let (start, start_out) = emit.station_end(ch.u, s_u, emit.tangent_at(ch.u, ch.cells[1]));
         let (end, end_out) = emit.station_end(ch.v, s_v, emit.tangent_at(ch.v, ch.cells[len - 2]));
-        let key = LaidKey::new(&ch.cells, start, end, start_out, end_out, false, false, 0.0, true);
+        let key = LaidKey::new(&ch.cells, (start, end, start_out, end_out), (false, false), 0.0, true);
         if !emit.args.memo.laid.contains_key(&key) && queued_keys.insert(key.clone()) {
             jobs.push(ParLayJob {
                 key,
@@ -274,6 +281,22 @@ impl<'a> RulesTemplate<'a> {
     }
 }
 
+/// Most hands the stretches of one batch are dealt into.
+const LAY_HANDS_MOST: usize = 16;
+
+/// The jobs dealt into hands of two or more, longest first and one to each hand in turn, so the
+/// hands are about as much work as one another. A hand shares the chords its stretches read.
+fn deal_jobs(jobs: &[ParLayJob<'_>]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(jobs[i].cells.len()));
+    let mut hands: Vec<Vec<usize>> = vec![Vec::new(); (jobs.len() / 2).clamp(1, LAY_HANDS_MOST)];
+    let count = hands.len();
+    for (k, idx) in order.into_iter().enumerate() {
+        hands[k % count].push(idx);
+    }
+    hands
+}
+
 /// Lays all independent stretches in parallel with Rayon work-stealing.
 fn lay_jobs(emit: &mut Emit<'_, '_>, jobs: &[ParLayJob<'_>]) -> Vec<Batch> {
     let (state, tg) = (emit.args.state, emit.args.ground);
@@ -284,11 +307,8 @@ fn lay_jobs(emit: &mut Emit<'_, '_>, jobs: &[ParLayJob<'_>]) -> Vec<Batch> {
     let base_rules = RulesTemplate::from_rules(emit.args.lay_rules);
     let parent_gates = emit.args.lay_rules.gate_steps.borrow();
     let parent_gates_ref: &FxHashMap<GateStepsKey, GateSteps> = &parent_gates;
-    let mut order: Vec<usize> = (0..jobs.len()).collect();
-    order.sort_unstable_by_key(|&i| std::cmp::Reverse(jobs[i].cells.len()));
-    let chunk_size = order.len().div_ceil(4).max(2);
-    order
-        .par_chunks(chunk_size)
+    deal_jobs(jobs)
+        .par_iter()
         .map(|chunk| {
             let mut out = Vec::with_capacity(chunk.len());
             let mut local_chords = ChordCache::default();

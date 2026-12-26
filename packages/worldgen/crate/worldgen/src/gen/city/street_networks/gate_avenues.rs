@@ -1,5 +1,6 @@
 //! Regional highway gate avenues connecting external road entries into the urban arterial network.
 
+use super::street_line_emitter::LineLimits;
 use super::connect_point_to_main_road_network::ConnectOptions;
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::GatePoint;
@@ -36,7 +37,9 @@ impl StreetNetworkState {
             if crate::math::len2(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
                 pts.push(perim_pt);
             }
-            self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
+            self.add_line(ctx, CityStreetTier::Arterial, pts, w, LineLimits {
+                check_dry: true, clip_to_city: false, allow_station: true,
+            });
         } else {
             // Fallback orthogonal L-dogleg to nearest cardinal axis (never diagonal!)
             let elbow = if lx.abs() >= ly.abs() { self.rot_pt(lx, 0.0) } else { self.rot_pt(0.0, ly) };
@@ -47,7 +50,9 @@ impl StreetNetworkState {
             } else {
                 vec![outer_overlap_pt, gate.pos]
             };
-            self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
+            self.add_line(ctx, CityStreetTier::Arterial, pts, w, LineLimits {
+                check_dry: true, clip_to_city: false, allow_station: true,
+            });
         }
     }
 
@@ -65,7 +70,7 @@ impl StreetNetworkState {
             for pi in 0..line.pts.len().saturating_sub(1) {
                 let a = line.pts[pi];
                 let b = line.pts[pi + 1];
-                let Some(hit) = segment_intersection(gate_pos[0], gate_pos[1], inward_end[0], inward_end[1], a[0], a[1], b[0], b[1])
+                let Some(hit) = segment_intersection(gate_pos, inward_end, a, b)
                 else {
                     continue;
                 };
@@ -80,7 +85,6 @@ impl StreetNetworkState {
     /// 5. A real regional highway gate avenue.
     pub(super) fn add_gate_avenue(&mut self, ctx: &CitySiteContext, gate: &RoadGateEntry) {
         let profile = self.profile;
-        let (cx, cy) = (self.cx, self.cy);
         let ux = f64::cos(gate.angle_rad);
         let uy = f64::sin(gate.angle_rad);
         // Overlap outward across the urban hull handoff boundary while staying dry for a 0.0 px seamless handoff
@@ -106,8 +110,9 @@ impl StreetNetworkState {
         match best_ray_hit {
             Some((pt, _)) if !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, pt) => {
                 // Terminate EXACTLY on the receiving ring/arterial centerline
-                self.add_line(ctx, CityStreetTier::Arterial, vec![outer_overlap_pt, gate.pos, pt], w, true, false, true);
-                self.radial_arterial_rays.push((gate.angle_rad, crate::math::len2(gate.pos[0] - cx, gate.pos[1] - cy)));
+                self.add_line(ctx, CityStreetTier::Arterial, vec![outer_overlap_pt, gate.pos, pt], w, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             _ => {
                 // No direct inward ray intersection: join nearest main arterial

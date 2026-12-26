@@ -55,13 +55,7 @@ pub struct VolcanoReliefSpec {
 
 #[inline]
 pub(super) fn clamp01(t: f64) -> f64 {
-    if t <= 0.0 {
-        0.0
-    } else if t >= 1.0 {
-        1.0
-    } else {
-        t
-    }
+    crate::math::clamp_keep_nan(t, 0.0, 1.0)
 }
 
 #[inline]

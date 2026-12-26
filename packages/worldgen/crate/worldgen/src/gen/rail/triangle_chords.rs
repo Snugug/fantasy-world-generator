@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::dry_land::is_dry_land_cell;
 use super::triangle_chord_build::{build_chord_route, crosses_existing_seg, drawn_segs, heading, meet_deg, unit, Leg, Seg};
-use super::triangle_detours::detour_breaches;
+use super::triangle_detours::{detour_breaches, DetourKept};
 pub use super::triangle_detours::DetourLimits;
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::voronoi_geom::find_nearest_cell;
@@ -48,6 +48,7 @@ pub fn junction_triangle_chords(
     start_id: u32,
     is_interchange: &dyn Fn(u32) -> bool,
     limits: &DetourLimits,
+    kept: &mut DetourKept,
 ) -> Vec<Route> {
     let degree_of = station_degrees(rail_routes);
     let mut stations: Vec<u32> = degree_of
@@ -72,6 +73,7 @@ pub fn junction_triangle_chords(
         by_id,
         segs: None,
         breaches: None,
+        kept,
         chords: Vec::new(),
         next_id: start_id,
     };
@@ -169,6 +171,8 @@ struct Triangles<'t> {
     segs: Option<Vec<Seg>>,
     /// Journeys sent far round before any chord (built lazily on first candidate chord).
     breaches: Option<FxHashSet<(u32, u32)>>,
+    /// What the detour check keeps from one call to the next.
+    kept: &'t mut DetourKept,
     chords: Vec<Route>,
     next_id: u32,
 }
@@ -206,17 +210,18 @@ impl Triangles<'_> {
             segs.extend(curve_ll.windows(2).map(|w| (w[0][0], w[0][1], w[1][0], w[1][1], None, -1)));
             let chord = {
                 let legs = &self.legs_at[&station];
-                build_chord_route(self.rail_routes, station, &legs[i], &legs[j], ka, kb, &curve_ll, self.next_id)
+                build_chord_route(self.rail_routes, station, (&legs[i], ka), (&legs[j], kb), &curve_ll, self.next_id)
             };
             let breaches = self
                 .breaches
-                .get_or_insert_with(|| detour_breaches(self.state, self.rail_routes, self.is_interchange, self.limits));
+                .get_or_insert_with(|| detour_breaches(self.state, &self.by_id, self.rail_routes, self.is_interchange, self.limits, self.kept));
             // Through running onto the other line must not link stations far round that were not before.
             let mut all: Vec<&Route> = Vec::with_capacity(self.rail_routes.len() + self.chords.len() + 1);
             all.extend_from_slice(self.rail_routes);
             all.extend(self.chords.iter());
             all.push(&chord);
-            if detour_breaches(self.state, &all, self.is_interchange, self.limits).iter().any(|k| !breaches.contains(k)) {
+            let with_chord = detour_breaches(self.state, &self.by_id, &all, self.is_interchange, self.limits, self.kept);
+            if with_chord.iter().any(|k| !breaches.contains(k)) {
                 continue;
             }
             self.joined.insert(pair(a_far, b_far));
@@ -269,7 +274,7 @@ impl Triangles<'_> {
                 let Some(curve_ll) = chord_curve(local, a, b, ka, kb, d) else { continue };
                 (ka, kb, curve_ll)
             };
-            if self.chord_clear(local, station, i, j, ka, kb, &curve_ll) {
+            if self.chord_clear(local, station, (i, ka), (j, kb), &curve_ll) {
                 return Some((ka, kb, curve_ll));
             }
         }
@@ -278,7 +283,7 @@ impl Triangles<'_> {
 
     /// Whether the chord's curve keeps to dry land and crosses no track (only the two segments of
     /// each line it leaves from are its own).
-    fn chord_clear(&mut self, local: LocalFrame, station: u32, i: usize, j: usize, ka: usize, kb: usize, curve_ll: &[[f64; 2]]) -> bool {
+    fn chord_clear(&mut self, local: LocalFrame, station: u32, (i, ka): (usize, usize), (j, kb): (usize, usize), curve_ll: &[[f64; 2]]) -> bool {
         let mut prev_cell = local.cell_id as usize;
         for &[lon, lat] in curve_ll {
             let c = find_nearest_cell(&self.state.mesh, lon, lat, prev_cell as f64);

@@ -81,7 +81,7 @@ pub(crate) fn emit_urban_basins(
     let axis = part.primary_axis_rad;
 
     if part.water_features.contains(&ManmadeWaterFeature::ArtificialLake) {
-        let lake_r = f64::min(96.0, f64::max(38.0, base_r * 0.115));
+        let lake_r = crate::math::clamp_nan_lo(base_r * 0.115, 38.0, 96.0);
         if let Some([lx, ly]) = find_dry_basin_site(part, ctx, lake_r, &[0.44, 0.56, 0.34, 1.18, 1.32], axis + 0.55) {
             let is_formal = matches!(
                 style,
@@ -117,7 +117,7 @@ pub(crate) fn emit_urban_basins(
         && style != ArchitecturalStyle::SoutheastAsian
         && part.scale_band != SettlementScaleBand::Village
     {
-        let res_r = f64::min(52.0, f64::max(24.0, base_r * 0.068));
+        let res_r = crate::math::clamp_nan_lo(base_r * 0.068, 24.0, 52.0);
         if let Some([rx, ry]) = find_dry_basin_site(part, ctx, res_r, &[0.44, 0.58, 0.70], ctx.uphill_angle_rad) {
             let basin = rect_poly(res_r * 1.9, res_r * 1.4, axis, rx, ry);
             let curb = rect_poly(res_r * 1.9 + 10.0, res_r * 1.4 + 10.0, axis, rx, ry);

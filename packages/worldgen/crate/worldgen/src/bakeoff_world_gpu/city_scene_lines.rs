@@ -9,7 +9,7 @@ use crate::bakeoff_tiles::city_codes::{
     project_quantized_into, street_draw_order, street_line_kind, wall_line_kind, LINE_KIND_DIRT_TRACK,
     LINE_KIND_FREIGHT_TRACK, LINE_KIND_RAIL_BRIDGE_DECK, LINE_KIND_WATER,
 };
-use crate::bakeoff_tiles::city_macro_ctx::{build_overlapping_city_ctxs, HubTarget, RailStationLookup};
+use crate::bakeoff_tiles::city_macro_ctx::{build_overlapping_city_ctxs, HubTarget, OverrideWindow, RailStationLookup};
 use crate::bakeoff_tiles::city_rail_overrides::compile_city_rails;
 use crate::bakeoff_tiles::city_rail_services::build_city_rail_services_segments;
 use crate::bakeoff_tiles::line_extrude::{
@@ -52,7 +52,7 @@ pub(super) fn flush_local_lines(mut queued: Vec<LocalQueuedLine>, sort: bool) ->
         append_run_as_clipped_segments(&scratch, [q.fid, q.cat], DEFAULT_MAX_MITER as f32, &mut out);
         if q.min_zoom > 0 {
             let z_bits = (q.min_zoom.min(31)) << 3;
-            for seg in out[start_f..].chunks_exact_mut(16) {
+            for seg in out[start_f..].as_chunks_mut::<16>().0 {
                 let base = (seg[14].round() as u32) & 7;
                 seg[14] = (base | z_bits) as f32;
             }
@@ -218,14 +218,12 @@ fn project_to_local(nx: &[f64], ny: &[f64], origin_nx: f64, origin_ny: f64, inv_
 
 /// Builds ALL city-adjusted macro transit overrides (`routes`, `rails`, `rails_through`,
 /// `rail_services`, `airships`, `teleportation`) with exact `f64` override bounds.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_city_macro_overrides(
     world: &LoadedWorld,
     slice_cache: &SliceTileCache,
     s: &IndexedSettlement,
     geom: Arc<RealizedSettlementGeometry>,
-    origin_nx: f64,
-    origin_ny: f64,
+    [origin_nx, origin_ny]: [f64; 2],
     merc_per_meter: f64,
     override_r_m: f64,
 ) -> CityMacroOverrides {
@@ -234,11 +232,10 @@ pub(super) fn build_city_macro_overrides(
     let override_box_merc = [lo[0], lo[1], hi[0], hi[1]];
     let inv_mpm = 1.0 / merc_per_meter;
     let out_clip = ClipBox { lo: -override_r_m, hi: override_r_m };
+    let window = OverrideWindow { lo, hi, origin_nx, origin_ny, merc_per_meter, inv_mpm, out_clip };
     let lookup = RailStationLookup::build(&world.state);
 
-    let road_cities = build_overlapping_city_ctxs(
-        world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Road, &lookup.nodes_lon_lat,
-    );
+    let road_cities = build_overlapping_city_ctxs(world, slice_cache, s, &geom, window, HubTarget::Road, &lookup.nodes_lon_lat);
     let mut city_routes = Vec::new();
     let (mut cands, mut scratch) = (Vec::new(), Vec::with_capacity(128));
     slice_cache.grids.routes.collect_sorted(lo, hi, &mut cands);
@@ -256,25 +253,16 @@ pub(super) fn build_city_macro_overrides(
         }
     }
 
-    let rail_cities = build_overlapping_city_ctxs(
-        world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Rail, &lookup.nodes_lon_lat,
-    );
-    let (city_rails, city_rails_through) =
-        compile_city_rails(world, slice_cache, &rail_cities, &lookup, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip);
+    let rail_cities = build_overlapping_city_ctxs(world, slice_cache, s, &geom, window, HubTarget::Rail, &lookup.nodes_lon_lat);
+    let (city_rails, city_rails_through) = compile_city_rails(world, slice_cache, &rail_cities, &lookup, window);
     let pieces = build_rail_service_pieces(&world.state);
-    let city_rail_services = build_city_rail_services_segments(
-        &world.state, &pieces, &rail_cities, &lookup, lo, hi, origin_nx, origin_ny, merc_per_meter, out_clip,
-    );
+    let city_rail_services = build_city_rail_services_segments(&world.state, &pieces, &rail_cities, &lookup, window);
 
-    let air_cities = build_overlapping_city_ctxs(
-        world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Airship, &lookup.nodes_lon_lat,
-    );
-    let city_airships = build_city_airships_override(&world.state, &air_cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip);
+    let air_cities = build_overlapping_city_ctxs(world, slice_cache, s, &geom, window, HubTarget::Airship, &lookup.nodes_lon_lat);
+    let city_airships = build_city_airships_override(&world.state, &air_cities, window);
 
-    let tp_cities = build_overlapping_city_ctxs(
-        world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Teleport, &lookup.nodes_lon_lat,
-    );
-    let city_teleportation = build_city_teleportation_override(&world.state, &tp_cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip);
+    let tp_cities = build_overlapping_city_ctxs(world, slice_cache, s, &geom, window, HubTarget::Teleport, &lookup.nodes_lon_lat);
+    let city_teleportation = build_city_teleportation_override(&world.state, &tp_cities, window);
 
     CityMacroOverrides {
         override_box_merc, city_routes, city_rails, city_rails_through,

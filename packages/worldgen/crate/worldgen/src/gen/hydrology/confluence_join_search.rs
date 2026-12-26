@@ -8,19 +8,7 @@ use crate::gen::spline::Point2D;
 
 /// The best `(tributary anchor vertex, parent join vertex)` whose chord crosses no river:
 /// an acute downstream join near `raw_v_idx` if there is one, else the best join anywhere.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn find_non_crossing_join(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
-    parent_pt: &impl Fn(usize) -> Point2D,
-    pv_count: usize,
-    pv_max: usize,
-    parent_slot: usize,
-    raw_v_idx: usize,
-    pts: &[Point2D],
-    target_angle_deg: f64,
-) -> Option<(usize, usize)> {
-    let search = JoinSearch { surf, grid, parent_pt, pv_count, pv_max, parent_slot, raw_v_idx, pts, target_angle_deg };
+pub(super) fn find_non_crossing_join<F: Fn(usize) -> Point2D>(search: &JoinSearch<'_, F>) -> Option<(usize, usize)> {
     if let Some(join) = search.acute_join_near_hint() {
         return Some(join);
     }
@@ -28,16 +16,16 @@ pub(super) fn find_non_crossing_join(
 }
 
 /// The tributary, its parent, and the join the search aims for.
-struct JoinSearch<'a, F: Fn(usize) -> Point2D> {
-    surf: &'a HydroSurface<'a>,
-    grid: &'a RiverSpatialGrid,
-    parent_pt: &'a F,
-    pv_count: usize,
-    pv_max: usize,
-    parent_slot: usize,
-    raw_v_idx: usize,
-    pts: &'a [Point2D],
-    target_angle_deg: f64,
+pub(super) struct JoinSearch<'a, F: Fn(usize) -> Point2D> {
+    pub(super) surf: &'a HydroSurface<'a>,
+    pub(super) grid: &'a RiverSpatialGrid,
+    pub(super) parent_pt: &'a F,
+    pub(super) pv_count: usize,
+    pub(super) pv_max: usize,
+    pub(super) parent_slot: usize,
+    pub(super) raw_v_idx: usize,
+    pub(super) pts: &'a [Point2D],
+    pub(super) target_angle_deg: f64,
 }
 
 impl<F: Fn(usize) -> Point2D> JoinSearch<'_, F> {

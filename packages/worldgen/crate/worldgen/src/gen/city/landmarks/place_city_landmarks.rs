@@ -41,10 +41,6 @@ pub(super) struct LocalRings {
 pub(super) struct LandmarkPlacer<'s, 'a> {
     pub ctx: &'s CitySiteContext<'a>,
     pub ward_part: &'s WardPartitionResult,
-    #[allow(dead_code)]
-    pub streets: &'s StreetNetworkResult,
-    #[allow(dead_code)]
-    pub walls_water: &'s WallsAndWaterResult,
     pub occupancy: &'s mut CircleOccupancyGrid,
     pub rng: &'s mut Prng,
     pub water_ring_entries: Vec<WaterRingEntry<'s>>,

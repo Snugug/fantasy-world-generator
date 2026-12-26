@@ -9,4 +9,4 @@ mod placement_passes;
 mod street_frontage;
 mod try_place_building;
 
-pub use generate_city_buildings::generate_city_buildings;
+pub use generate_city_buildings::{generate_city_buildings, BuiltSoFar};

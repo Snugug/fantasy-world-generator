@@ -1,7 +1,7 @@
 //! Comprehensive multi-seed / multi-template automated invariant test suite for Wave 2A:
 //! - WS-5: Thalweg river trade routes, gap-free/kink-free sea stitching, hydro-indexed world highways & bridges
 //! - WS-6: Urban bank topology, planned <= 300 m bridges, zero dry bridges, partial-polygon river parity,
-//!         moats, canals, ArtificialLake, coastal harbors, civic springs & peri-urban haul lanes
+//!   moats, canals, ArtificialLake, coastal harbors, civic springs & peri-urban haul lanes
 //! - WS-7: Canonical waterfront Watermills, Saltworks, Tanneries, connected millraces & road-setback rural sites
 
 mod transport_common;

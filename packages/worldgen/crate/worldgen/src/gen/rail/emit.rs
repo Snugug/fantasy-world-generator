@@ -11,7 +11,7 @@ use crate::core::Route;
 /// The box of a polyline (lon/lat as f64): least x, greatest x, least y, greatest y.
 pub fn track_box(a: &[f32]) -> [f64; 4] {
     let inf = f64::INFINITY;
-    a.chunks_exact(2).fold([inf, -inf, inf, -inf], |[x0, x1, y0, y1], p| {
+    a.as_chunks::<2>().0.iter().fold([inf, -inf, inf, -inf], |[x0, x1, y0, y1], p| {
         let (x, y) = (p[0] as f64, p[1] as f64);
         [if x < x0 { x } else { x0 }, if x > x1 { x } else { x1 }, if y < y0 { y } else { y0 }, if y > y1 { y } else { y1 }]
     })

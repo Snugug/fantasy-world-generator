@@ -80,16 +80,23 @@ pub fn build_river_spatial_trees(
     (StaticBBoxIndex::build(seg_items), StaticBBoxIndex::build(poly_items))
 }
 
+/// What a river's mouth is looked up in: rivers and waterbody kinds by id, the tree of river
+/// segments, and how near another river's segment its last vertex must lie to join it.
+struct MouthLookups<'a> {
+    river_by_id: &'a HashMap<u32, usize>,
+    waterbody_kind_by_id: &'a HashMap<u32, WaterbodyKind>,
+    river_segment_tree: &'a StaticBBoxIndex<RiverSegmentRef>,
+    confluence_tol_deg: f64,
+    confluence_tol_sq: f64,
+}
+
 fn resolve_river_mouth(
     state: &WorldState,
     river: &River,
-    river_by_id: &HashMap<u32, usize>,
-    waterbody_kind_by_id: &HashMap<u32, WaterbodyKind>,
-    river_segment_tree: &StaticBBoxIndex<RiverSegmentRef>,
-    confluence_tol_deg: f64,
-    confluence_tol_sq: f64,
+    lookups: &MouthLookups<'_>,
     tributary_counts: &mut HashMap<u32, u32>,
 ) -> (HitRiverMouthKind, Option<String>) {
+    let MouthLookups { river_by_id, waterbody_kind_by_id, river_segment_tree, confluence_tol_deg, confluence_tol_sq } = *lookups;
     if river.mouth_waterbody_id >= 0 {
         let kind = waterbody_kind_by_id
             .get(&(river.mouth_waterbody_id as u32))
@@ -214,21 +221,14 @@ pub fn build_river_meta_index(
     let corridor_pad_lat = rad_to_deg(10_000.0 / radius_m);
     let confluence_tol_deg = 0.08_f64.max(rad_to_deg(25_000.0 / radius_m));
     let confluence_tol_sq = confluence_tol_deg * confluence_tol_deg;
+    let lookups =
+        MouthLookups { river_by_id: &river_by_id, waterbody_kind_by_id, river_segment_tree, confluence_tol_deg, confluence_tol_sq };
     let mut out = HashMap::with_capacity(state.rivers.len());
 
     for river in &state.rivers {
         let len_km = polyline_length_meters(river.coordinates.as_slice(), radius_m) / 1000.0;
         let approx_width_m = get_river_peak_width_meters(river, map_width_km).round();
-        let (mouth_kind, confluence_river_name) = resolve_river_mouth(
-            state,
-            river,
-            &river_by_id,
-            waterbody_kind_by_id,
-            river_segment_tree,
-            confluence_tol_deg,
-            confluence_tol_sq,
-            &mut tributary_counts,
-        );
+        let (mouth_kind, confluence_river_name) = resolve_river_mouth(state, river, &lookups, &mut tributary_counts);
         let settlement_ids = find_settlements_along_river(
             state,
             river.coordinates.as_slice(),

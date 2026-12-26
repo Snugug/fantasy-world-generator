@@ -37,20 +37,27 @@ fn to_rtc(p: [f64; 2], origin: [f64; 2]) -> [f32; 2] {
     [((p[0] - origin[0]) * WORLD_CHUNK_SCALE) as f32, ((p[1] - origin[1]) * WORLD_CHUNK_SCALE) as f32]
 }
 
-#[allow(clippy::too_many_arguments)]
+/// One segment of a line: its two ends, the points before and after it for its joins, and the
+/// distance along the line at each end.
+#[derive(Clone, Copy)]
+pub(super) struct LineSegment {
+    pub(super) p0: [f64; 2],
+    pub(super) p1: [f64; 2],
+    pub(super) prev: Option<[f64; 2]>,
+    pub(super) next: Option<[f64; 2]>,
+    pub(super) dist0_merc: f64,
+    pub(super) dist1_merc: f64,
+}
+
 pub(super) fn push_segment_with_flags(
     grid: &mut WorldChunkGrid,
     buckets: &mut [Vec<f32>],
-    p0: [f64; 2],
-    p1: [f64; 2],
-    prev: Option<[f64; 2]>,
-    next: Option<[f64; 2]>,
-    dist0_merc: f64,
-    dist1_merc: f64,
+    seg: LineSegment,
     attrs: [f32; 4],
     extra_flags: u32,
     max_miter: f32,
 ) {
+    let LineSegment { p0, p1, prev, next, dist0_merc, dist1_merc } = seg;
     let dx = p1[0] - p0[0];
     let dy = p1[1] - p0[1];
     if dx * dx + dy * dy <= 1e-22 {
@@ -84,20 +91,16 @@ pub(super) fn push_segment_with_flags(
     ]);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn push_segment(
     grid: &mut WorldChunkGrid,
     buckets: &mut [Vec<f32>],
-    p0: [f64; 2],
-    p1: [f64; 2],
-    prev: Option<[f64; 2]>,
-    next: Option<[f64; 2]>,
-    dist0_merc: f64,
-    dist1_merc: f64,
+    seg: LineSegment,
     attrs: [f32; 4],
     max_miter: f32,
 ) {
-    push_segment_with_flags(grid, buckets, p0, p1, prev, next, dist0_merc, dist1_merc, attrs, 0, max_miter);
+    push_segment_with_flags(
+        grid, buckets, seg, attrs, 0, max_miter,
+    );
 }
 
 pub(super) fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
@@ -149,7 +152,10 @@ pub(super) fn pack_polyline_uniform(
         let seg_len = len2(p1[0] - p0[0], p1[1] - p0[1]);
         let prev = (i > 0).then(|| [nx[i - 1], ny[i - 1]]);
         let next = (i < last).then(|| [nx[i + 2], ny[i + 2]]);
-        push_segment(grid, buckets, p0, p1, prev, next, cum, cum + seg_len, attrs, max_miter);
+        push_segment(
+            grid, buckets, LineSegment { p0, p1, prev, next, dist0_merc: cum, dist1_merc: cum + seg_len }, attrs,
+            max_miter,
+        );
         cum += seg_len;
     }
 }
@@ -199,17 +205,12 @@ pub(super) fn build_river_line_layer(grid: &mut WorldChunkGrid, lines: &[Preproj
             let sb = pack_interp_unit(line.blends[i], line.blends[i + 1]);
             let attrs = [line.id as f32, river_line_cat(line.mouth_kind, backed), sa, sb];
             push_segment_with_flags(
-                grid,
-                &mut buckets,
-                [line.nx[i], line.ny[i]],
-                [line.nx[i + 1], line.ny[i + 1]],
-                prev,
-                next,
-                line.cum_merc[i],
-                line.cum_merc[i + 1],
-                attrs,
-                SEG_FLAG_INTERP_SCALARS,
-                RIVER_MAX_MITER,
+                grid, &mut buckets,
+                LineSegment {
+                    p0: [line.nx[i], line.ny[i]], p1: [line.nx[i + 1], line.ny[i + 1]], prev, next,
+                    dist0_merc: line.cum_merc[i], dist1_merc: line.cum_merc[i + 1],
+                },
+                attrs, SEG_FLAG_INTERP_SCALARS, RIVER_MAX_MITER,
             );
         }
     }
@@ -237,7 +238,10 @@ fn pack_polyline_rail_special(
         let sa = (sa_merc * WORLD_CHUNK_SCALE) as f32;
         let prev = (i > 0).then(|| [l.nx[i - 1], l.ny[i - 1]]);
         let next = (i < last).then(|| [l.nx[i + 2], l.ny[i + 2]]);
-        push_segment(grid, buckets, p0, p1, prev, next, cum, cum + seg_len, [l.fid, l.cat, sa, l.scalar_b], max_miter);
+        push_segment(
+            grid, buckets, LineSegment { p0, p1, prev, next, dist0_merc: cum, dist1_merc: cum + seg_len },
+            [l.fid, l.cat, sa, l.scalar_b], max_miter,
+        );
         cum += seg_len;
     }
 }

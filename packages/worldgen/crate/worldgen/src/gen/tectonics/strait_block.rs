@@ -4,7 +4,7 @@ use super::build_warp_grid::{clamp, smoothstep};
 use super::continent_sculpt::sculpt_continent;
 use super::extract_tectonic_boundaries::propagate_boundary_field;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::free_hill_bfs::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill, HillSeed};
 
 /// Sculpts each continental buffer, tracks shelf distances, places shelf islands, and builds the strait block mask.
 pub fn tectonic_topology_sculpt_free_hill_strait_block(
@@ -110,7 +110,10 @@ fn place_shelf_islands(
         let c = shelf_cells[ctx.rng.int(0.0, (shelf_cells.len() - 1) as f64) as usize];
         let mut ibuf = vec![0f32; n];
         let peak = ctx.rng.range(22.0, 30.0);
-        sculpt_free_hill(k, ctx, &mut ibuf, c, peak, compact_island_pow, None, -1, 34.0);
+        sculpt_free_hill(
+            k, ctx, &mut ibuf, HillSeed { start_cell: c, peak_h: peak, base_pow: compact_island_pow, max_cap: 34.0 },
+            None, -1,
+        );
         merge_land(ctx, &part.ocean_base, &ibuf, Some(&strait_block));
         i += 1;
     }

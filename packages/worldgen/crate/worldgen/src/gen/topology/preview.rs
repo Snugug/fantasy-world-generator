@@ -11,8 +11,11 @@ use crate::core::{
     EARTH_RADIUS_METERS,
 };
 
+/// What a preview mesh was built for: the seed and the preview's width and height.
+type PreviewKey = (u32, usize, usize);
+
 thread_local! {
-    static PREVIEW_CACHE: RefCell<Vec<((u32, usize, usize), PreviewCacheEntry)>> = const { RefCell::new(Vec::new()) };
+    static PREVIEW_CACHE: RefCell<Vec<(PreviewKey, PreviewCacheEntry)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// An empty 1,000-cell world of `template` on the cached preview mesh, ready for topology.

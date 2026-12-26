@@ -8,20 +8,35 @@ use super::route_bridge_cleanup::smooth_deflected_bank_run;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
 
-#[allow(clippy::too_many_arguments)]
+/// What a road may bridge: the widest water it crosses, the narrowest it needs a bridge for, and
+/// the metres in a degree there.
+#[derive(Clone, Copy)]
+pub(crate) struct BridgeLimits {
+    pub(crate) max_w: f64,
+    pub(crate) min_bridge_w: f64,
+    pub(crate) m_per_deg: f64,
+}
+
+/// A run of a densified road that lies in water: the road and the water each point hits, the run's
+/// first and last point, and its length.
+#[derive(Clone, Copy)]
+pub(crate) struct TerminalWetRun<'p> {
+    pub(crate) dense: &'p [Point2D],
+    pub(crate) wet_hits: &'p [Option<RiverWaterHit>],
+    pub(crate) run_start: usize,
+    pub(crate) run_end: usize,
+    pub(crate) run_len_m: f64,
+}
+
 pub(crate) fn emit_terminal_wet_run(
     state: &WorldState,
     idx: &RiverCrossingIndex,
-    dense: &[Point2D],
-    wet_hits: &[Option<RiverWaterHit>],
-    run_start: usize,
-    run_end: usize,
-    run_len_m: f64,
-    max_w: f64,
-    min_bridge_w: f64,
-    m_per_deg: f64,
+    run: TerminalWetRun<'_>,
+    limits: BridgeLimits,
     clean: &mut Vec<Point2D>,
 ) {
+    let TerminalWetRun { dense, wet_hits, run_start, run_end, run_len_m } = run;
+    let BridgeLimits { max_w, min_bridge_w, m_per_deg } = limits;
     let at_start = run_start == 0;
     let dry_ref_opt = if at_start {
         dense.get(run_end + 1).copied()
@@ -44,7 +59,7 @@ pub(crate) fn emit_terminal_wet_run(
             for k in range {
                 let h = wet_hits[k].unwrap();
                 if let Some(moved) =
-                    deflect_out_of_water(state, idx, dense[k], h.axis_pt, h.tangent, h.width_m, cur_ref, m_per_deg, false)
+                    deflect_out_of_water(state, idx, dense[k], &h, cur_ref, m_per_deg, false)
                 {
                     deflected.push(moved);
                     cur_ref = moved;
@@ -62,7 +77,7 @@ pub(crate) fn emit_terminal_wet_run(
             let mh = wet_hits[mid_idx].unwrap();
             let (a_ref, b_ref) = if at_start { (dense[0], dry_ref) } else { (dry_ref, dense[run_end]) };
             if let Some((b0, b1, _)) =
-                snap_perpendicular_crossing(state, idx, a_ref, dense[mid_idx], b_ref, mh.tangent, max_w, m_per_deg)
+                snap_perpendicular_crossing(state, idx, [a_ref, dense[mid_idx], b_ref], mh.tangent, max_w, m_per_deg)
             {
                 push_pt_dedup(clean, if at_start { b1 } else { b0 });
             }

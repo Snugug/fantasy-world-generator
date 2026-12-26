@@ -4,7 +4,7 @@ use super::brewery_winery::describe_rural_site_brewery_winery;
 use super::farmstead::describe_rural_site_farmstead;
 use super::orchard_estate::describe_rural_site_orchard_estate;
 use super::pastoral_ranch::describe_rural_site_pastoral_ranch;
-use super::resolve_mine_deposit::{resolve_mine_deposit, SiteDescriptor};
+use super::resolve_mine_deposit::{resolve_mine_deposit, SiteDescriptor, SiteGround};
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, RuralSiteKind, TradeGood};
 
 /// Input parameters describing a rural site's environmental and cultural context.
@@ -23,19 +23,15 @@ pub struct DescribeRuralSiteArgs {
 }
 
 /// Resolves specialty, production technique, trade goods, and naming suffixes for a rural site.
-#[allow(clippy::too_many_arguments)]
 pub fn describe_rural_site(
     kind: RuralSiteKind,
     regime: AgrarianRegime,
     biome: Biome,
     style: ArchitecturalStyle,
-    elev: f64,
-    temp_c: f64,
-    seismic: f64,
-    on_coast: bool,
-    has_tectonics: bool,
+    ground: SiteGround,
     roll: f64,
 ) -> SiteDescriptor {
+    let SiteGround { elev, temp_c, seismic, has_tectonics, on_coast } = ground;
     let args = DescribeRuralSiteArgs { kind, regime, biome, style, elev, temp_c, seismic, on_coast, has_tectonics, roll };
     match kind {
         RuralSiteKind::Farmstead => describe_rural_site_farmstead(&args),
@@ -57,7 +53,7 @@ pub fn describe_rural_site(
 /// Describes a mine site based on deposit geology and architectural style.
 fn describe_mine(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, biome, elev, temp_c, seismic, has_tectonics, on_coast, roll, .. } = *args;
-    let dep = resolve_mine_deposit(style, biome, elev, temp_c, seismic, has_tectonics, on_coast, roll);
+    let dep = resolve_mine_deposit(style, biome, SiteGround { elev, temp_c, seismic, has_tectonics, on_coast }, roll);
     SiteDescriptor {
         specialty: dep.specialty,
         technique: if dep.is_gem {

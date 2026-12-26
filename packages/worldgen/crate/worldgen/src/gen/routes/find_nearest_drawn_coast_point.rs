@@ -7,7 +7,7 @@ use crate::core::{GeoBounds, WorldState};
 use crate::gen::road_graph::{get_route_spatial_cache, RouteSpatialCache};
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub fn segment_crosses_drawn_coast(idx: &LandmassPolygonIndex, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
     if idx.empty {
@@ -34,7 +34,7 @@ pub fn segment_crosses_drawn_coast(idx: &LandmassPolygonIndex, ax: f64, ay: f64,
             let b = row + bx_cell;
             for k in idx.bucket_offsets[b] as usize..idx.bucket_offsets[b + 1] as usize {
                 let ei = idx.bucket_edges[k] as usize;
-                if segments_touch_or_cross_2d(ax, ay, bx, by, idx.edge_ax[ei], idx.edge_ay[ei], idx.edge_bx[ei], idx.edge_by[ei]) {
+                if segments_touch_or_cross_2d([ax, ay], [bx, by], [idx.edge_ax[ei], idx.edge_ay[ei]], [idx.edge_bx[ei], idx.edge_by[ei]]) {
                     return true;
                 }
             }
@@ -92,7 +92,7 @@ impl NearestCoastEdge {
             let dx = ex - ax;
             let dy = ey - ay;
             let l2 = dx * dx + dy * dy;
-            let t = if l2 > 1e-18 { f64::max(0.0, f64::min(1.0, ((lon - ax) * dx + (lat - ay) * dy) / l2)) } else { 0.0 };
+            let t = if l2 > 1e-18 { crate::math::clamp_nan_hi(((lon - ax) * dx + (lat - ay) * dy) / l2, 0.0, 1.0) } else { 0.0 };
             let cx = ax + dx * t;
             let cy = ay + dy * t;
             let d2 = (lon - cx) * (lon - cx) + (lat - cy) * (lat - cy);
@@ -157,10 +157,7 @@ impl NearestCoastEdge {
         let probe = 1.5e-4;
         let pos_in = is_inside_drawn_landmass(idx, best_cx + nx * probe, best_cy + ny * probe);
         let neg_in = is_inside_drawn_landmass(idx, best_cx - nx * probe, best_cy - ny * probe);
-        if pos_in && !neg_in {
-            nx = -nx;
-            ny = -ny;
-        } else if pos_in == neg_in && nx * (best_cx - lon) + ny * (best_cy - lat) < 0.0 {
+        if (pos_in && !neg_in) || (pos_in == neg_in && nx * (best_cx - lon) + ny * (best_cy - lat) < 0.0) {
             nx = -nx;
             ny = -ny;
         }
@@ -193,20 +190,22 @@ pub fn find_nearest_drawn_coast_point(
 }
 
 thread_local! {
-    /// `oceanClearanceCache`, keyed by the route spatial cache object.
-    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(std::sync::Arc<RouteSpatialCache>, Rc<OceanClearance>)>> = const { RefCell::new(None) };
+    /// This thread's handle on the grid, keyed by the route spatial cache object that owns it.
+    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(Arc<RouteSpatialCache>, Arc<OceanClearance>)>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn clear_ocean_clearance_tls() {
     OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = None);
 }
 
-pub fn ocean_clearance_of(state: &WorldState) -> Rc<OceanClearance> {
+/// The world's ocean clearance grid. It is built once per world and shared by every thread
+/// through the route spatial cache; each thread keeps a handle so later calls take no lock.
+pub fn ocean_clearance_of(state: &WorldState) -> Arc<OceanClearance> {
     let owner = get_route_spatial_cache(state);
-    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| std::sync::Arc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
+    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Arc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
         return had;
     }
-    let built = Rc::new(build_ocean_clearance(state));
-    OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = Some((owner, built.clone())));
-    built
+    let shared = owner.ocean_clearance.get_or_init(|| Arc::new(build_ocean_clearance(state))).clone();
+    OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = Some((owner, shared.clone())));
+    shared
 }

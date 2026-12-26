@@ -1,5 +1,6 @@
 //! Settlement site (`SettlementSite`, `institution`, `tag`) for settlement ontology.
 
+use super::water_features::{SettlementStanding, WaterSetting, WallForm};
 use super::detect_terrain_features::detect_terrain_features;
 use super::settlement_lookups::{MediumSet, SettlementLookups};
 use crate::core::{
@@ -110,8 +111,8 @@ pub(super) fn survey_settlement_site(state: &WorldState, rep: &SettlementLookups
     let arch = resolve_architecture(state, rep, s);
     let prosperity = settlement_prosperity(s);
     let inequality = draw_inequality(s, &mut rng, arch.primary_style);
-    let wall_topology =
-        settle_walls_and_water(state, s, &arch, &features, inequality, prosperity, flux_split, &mut rng);
+    let economy = SettlementEconomy { inequality, prosperity, land_trade: flux_split.0, sea_trade: flux_split.1 };
+    let wall_topology = settle_walls_and_water(state, s, &arch, &features, economy, &mut rng);
     let cell = s.cell_id as usize;
     SettlementSite {
         arch,
@@ -168,24 +169,32 @@ fn draw_inequality(s: &Settlement, rng: &mut Prng, style: ArchitecturalStyle) ->
         } else {
             0.04
         })
-        + rng.next() * 0.15
+        + rng.next_unit() * 0.15
         + style_spec.inequality_modifier;
-    f64::min(0.92, f64::max(0.08, raw_inequality))
+    crate::math::clamp_nan_lo(raw_inequality, 0.08, 0.92)
+}
+
+/// A settlement's economy as its walls and water works see it: how unequal and how prosperous it
+/// is, and its trade by land and by sea.
+#[derive(Clone, Copy)]
+struct SettlementEconomy {
+    inequality: f64,
+    prosperity: f64,
+    land_trade: f64,
+    sea_trade: f64,
 }
 
 /// Picks the wall topology and the manmade water features (a ruin or conquest overlay keeps its
 /// substrate's walls) and writes both to `s.physical_form`.
-#[allow(clippy::too_many_arguments)]
 fn settle_walls_and_water(
     state: &WorldState,
     s: &mut Settlement,
     arch: &SettlementArchitecture,
     features: &[SettlementTerrainFeature],
-    inequality: f64,
-    prosperity: f64,
-    (land_trade, sea_trade): (f64, f64),
+    economy: SettlementEconomy,
     rng: &mut Prng,
 ) -> WallTopology {
+    let SettlementEconomy { inequality, prosperity, land_trade, sea_trade } = economy;
     let cells = &state.cells;
     let scale_band = resolve_settlement_scale_band(s.population, s.administrative_tier);
     let wall_style_for_topology = if arch.layering_mode == ArchitectureLayeringMode::ReoccupiedRuin
@@ -213,20 +222,9 @@ fn settle_walls_and_water(
     let tier = s.administrative_tier;
     let pop = s.population;
     let water_features = super::water_features::select_settlement_water_features(
-        wall_style_for_topology,
-        scale_band,
-        wall_topology,
-        features,
-        biome,
-        elev,
-        precip,
-        flux,
-        tier,
-        pop,
-        prosperity,
-        land_trade,
-        sea_trade,
-        rng,
+        WallForm { wall_style: wall_style_for_topology, scale_band, wall_topology }, features,
+        WaterSetting { biome, elev, precip, flux },
+        SettlementStanding { tier, pop, prosperity, land_trade, sea_trade }, rng,
     );
     s.physical_form =
         SettlementPhysicalForm { wall_topology, terrain_features: features.to_vec(), water_features };

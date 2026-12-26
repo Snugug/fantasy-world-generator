@@ -73,7 +73,7 @@ pub(super) fn prepare_site_candidates(
     let settlements = &state.settlements;
     let b = cell_state.b.clone();
     let target_site_count =
-        f64::max(18.0, f64::min(340.0, (settlements.len() as f64 * 1.85 + (n as f64).sqrt() * 0.45).round()));
+        (settlements.len() as f64 * 1.85 + (n as f64).sqrt() * 0.45).round().clamp(18.0, 340.0);
     let mut occupied_cells: FxHashSet<u32> = FxHashSet::default();
     for s in settlements {
         occupied_cells.insert(s.cell_id);
@@ -85,9 +85,9 @@ pub(super) fn prepare_site_candidates(
         occupied_cells.insert(v.cell_id);
     }
     let min_site_spacing_deg =
-        f64::max(0.06, f64::min(0.65, (b.max_lon - b.min_lon) / (target_site_count.sqrt() * 2.1)));
+        crate::math::clamp_nan_hi((b.max_lon - b.min_lon) / (target_site_count.sqrt() * 2.1), 0.06, 0.65);
     let min_spacing_sq = min_site_spacing_deg * min_site_spacing_deg;
-    let min_sett_clear_deg = f64::max(0.08, f64::min(0.15, min_site_spacing_deg * 0.34));
+    let min_sett_clear_deg = crate::math::clamp_nan_hi(min_site_spacing_deg * 0.34, 0.08, 0.15);
     let min_sett_clear_sq = min_sett_clear_deg * min_sett_clear_deg;
     let settlement_coords: Vec<[f64; 2]> = settlements.iter().map(|s| [s.lon, s.lat]).collect();
     let placed_coords: Vec<[f64; 2]> = pinned.pinned_sites.iter().map(|p| [p.lon, p.lat]).collect();

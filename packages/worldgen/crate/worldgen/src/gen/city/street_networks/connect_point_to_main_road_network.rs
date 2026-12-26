@@ -1,5 +1,6 @@
 //! Connect point to main road network types (`ConnectOptions`) for street networks.
 
+use super::street_line_emitter::LineLimits;
 use super::generate_street_network::StreetNetworkState;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::Pt;
@@ -53,7 +54,7 @@ impl StreetNetworkState {
             return false;
         }
         let before = self.raw_lines.len();
-        self.add_line(ctx, tier, full_pts, w, true, false, allow_station);
+        self.add_line(ctx, tier, full_pts, w, LineLimits { check_dry: true, clip_to_city: false, allow_station });
         self.raw_lines.len() > before
     }
 
@@ -79,7 +80,7 @@ impl StreetNetworkState {
         if l2 < 1e-4 {
             return;
         }
-        let u = f64::max(0.0, f64::min(1.0, ((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2));
+        let u = crate::math::clamp_nan_hi(((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2, 0.0, 1.0);
         let jx = a[0] + u * sdx;
         let jy = a[1] + u * sdy;
         let d = crate::math::len2(jx - hub_pt[0], jy - hub_pt[1]);

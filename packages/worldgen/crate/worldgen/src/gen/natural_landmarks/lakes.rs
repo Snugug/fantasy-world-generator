@@ -128,7 +128,7 @@ fn add_lake(ctx: &mut LandmarkContext, build: &mut LandmarkBuild, w: &Waterbody,
     }
     if !sample.is_empty() {
         let target = SacredTarget::Landmark(build.landmarks.len());
-        build.candidates.push(SacredCandidate::new(SacredKind::Lake, lon, lat, culture_cell, sample, 0.0, area_km2, target));
+        build.candidates.push(SacredCandidate::new(SacredKind::Lake, [lon, lat], culture_cell, sample, 0.0, area_km2, target));
     }
     build.landmarks.push(lm);
 }

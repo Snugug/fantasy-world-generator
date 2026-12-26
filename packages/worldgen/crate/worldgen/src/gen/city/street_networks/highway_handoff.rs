@@ -60,7 +60,7 @@ fn pad_hits(a: Pt, b: Pt, pad_poly: &[Pt]) -> Vec<(f64, Pt)> {
     let mut hits: Vec<(f64, Pt)> = Vec::new();
     for pi in 0..pn {
         let (pa, pb) = (pad_poly[pi], pad_poly[(pi + 1) % pn]);
-        if let Some(hit) = segment_intersection(a[0], a[1], b[0], b[1], pa[0], pa[1], pb[0], pb[1]) {
+        if let Some(hit) = segment_intersection(a, b, pa, pb) {
             if !hits.iter().any(|(ht, _)| (ht - hit.t).abs() < 1e-4) {
                 hits.push((hit.t, [hit.x, hit.y]));
             }

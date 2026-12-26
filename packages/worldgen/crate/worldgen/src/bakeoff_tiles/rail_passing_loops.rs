@@ -211,7 +211,7 @@ pub fn append_rail_passing_loops(
         if cap.holding_along_m.is_empty() {
             continue;
         }
-        let pts: Vec<[f64; 2]> = r.coordinates[..].chunks_exact(2).map(|c| [c[0] as f64, c[1] as f64]).collect();
+        let pts: Vec<[f64; 2]> = r.coordinates[..].as_chunks::<2>().0.iter().map(|c| [c[0] as f64, c[1] as f64]).collect();
         if pts.len() < 2 {
             continue;
         }

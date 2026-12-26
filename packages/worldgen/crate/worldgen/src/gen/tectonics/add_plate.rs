@@ -29,8 +29,8 @@ pub struct RegimePlatesAddPlate {
 
 /// Initializes empty plate collections and random axis flip flags for a regime build.
 pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePlatesAddPlate {
-    let flip_x = args.rng.next() < 0.5;
-    let flip_y = args.rng.next() < 0.5;
+    let flip_x = args.rng.next_unit() < 0.5;
+    let flip_y = args.rng.next_unit() < 0.5;
     RegimePlatesAddPlate {
         used_names: FxHashSet::default(),
         plates: Vec::new(),
@@ -42,23 +42,26 @@ pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePl
     }
 }
 
+/// A plate to add: its centre and crust, its velocity, its weight, how far its sub-seeds spread, and
+/// its continent tier and hemisphere.
+#[derive(Clone, Copy)]
+pub struct PlateSpec {
+    pub cx: f64,
+    pub cy: f64,
+    pub crust_kind: TectonicCrustKind,
+    pub vx: f64,
+    pub vy: f64,
+    pub weight: f64,
+    pub sub_seed_spread: f64,
+    pub tier: ContinentTier,
+    pub hemisphere: i8,
+}
+
 impl RegimePlatesAddPlate {
     /// `addPlate(cx, cy, crustKind, vx, vy, weight = 1.0, subSeedSpread = 0.22, tier, hemisphere = 0)`;
     /// returns the new plate's index in `plates`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_plate(
-        &mut self,
-        args: &mut BuildRegimePlatesArgs<'_>,
-        cx: f64,
-        cy: f64,
-        crust_kind: TectonicCrustKind,
-        vx: f64,
-        vy: f64,
-        weight: f64,
-        sub_seed_spread: f64,
-        tier: ContinentTier,
-        hemisphere: i8,
-    ) -> usize {
+    pub fn add_plate(&mut self, args: &mut BuildRegimePlatesArgs<'_>, plate: PlateSpec) -> usize {
+        let PlateSpec { cx, cy, crust_kind, vx, vy, weight, sub_seed_spread, tier, hemisphere } = plate;
         let (span_x, span_y) = (args.span_x, args.span_y);
         let (main_x, main_y) = if span_x >= span_y { (span_x * 0.65, span_y) } else { (span_x, span_y * 0.65) };
         let (perp_x, perp_y) = if span_x >= span_y { (span_x * 0.6, span_y) } else { (span_x, span_y * 0.6) };
@@ -79,8 +82,8 @@ impl RegimePlatesAddPlate {
             y: cy - sin_s * half_span * main_y,
             weight: weight * rng.range(0.9, 1.08),
         });
-        if rng.next() < 0.5 {
-            let sign = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+        if rng.next_unit() < 0.5 {
+            let sign = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
             let perp = strike + sign * rng.range(1.1, 2.0);
             let rad = rng.range(sub_seed_spread * 0.35, sub_seed_spread * 0.7);
             seeds.push(PlateSeed {
@@ -126,12 +129,18 @@ mod tests {
             let mut rng_l = create_prng(seed);
             let mut args_l = BuildRegimePlatesArgs { template: LandmassTemplate::OldWorld, span_x: r, span_y: 1.0, rng: &mut rng_l };
             let mut ap_l = regime_plates_add_plate(&mut args_l);
-            ap_l.add_plate(&mut args_l, 0.5 * r, 0.5, TectonicCrustKind::Continental, 0.1, 0.0, 1.0, 0.22, ContinentTier::Primary, 0);
+            ap_l.add_plate(&mut args_l, PlateSpec {
+                cx: 0.5 * r, cy: 0.5, crust_kind: TectonicCrustKind::Continental, vx: 0.1, vy: 0.0, weight: 1.0,
+                sub_seed_spread: 0.22, tier: ContinentTier::Primary, hemisphere: 0,
+            });
 
             let mut rng_p = create_prng(seed);
             let mut args_p = BuildRegimePlatesArgs { template: LandmassTemplate::OldWorld, span_x: 1.0, span_y: r, rng: &mut rng_p };
             let mut ap_p = regime_plates_add_plate(&mut args_p);
-            ap_p.add_plate(&mut args_p, 0.5, 0.5 * r, TectonicCrustKind::Continental, 0.0, 0.1, 1.0, 0.22, ContinentTier::Primary, 0);
+            ap_p.add_plate(&mut args_p, PlateSpec {
+                cx: 0.5, cy: 0.5 * r, crust_kind: TectonicCrustKind::Continental, vx: 0.0, vy: 0.1, weight: 1.0,
+                sub_seed_spread: 0.22, tier: ContinentTier::Primary, hemisphere: 0,
+            });
 
             let (pl, pp) = (&ap_l.plates[0], &ap_p.plates[0]);
             assert_eq!(pl.seeds.len(), pp.seeds.len());

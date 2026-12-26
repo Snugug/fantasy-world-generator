@@ -216,6 +216,6 @@ fn meander_shortcut(w: &Waters, line: &TrackLine, (s0, e0): (usize, usize), (s1,
     if !same_bank {
         return None;
     }
-    let wp = deflect_out_of_water(w.state, w.rivers, mid, h.axis_pt, h.tangent, h.width_m, p0, w.m_per_deg, false)?;
+    let wp = deflect_out_of_water(w.state, w.rivers, mid, &h, p0, w.m_per_deg, false)?;
     (!w.seg_has_any_water(p0, wp) && !w.seg_has_any_water(wp, p1)).then(|| (s0, e1, vec![p0, wp, p1]))
 }

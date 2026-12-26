@@ -141,19 +141,26 @@ fn blend_free_hill(ctx: &TectonicTopologyFindNearestCell<'_, '_>, target: &mut [
     }
 }
 
+/// A free hill to raise: its summit cell and height, the power its flanks fall off by, and the
+/// height no cell is raised above.
+#[derive(Clone, Copy)]
+pub struct HillSeed {
+    pub start_cell: usize,
+    pub peak_h: f64,
+    pub base_pow: f64,
+    pub max_cap: f64,
+}
+
 /// `sculptFreeHill(target, startCell, peakH, basePow, prevLandDist, contIdx, maxCap = maxShieldFree)`.
-#[allow(clippy::too_many_arguments)]
 pub fn sculpt_free_hill(
     k: &FreeHillConsts,
     ctx: &mut TectonicTopologyFindNearestCell<'_, '_>,
     target: &mut [f32],
-    start_cell: usize,
-    peak_h: f64,
-    base_pow: f64,
+    hill: HillSeed,
     prev_land_dist: Option<&[f32]>,
     cont_idx: i64,
-    max_cap: f64,
 ) {
+    let HillSeed { start_cell, peak_h, base_pow, max_cap } = hill;
     if free_hill_start_blocked(k, ctx, start_cell, prev_land_dist, cont_idx) {
         return;
     }
@@ -184,7 +191,7 @@ pub fn sculpt_free_hill(
                 continue;
             }
             ctx.bfs_stamp[nb] = id;
-            let step_mul = f64::powf(k.drag_base * (0.87 + ctx.rng.next() * 0.26), hop_scale);
+            let step_mul = f64::powf(k.drag_base * (0.87 + ctx.rng.next_unit() * 0.26), hop_scale);
             let mut val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, base_pow)) * step_mul;
             let x = ctx.cell_x[nb] as f64;
             let y = ctx.cell_y[nb] as f64;

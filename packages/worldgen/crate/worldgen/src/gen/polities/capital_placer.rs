@@ -1,7 +1,7 @@
 //! Capital placement helper extracted from `try_place_capital.rs`.
 
 use super::settlement_anchors::SettlementAnchors;
-use super::create_stub_settlement::create_stub_settlement;
+use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::resolve_settlement_anchor::{resolve_settlement_anchor, PALETTE, REGIMES};
 use super::try_place_capital::first_living_culture_id;
 use crate::core::{
@@ -49,7 +49,7 @@ impl CapitalPlacer<'_> {
         let dominant_culture_id = if cell_culture > 0 { cell_culture } else { first_living };
         let sub_cid = cells.substrate_culture_id[c] as u32;
         let sub_str = cells.substrate_strength[c];
-        let use_substrate_toponym = sub_cid > 0 && sub_str >= 150 && self.toponym_rng.next() < 0.55;
+        let use_substrate_toponym = sub_cid > 0 && sub_str >= 150 && self.toponym_rng.next_unit() < 0.55;
         let cap_namebase = resolve_culture_language_namebase(state, Some(dominant_culture_id));
         let burg_toponym_base =
             if use_substrate_toponym { resolve_culture_language_namebase(state, Some(sub_cid)) } else { cap_namebase };
@@ -58,7 +58,7 @@ impl CapitalPlacer<'_> {
         let is_city_state = regime == PolityRegime::Oligarchy
             && self.city_state_count == 0
             && self.target_capitals >= 5.0
-            && self.rng.next() < 0.25;
+            && self.rng.next_unit() < 0.25;
         if is_city_state {
             self.city_state_count += 1;
         }
@@ -78,14 +78,7 @@ impl CapitalPlacer<'_> {
         self.placed_cells.push(c);
         self.placed_cell_set.insert(c);
         self.settlements.push(create_stub_settlement(
-            sid,
-            cap_name,
-            c,
-            lon,
-            lat,
-            pid,
-            cell_culture,
-            meta.world_seed,
+            sid, cap_name, StubSite { cell_id: c, lon, lat }, pid, cell_culture, meta.world_seed,
             AdministrativeTier::Capital,
         ));
         self.polities.push(sovereign_polity(pid, polity_name, regime, sid, dominant_culture_id));

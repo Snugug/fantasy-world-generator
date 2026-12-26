@@ -166,18 +166,31 @@ fn open_set_for_starts<'h>(heap: &'h mut IndexedHeap, start_oceans: &[usize], n:
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The two settlements a sea route joins.
+#[derive(Clone, Copy)]
+pub struct SeaEnds<'p> {
+    pub from_settlement: &'p Settlement,
+    pub to_settlement: &'p Settlement,
+}
+
+/// Ocean cells to start from and to make for in place of the settlements' own, where given.
+#[derive(Clone, Copy)]
+pub struct OceanCellOverrides<'p> {
+    pub start_oceans_override: Option<&'p [usize]>,
+    pub goal_oceans_override: Option<&'p [usize]>,
+}
+
 pub fn find_sea_path(
     state: &WorldState,
-    from_settlement: &Settlement,
-    to_settlement: &Settlement,
+    ends: SeaEnds<'_>,
     existing_sea_edges: &SeaEdgeSet,
     max_meters: f64,
     scratch: Option<&mut RouteSearchScratch>,
-    start_oceans_override: Option<&[usize]>,
-    goal_oceans_override: Option<&[usize]>,
+    oceans: OceanCellOverrides<'_>,
     mut harbor_cache: Option<&mut HarborCache>,
 ) -> Option<SeaPathResult> {
+    let OceanCellOverrides { start_oceans_override, goal_oceans_override } = oceans;
+    let SeaEnds { from_settlement, to_settlement } = ends;
     let meta = &state.meta;
     let mesh = &state.mesh;
     let start_harbor;
@@ -192,7 +205,7 @@ pub fn find_sea_path(
     let goal_oceans: &[usize] = match goal_oceans_override {
         Some(s) => s,
         None => {
-            goal_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache.as_deref_mut());
+            goal_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache);
             goal_harbor.as_ref().map_or(&[], |h| &h.ocean_cells[..])
         }
     };

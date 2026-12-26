@@ -178,7 +178,7 @@ impl SiteBuild<'_> {
                     m_r = r;
                 }
             }
-            self.base_radius_m = f64::min(7_000.0, f64::max(120.0, s_r / self.envelope.len() as f64));
+            self.base_radius_m = crate::math::clamp_nan_lo(s_r / self.envelope.len() as f64, 120.0, 7_000.0);
             self.max_extent_m = f64::min(7_400.0, f64::max(self.base_radius_m * 1.35, m_r * 1.15));
         }
     }

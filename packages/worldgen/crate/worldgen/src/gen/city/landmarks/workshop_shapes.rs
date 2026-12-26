@@ -36,8 +36,8 @@ impl LandmarkDraft<'_> {
             // Stone harbor quay: long masonry embankment running parallel along the shoreline, with a heavy
             // stone sea-wall coping along the waterward edge (+Y = +waterNormal) where vessels moor broadside
             // and a low customs portico / port storehouse set on the landward side of the quay deck.
-            let quay_l = f64::min(96.0, f64::max(36.0, s * 2.2));
-            let quay_d = f64::min(10.5, f64::max(6.5, s * 0.32));
+            let quay_l = crate::math::clamp_nan_lo(s * 2.2, 36.0, 96.0);
+            let quay_d = crate::math::clamp_nan_lo(s * 0.32, 6.5, 10.5);
             let wall_d = f64::min(3.2, quay_d * 0.3);
             self.pp.push_part(&rect_poly(quay_l, quay_d, angle_rad, cx, cy), Role::Plinth, 1, 0, None);
             let sea_wall_off = self.at(0.0, quay_d * 0.5 - wall_d * 0.5);

@@ -1,13 +1,12 @@
-//! Build transport (`EdgeSurfacesExt`, `WaterLane`, `trail_terrain_factor`, `per_tonne_cost`) for road economy.
+//! Build transport (`EdgeSurfacesExt`, `WaterLane`, `per_tonne_cost`, `build_transport`) for road economy.
 
 use crate::core::{Settlement, WorldState};
 use crate::gen::economy_trade::{
     mode_cost_per_tonne_km, TransportEdge, TransportGraph, TransportMode, SURFACE_CHANGE_COST_CART_PAVED,
     SURFACE_CHANGE_COST_TRAIL_ROAD,
 };
-use crate::gen::land_network::{
-    road_effective_km, trail_cost_per_meter, LandLink, LandNetwork, RoadSurface, TrailCostContext, TRAIL_REUSE_FACTOR,
-};
+use super::step_costs::StepCosts;
+use crate::gen::land_network::{road_effective_km, road_effective_km_with, LandNetwork, RoadSurface};
 use crate::gen::road_graph::{
     create_route_search_scratch, get_route_spatial_cache, half_edge_index, road_edge_key, RoadEdgeKey, RouteSearchScratch,
 };
@@ -38,27 +37,6 @@ pub struct WaterLane {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
-
-/// Trail travel cost per metre stepping u → v relative to flat open ground (≥ 1).
-#[allow(clippy::too_many_arguments)]
-pub fn trail_terrain_factor(
-    state: &WorldState,
-    net: &LandNetwork,
-    u: usize,
-    v: usize,
-    i: usize,
-    river_threshold: f64,
-    goal_cell: usize,
-    forbid_ice_and_summits: bool,
-) -> f64 {
-    let flat = if net.road_graph.edges.contains(&road_edge_key(u, v)) { TRAIL_REUSE_FACTOR } else { 1.0 };
-    let context = TrailCostContext {
-        road_graph: Some(&net.road_graph),
-        goal_cell: Some(goal_cell),
-        forbid_ice_and_summits,
-    };
-    trail_cost_per_meter(state, u, v, i, river_threshold, &context) / flat
-}
 
 /// Per-tonne cost of one mesh edge at a surface.
 pub fn per_tonne_cost(
@@ -133,29 +111,6 @@ pub fn surface_changes_per_tonne(surfaces: &[RoadSurface]) -> f64 {
     sum
 }
 
-/// `{ lengthKm, perTonne }` of a link along its current cells and surfaces.
-pub fn link_current_cost(state: &WorldState, net: &LandNetwork, link: &LandLink, river_threshold: f64) -> (f64, f64) {
-    let spatial = get_route_spatial_cache(state);
-    let dist = &spatial.half_edge_dist_meters;
-    let goal = link.cells[link.cells.len() - 1];
-    let mut length_km = 0.0;
-    let mut per_tonne = 0.0;
-    let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(link.cells.len());
-    for k in 0..link.cells.len() - 1 {
-        let u = link.cells[k];
-        let v = link.cells[k + 1];
-        let i = half_edge_index(state, u, v);
-        let km = dist[i] as f64 / 1000.0;
-        let surface = surface_of(net, u, v);
-        surfaces.push(surface);
-        length_km += km;
-        per_tonne += per_tonne_cost(state, u, v, i, surface, || {
-            trail_terrain_factor(state, net, u, v, i, river_threshold, goal, false)
-        });
-    }
-    (length_km, per_tonne + surface_changes_per_tonne(&surfaces))
-}
-
 // ---------------------------------------------------------------------------
 // Transport graph
 // ---------------------------------------------------------------------------
@@ -214,25 +169,21 @@ impl Neighbours<'_> {
 
 /// What the length of a chain of road is measured with.
 struct ChainMeasure<'a> {
-    net: &'a LandNetwork,
-    state: &'a WorldState,
-    /// Length (m) of each mesh half-edge.
-    dist: &'a [f32],
-    river_threshold: f64,
+    costs: StepCosts<'a>,
 }
 
 impl ChainMeasure<'_> {
     /// Symmetric trail factor for an undirected chain: the mean of both directions.
     fn edge_km(&self, u: usize, v: usize, surface: RoadSurface, start: usize, end: usize) -> f64 {
-        let (net, state, river_threshold) = (self.net, self.state, self.river_threshold);
-        let i = half_edge_index(state, u, v);
+        let costs = &self.costs;
+        let i = half_edge_index(costs.state, u, v);
         if surface != RoadSurface::Trail {
-            return road_effective_km(state, u, v, i, surface);
+            return road_effective_km_with(costs.state, costs.spatial(), u, v, i, surface);
         }
-        let km = self.dist[i] as f64 / 1000.0;
-        let j = half_edge_index(state, v, u);
-        let fwd = trail_terrain_factor(state, net, u, v, i, river_threshold, end, false);
-        let back = trail_terrain_factor(state, net, v, u, j, river_threshold, start, false);
+        let km = costs.spatial().half_edge_dist_meters[i] as f64 / 1000.0;
+        let j = half_edge_index(costs.state, v, u);
+        let fwd = costs.trail_terrain_factor([u, v], i, end);
+        let back = costs.trail_terrain_factor([v, u], j, start);
         km * 0.5 * (fwd + back)
     }
 }
@@ -250,7 +201,7 @@ fn road_chain_edges(
     nbs: &Neighbours<'_>,
     nodes: &mut TransportNodes,
 ) -> (Vec<TransportEdge>, FxHashMap<RoadEdgeKey, usize>) {
-    let net = measure.net;
+    let net = measure.costs.net;
     let mut edges: Vec<TransportEdge> = Vec::new();
     let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> =
         FxHashMap::with_capacity_and_hasher(net.road_graph.edges.len(), Default::default());
@@ -310,7 +261,6 @@ fn transport_edges_of_links(net: &LandNetwork, edge_of_mesh_edge: &FxHashMap<Roa
 }
 
 pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane], river_threshold: f64) -> TransportBuild {
-    let spatial = get_route_spatial_cache(state);
     let mut nodes = TransportNodes { node_of_cell: FxHashMap::default(), node_count: 0 };
 
     let mut node_of_settlement: FxHashMap<u32, usize> = FxHashMap::default();
@@ -324,7 +274,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     }
     let nbs = Neighbours { net, settlement_cells };
 
-    let measure = ChainMeasure { net, state, dist: &spatial.half_edge_dist_meters, river_threshold };
+    let measure = ChainMeasure { costs: StepCosts::new(state, net, river_threshold) };
     let (mut edges, edge_of_mesh_edge) = road_chain_edges(&measure, &nbs, &mut nodes);
 
     let lane_edge_ids: Vec<Option<usize>> = lanes

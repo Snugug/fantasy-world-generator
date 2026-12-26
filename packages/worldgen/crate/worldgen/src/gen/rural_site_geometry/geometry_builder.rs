@@ -14,8 +14,12 @@ use crate::gen::city::site_context::get_world_water_index::{get_world_water_inde
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// What a cached water index was built from: the world seed, the river count and the first
+/// river's length.
+type WaterIndexKey = (u32, usize, usize);
+
 thread_local! {
-    static RURAL_WATER_IDX_CACHE: RefCell<Option<((u32, usize, usize), Rc<CachedWorldWaterIndex>)>> =
+    static RURAL_WATER_IDX_CACHE: RefCell<Option<(WaterIndexKey, Rc<CachedWorldWaterIndex>)>> =
         const { RefCell::new(None) };
 }
 
@@ -58,7 +62,7 @@ impl<'a> RuralSiteGeometry<'a> {
         let ang = site.orientation_rad;
         let cos_a = f64::cos(ang);
         let sin_a = f64::sin(ang);
-        let r = f64::max(140.0, f64::min(520.0, site.radius_meters));
+        let r = crate::math::clamp_nan_hi(site.radius_meters, 140.0, 520.0);
         let fence_mat = fence_material_for_style(site.style);
         let ward_id = format!("rural-{}", site.id);
         let planet_r = state.meta.planet_radius_meters;
@@ -108,13 +112,11 @@ impl<'a> RuralSiteGeometry<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn push_ground(
         &mut self,
         raw_pts: &[Pt],
         kind: CityGroundKind,
         tone: f64,
-        _min_zoom: f64,
         detail_label: Option<&str>,
         produce_good: Option<TradeGood>,
         parcel_form: Option<&str>,

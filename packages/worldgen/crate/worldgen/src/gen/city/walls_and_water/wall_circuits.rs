@@ -2,7 +2,7 @@
 //! corridors, with its towers or bastions and the gatehouses of the outer circuit.
 
 use super::build_wall_circuit_ring::{always_unwalled_styles_has, build_wall_circuit_ring};
-use super::fort_nodes::{emit_wall_anchored_fort_nodes, CircuitSpec, GateState, WallRun};
+use super::fort_nodes::{emit_wall_anchored_fort_nodes, CircuitSpec, GateState, WallRun, CircuitStyle};
 use super::generate_walls_and_water::WallsAndWaterArgs;
 use super::fortification_state::{WallPolicy, WallsAndWaterState};
 use crate::core::{ArchitecturalStyle, CityStreetTier, Prng, SettlementScaleBand, WallMaterial, WallTopology};
@@ -95,16 +95,7 @@ impl WallCircuitBuilder<'_, '_> {
             let wa = raw_loop[wi];
             let wb = raw_loop[wi + 1];
             for ri in 0..l.pts.len().saturating_sub(1) {
-                let hit = segment_intersection(
-                    wa[0],
-                    wa[1],
-                    wb[0],
-                    wb[1],
-                    l.pts[ri][0],
-                    l.pts[ri][1],
-                    l.pts[ri + 1][0],
-                    l.pts[ri + 1][1],
-                );
+                let hit = segment_intersection(wa, wb, l.pts[ri], l.pts[ri + 1]);
                 if let Some(hit) = hit {
                     let seg_ang = f64::atan2(l.pts[ri + 1][1] - l.pts[ri][1], l.pts[ri + 1][0] - l.pts[ri][0]);
                     gs.add_gate(
@@ -112,8 +103,7 @@ impl WallCircuitBuilder<'_, '_> {
                         &part.walls[walls_start_idx..],
                         &mut part.fort_nodes,
                         &mut self.fort_id,
-                        hit.x,
-                        hit.y,
+                        [hit.x, hit.y],
                         seg_ang,
                     );
                 }
@@ -140,8 +130,7 @@ impl WallCircuitBuilder<'_, '_> {
                     &part.walls[walls_start_idx..],
                     &mut part.fort_nodes,
                     &mut self.fort_id,
-                    cx + f64::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
-                    cy + f64::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
+                    [cx + f64::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94, cy + f64::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94],
                     g.angle_rad,
                 );
             }
@@ -173,19 +162,12 @@ impl WallCircuitBuilder<'_, '_> {
 
         // Anchor EVERY Bastion/Tower strictly onto realized CityWallSegment vertices (0 floating pentagons!)
         emit_wall_anchored_fort_nodes(
-            &part.walls,
-            walls_start_idx,
-            &mut part.fort_nodes,
-            &mut self.fort_id,
-            part.cx,
-            part.cy,
-            c_spec.thickness,
-            c_spec.rank,
-            self.material,
-            self.wall_style_index,
-            self.is_bastion_style,
-            self.is_ruined_circuit,
-            self.ruin_only_circuit,
+            &part.walls, walls_start_idx, &mut part.fort_nodes, &mut self.fort_id, [part.cx, part.cy],
+            CircuitStyle {
+                thickness: c_spec.thickness, rank: c_spec.rank, material: self.material,
+                wall_style_index: self.wall_style_index, is_bastion_style: self.is_bastion_style,
+                is_ruined_circuit: self.is_ruined_circuit, ruin_only_circuit: self.ruin_only_circuit,
+            },
         );
 
         if c_spec.rank == 1 && !self.ruin_only_circuit {

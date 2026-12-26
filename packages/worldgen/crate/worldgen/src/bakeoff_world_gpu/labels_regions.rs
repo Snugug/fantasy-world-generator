@@ -1,6 +1,7 @@
 //! Centered region label builders (`country-labels`, `province-labels`, `municipality-labels`)
 //! matching `c71a779d` priorities, collision scales, min/max zooms, and 5-shift `REALM_TITLE_SHIFTS`.
 
+use crate::bakeoff_tiles::GlyphRun;
 use super::label_mesh::{measure_text, GlyphMeshBuilder};
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_TEXT};
 use super::labels_monotonic::REALM_TITLE_SHIFTS;
@@ -11,14 +12,22 @@ use crate::loaded_world::LoadedWorld;
 use crate::summaries::label_anchors::polity_label_anchors;
 use rustc_hash::FxHashMap;
 
-#[allow(clippy::too_many_arguments)]
-fn push_centered_region_label(
-    text: &str,
+/// One region's label: its text, its anchor, and the region's id and place in the feature order.
+#[derive(Clone, Copy)]
+struct RegionLabel<'p> {
+    text: &'p str,
     nx: f32,
     ny: f32,
-    layer: StudioLayerId,
     entity_id: u32,
     feature_order: u32,
+}
+
+/// How one class of region label is set: its layer, type size, halo and tracking, how far its
+/// collision box is scaled, its priority and zoom range, its category, and the vertical shifts it is
+/// tried at (in label heights).
+#[derive(Clone, Copy)]
+struct RegionLabelStyle<'p> {
+    layer: StudioLayerId,
     font_size: f64,
     halo: f32,
     tracking: f64,
@@ -27,11 +36,20 @@ fn push_centered_region_label(
     min_zoom: f32,
     max_zoom: f32,
     category: u32,
-    shifts: &[f64],
+    shifts: &'p [f64],
+}
+
+fn push_centered_region_label(
+    label: RegionLabel<'_>,
+    style: RegionLabelStyle<'_>,
     atlas: &GlyphMetricsTable,
     builder: &mut GlyphMeshBuilder,
     records: &mut Vec<GpuLabelRecord>,
 ) {
+    let RegionLabelStyle {
+        layer, font_size, halo, tracking, collision_scale, priority, min_zoom, max_zoom, category, shifts,
+    } = style;
+    let RegionLabel { text, nx, ny, entity_id, feature_order } = label;
     if text.is_empty() {
         return;
     }
@@ -44,7 +62,11 @@ fn push_centered_region_label(
     for &mult in shifts {
         let dy = mult * half_h;
         let (_, cnt) =
-            builder.push_text_run(atlas, [nx, ny], text, -adv * 0.5, font_size * 0.34 + dy, font_size, tracking, params);
+            builder.push_text_run(
+                atlas, [nx, ny],
+                GlyphRun { text, start_x: -adv * 0.5, baseline_y: font_size * 0.34 + dy, font_size, tracking },
+                params,
+            );
         per_slot_count = cnt;
     }
     if per_slot_count > 0 {
@@ -80,8 +102,13 @@ pub(super) fn append_country_labels(
         let Some(&[lon, lat]) = anchors.get(&p.id) else { continue };
         let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
         push_centered_region_label(
-            &p.name, nx as f32, ny as f32, StudioLayerId::CountryLabels, p.id, fi as u32,
-            21.0, 3.2, 2.4 * (21.0 / 24.0), 1.0, 100.0, 0.0, 22.0, 5, &REALM_TITLE_SHIFTS, atlas, builder, records,
+            RegionLabel { text: &p.name, nx: nx as f32, ny: ny as f32, entity_id: p.id, feature_order: fi as u32 },
+            RegionLabelStyle {
+                layer: StudioLayerId::CountryLabels, font_size: 21.0, halo: 3.2, tracking: 2.4 * (21.0 / 24.0),
+                collision_scale: 1.0, priority: 100.0, min_zoom: 0.0, max_zoom: 22.0, category: 5,
+                shifts: &REALM_TITLE_SHIFTS,
+            },
+            atlas, builder, records,
         );
     }
 }
@@ -93,24 +120,32 @@ pub(super) fn append_province_and_muni_labels(
     records: &mut Vec<GpuLabelRecord>,
 ) {
     let prov_names: FxHashMap<u32, &str> = world.state.provinces.iter().map(|p| (p.id, p.name.as_str())).collect();
-    for (fi, chunk) in world.province_label_anchors().chunks_exact(3).enumerate() {
+    for (fi, chunk) in world.province_label_anchors().as_chunks::<3>().0.iter().enumerate() {
         let id = chunk[0].round() as u32;
         let Some(&name) = prov_names.get(&id) else { continue };
         let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);
         let upper = name.to_uppercase();
         push_centered_region_label(
-            &upper, nx as f32, ny as f32, StudioLayerId::ProvinceLabels, id, fi as u32,
-            15.5, 2.7, 1.6, 0.95, 60.0, 4.0, 12.5, 6, &[0.0], atlas, builder, records,
+            RegionLabel { text: &upper, nx: nx as f32, ny: ny as f32, entity_id: id, feature_order: fi as u32 },
+            RegionLabelStyle {
+                layer: StudioLayerId::ProvinceLabels, font_size: 15.5, halo: 2.7, tracking: 1.6,
+                collision_scale: 0.95, priority: 60.0, min_zoom: 4.0, max_zoom: 12.5, category: 6, shifts: &[0.0],
+            },
+            atlas, builder, records,
         );
     }
     let muni_names: FxHashMap<u32, &str> = world.state.municipalities.iter().map(|m| (m.id, m.name.as_str())).collect();
-    for (fi, chunk) in world.municipality_label_anchors().chunks_exact(3).enumerate() {
+    for (fi, chunk) in world.municipality_label_anchors().as_chunks::<3>().0.iter().enumerate() {
         let id = chunk[0].round() as u32;
         let Some(&name) = muni_names.get(&id) else { continue };
         let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);
         push_centered_region_label(
-            name, nx as f32, ny as f32, StudioLayerId::MunicipalityLabels, id, fi as u32,
-            12.8, 2.4, 0.35, 0.92, 15.0, 5.8, 13.5, 7, &[0.0], atlas, builder, records,
+            RegionLabel { text: name, nx: nx as f32, ny: ny as f32, entity_id: id, feature_order: fi as u32 },
+            RegionLabelStyle {
+                layer: StudioLayerId::MunicipalityLabels, font_size: 12.8, halo: 2.4, tracking: 0.35,
+                collision_scale: 0.92, priority: 15.0, min_zoom: 5.8, max_zoom: 13.5, category: 7, shifts: &[0.0],
+            },
+            atlas, builder, records,
         );
     }
 }

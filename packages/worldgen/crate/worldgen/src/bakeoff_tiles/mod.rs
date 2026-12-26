@@ -42,7 +42,7 @@ pub use gpu_tables::{
     compile_clipped_segments, export_terrain_gpu_tables, ClippedSegmentsBundle, TerrainGpuTables,
 };
 pub use types::{
-    CompiledSliceTile, GlyphEntry, GlyphMetricsTable, LayerKind, RawMesh, SliceLayerId, CLIPPED_SEGMENT_FLOATS,
+    CompiledSliceTile, GlyphEntry, GlyphMetricsTable, GlyphRun, LayerKind, RawMesh, SliceLayerId, CLIPPED_SEGMENT_FLOATS,
     LINE_LAYER_COUNT, RANK_MARKER_CHARS, SLICE_LAYER_COUNT,
 };
 
@@ -50,7 +50,8 @@ use city_layers::{compile_city_layers, CityTilePolysAndLabels};
 use gpu_tables::populate_base_polygons;
 use line_extrude::{line_mesh_into_raw, LineSink};
 use macro_lines::{compile_macro_line_layer_indexed, ActiveCityFootprint};
-use static_extract::{extract_river_lines_indexed, extract_static_lines_indexed};
+use crate::tile_clip::TileFrame;
+use static_extract::{extract_river_lines_indexed, extract_static_lines_indexed, StaticLineSinks};
 use symbols::compile_symbol_layers;
 
 use crate::loaded_world::LoadedWorld;
@@ -82,15 +83,18 @@ fn compile_line_and_city_groups(
         z,
         x,
         y,
-        &mut LineSink::Cpu(m_coasts),
-        &mut LineSink::Cpu(m_borders),
-        &mut LineSink::Cpu(m_frame),
+        StaticLineSinks {
+            coast: &mut LineSink::Cpu(m_coasts),
+            border: &mut LineSink::Cpu(m_borders),
+            frame: &mut LineSink::Cpu(m_frame),
+        },
+    );
+    let frame = TileFrame::new(z, x, y);
+    compile_macro_line_layer_indexed(
+        &cache.routes, &cache.grids.routes, active_cities, false, frame, &mut LineSink::Cpu(m_routes),
     );
     compile_macro_line_layer_indexed(
-        &cache.routes, &cache.grids.routes, active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes),
-    );
-    compile_macro_line_layer_indexed(
-        &cache.rails, &cache.grids.rails, active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails),
+        &cache.rails, &cache.grids.rails, active_cities, true, frame, &mut LineSink::Cpu(m_rails),
     );
     compile_city_layers(
         active_cities,

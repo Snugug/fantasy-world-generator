@@ -45,7 +45,7 @@ impl FeederTonnes {
             return 0.0;
         }
         if !self.from_station.contains_key(&station_id) {
-            let m = rail_meters_over(&self.built_links, station_id).meters;
+            let m = rail_meters_over(&self.built_links, station_id).by_station();
             self.from_station.insert(station_id, m);
         }
         let by = &self.from_station[&station_id];

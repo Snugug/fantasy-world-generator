@@ -1,6 +1,5 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { attachWorldToRendererWasm, getWasm, initWorldgen } from '@fantasy-maps/worldgen';
-import { packGlyphMetricsForWasm, type SdfGlyphAtlas } from '../../lib/renderer/sdf-glyph-atlas.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import {
   applyCachedEngineState,
@@ -12,6 +11,8 @@ import {
 } from './renderer-host-state.js';
 
 const EMPTY_RING = new Float64Array(0);
+/** Workers have `requestAnimationFrame` wherever an `OffscreenCanvas` draws; tests may not. */
+const HAS_RAF = typeof requestAnimationFrame === 'function';
 const host = createRendererHostState();
 
 function recordFrameSeq(seq?: number): void {
@@ -35,7 +36,7 @@ function scheduleRenderFrame(): void {
     clearTimeout(host.continueTimer);
     host.continueTimer = null;
   }
-  if (typeof requestAnimationFrame === 'function') {
+  if (HAS_RAF) {
     host.rafId = requestAnimationFrame(() => {
       host.rafId = null;
       executeRenderFrame();
@@ -78,21 +79,10 @@ function disposeEngine(): void {
   host.attachedState = null;
 }
 
-function uploadWorldToEngine(
-  eng: StudioWebGl2GpuEngine,
-  state: WorldState,
-  glyphAtlas: SdfGlyphAtlas,
-): void {
-  const packed = packGlyphMetricsForWasm(glyphAtlas);
-  attachWorldToRendererWasm(
-    state,
-    eng,
-    packed,
-    glyphAtlas.alphaTexels,
-    glyphAtlas.width,
-    glyphAtlas.height,
-  );
+function uploadWorldToEngine(eng: StudioWebGl2GpuEngine, state: WorldState): void {
+  attachWorldToRendererWasm(state, eng);
   host.attachedState = state;
+  host.firstPaint = 'stale-camera';
   applyCachedEngineState(host, eng, state);
   if (host.lastCamera !== null) {
     syncCameraAndViewport(host, eng, host.lastCamera);
@@ -108,11 +98,11 @@ function createEngineForCanvas(msg: Extract<WorkerRequest, { type: 'attachCanvas
     msg.heightCssPx,
     msg.dpr,
     msg.styleId,
-  ) as StudioWebGl2GpuEngine;
+  );
   host.engine = eng;
   applyCachedEngineState(host, eng);
   if (host.pendingWorld !== null) {
-    uploadWorldToEngine(eng, host.pendingWorld.state, host.pendingWorld.glyphAtlas);
+    uploadWorldToEngine(eng, host.pendingWorld.state);
   }
 }
 
@@ -132,14 +122,14 @@ export function handleAttachCanvas(msg: Extract<WorkerRequest, { type: 'attachCa
   });
 }
 
-export function attachWorldToRenderer(state: WorldState, glyphAtlas: SdfGlyphAtlas): void {
+export function attachWorldToRenderer(state: WorldState): void {
   clearRetryTimer();
   host.inFlightFrame = null;
   host.dirtyWhileInFlight = false;
-  host.pendingWorld = { state, glyphAtlas };
+  host.pendingWorld = { state };
   host.pendingHighlightRing = null;
   if (!host.engine) return;
-  uploadWorldToEngine(host.engine, state, glyphAtlas);
+  uploadWorldToEngine(host.engine, state);
 }
 
 function postFrameRendered(
@@ -161,10 +151,8 @@ function postFrameRendered(
 function executeRenderFrame(): void {
   clearRetryTimer();
   if (!host.engine || !host.attachedState) return;
-  const hasRaf = typeof requestAnimationFrame === 'function';
   if (host.inFlightFrame !== null) {
-    const done = typeof host.engine.poll_gpu_fence === 'function' ? host.engine.poll_gpu_fence() : true;
-    if (!done) {
+    if (!host.engine.poll_gpu_fence()) {
       scheduleContinuationFrame(host.lastRenderMs);
       return;
     }
@@ -179,14 +167,14 @@ function executeRenderFrame(): void {
   host.dirtyWhileInFlight = false;
   const frameSeq = host.latestFrameSeq;
   const frameStart = performance.now();
-  const pendingFromFrame = host.engine.render_frame(frameStart, MAX_RTT_TILES_PER_FRAME, false, false);
+  const tileBudget = host.firstPaint === 'page-camera' ? 0 : MAX_RTT_TILES_PER_FRAME;
+  // Terrain tiles still to draw plus towns still to prepare, as the engine counts them.
+  const pendingTiles = host.engine.render_frame(tileBudget);
   const renderMs = performance.now() - frameStart;
   host.lastRenderMs = renderMs;
-  const stats = JSON.parse(host.engine.stats_json()) as { pendingTiles?: number };
-  const pendingTiles = Math.max(pendingFromFrame, stats.pendingTiles ?? 0);
+  if (pendingTiles === 0) host.firstPaint = null;
   const visibleSymbols = host.engine.visible_symbols_snapshot();
-  const signaled =
-    !hasRaf || typeof host.engine.poll_gpu_fence !== 'function' ? true : host.engine.poll_gpu_fence();
+  const signaled = !HAS_RAF || host.engine.poll_gpu_fence();
   if (signaled && !host.dirtyWhileInFlight) {
     postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
     if (pendingTiles > 0) scheduleContinuationFrame(renderMs);
@@ -211,8 +199,19 @@ export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFra
   };
   if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
   if (!host.engine || !host.attachedState) return;
+  const firstOfWorld = msg.firstOfWorld === true && host.firstPaint === 'stale-camera';
+  if (firstOfWorld) host.firstPaint = 'page-camera';
   syncCameraAndViewport(host, host.engine, host.lastCamera);
-  scheduleRenderFrame();
+  // A new world's first frame is painted now, not on the next animation frame: whatever else the
+  // page has asked for by then (what lies under the cursor) would otherwise be answered first.
+  if (firstOfWorld) {
+    // A frame of the camera before this world may still be with the GPU: this one does not wait on it.
+    if (host.inFlightFrame !== null) {
+      postFrameRendered(host.inFlightFrame.frameSeq, Math.max(1, host.inFlightFrame.pendingTiles));
+      host.inFlightFrame = null;
+    }
+    executeRenderFrame();
+  } else scheduleRenderFrame();
 }
 
 export function handleResize(msg: Extract<WorkerRequest, { type: 'resize' }>): void {
@@ -324,13 +323,12 @@ export function handleCaptureRgba(msg: Extract<WorkerRequest, { type: 'captureRg
     self.postMessage(err);
     return;
   }
-  const rgba = host.engine.capture_rgba();
-  const dims = host.engine.capture_dims();
+  const { width, height, rgba } = host.engine.capture_rgba();
   const response: WorkerResponse = {
     type: 'capturedRgba',
     requestId: msg.requestId,
-    width: dims[0] ?? 0,
-    height: dims[1] ?? 0,
+    width,
+    height,
     rgba,
   };
   if (rgba.buffer instanceof ArrayBuffer) {

@@ -58,7 +58,7 @@ fn lines_touch(pts_a: &[Pt], pts_b: &[Pt]) -> bool {
             {
                 continue;
             }
-            if segment_intersection(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]).is_some() {
+            if segment_intersection(a0, a1, b0, b1).is_some() {
                 return true;
             }
         }
@@ -118,11 +118,9 @@ fn union_touching(raw_lines: &[RawStreetLine], indices: &[usize], bboxes: &[[f64
 
 /// The components (raw-line indices and total length of each), longest first.
 fn components_by_length(raw_lines: &[RawStreetLine], indices: &[usize], parent: &mut [usize]) -> Vec<(Vec<usize>, f64)> {
-    let n = indices.len();
     let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
-    for i in 0..n {
+    for (i, &raw_idx) in indices.iter().enumerate() {
         let r = find(parent, i);
-        let raw_idx = indices[i];
         let len = polyline_length(&raw_lines[raw_idx].pts);
         let entry = by_root.entry(r).or_insert_with(|| (Vec::new(), 0.0));
         entry.0.push(raw_idx);
@@ -167,7 +165,7 @@ impl StreetNetworkState {
         let components: Vec<Vec<usize>> = sorted.into_iter().map(|c| c.0).collect();
         self.cached_main_comp_raw_len = Some(self.raw_lines.len());
         self.cached_main_comp_bridge_len = Some(self.emitted_bridges.len());
-        let res = Rc::new(MainRoadComponents { indices, components, primary_component });
+        let res = Rc::new(MainRoadComponents { components, primary_component });
         self.cached_main_comp_result = Some(res.clone());
         res
     }

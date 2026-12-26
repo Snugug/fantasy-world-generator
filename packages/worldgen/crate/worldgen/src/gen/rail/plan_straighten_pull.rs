@@ -1,5 +1,6 @@
 //! A line pulled tight into straight runs of cells, and the ground and river prices that decide it.
 
+use std::cmp::Ordering;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::{edge_key, is_dry_land_cell};
 use crate::gen::rail::graph::PlanarRailGraphState;
@@ -197,7 +198,7 @@ impl<'a> Plan<'a> {
         let Some(r) = self.raster_line(seg[0], seg[n]) else { return "no straight run of cells".to_string() };
         let why = if (0..n).any(|k| g.edges.contains(&edge_key(seg[k], seg[k + 1]))) {
             "runs on another line's track"
-        } else if !(self.straight_ground_cost(seg[0], seg[n]) <= self.way_ground_cost(seg, 0, n)) {
+        } else if !matches!(self.straight_ground_cost(seg[0], seg[n]).partial_cmp(&self.way_ground_cost(seg, 0, n)), Some(Ordering::Less | Ordering::Equal)) {
             "dearer on the ground"
         } else if !self.piece_ok(&r, ps.own, ps.land, g) {
             return self.piece_why(&r, ps.own, ps.land, g);

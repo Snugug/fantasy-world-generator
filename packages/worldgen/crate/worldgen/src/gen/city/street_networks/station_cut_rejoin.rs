@@ -2,6 +2,7 @@
 
 use rustc_hash::FxHashMap;
 
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::station_street_cut::{CutLineState, Join, Piece, NO_LINE};
 use super::street_line_emitter::raw_line;
 use crate::core::CityStreetTier;
@@ -171,7 +172,7 @@ impl CutLineState<'_, '_> {
                 self.lines.push(raw_line(tier, bp.pts, width_m));
                 self.links.push(id);
                 for cr in &bp.crossings {
-                    self.net.add_crossing(self.ctx, cr.from, cr.to, tier, width_m, cr.bridge, &cr.rails);
+                    self.net.add_crossing(self.ctx, cr.from, cr.to, CarriedStreet { tier, width_m }, cr.bridge, &cr.rails);
                 }
                 false
             }

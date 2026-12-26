@@ -5,6 +5,7 @@ pub mod bakeoff_world_gpu;
 pub mod core;
 pub mod dense;
 pub mod gen;
+pub mod glyph_atlas;
 pub(crate) mod grid_buckets;
 pub mod id_map;
 pub mod indexed_heap;

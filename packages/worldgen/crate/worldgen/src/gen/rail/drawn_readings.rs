@@ -4,6 +4,7 @@
 //! Readings are kept by the contents (bits) of a route's coordinates: every reading kept is a pure
 //! function of them (and of the planet radius, which does not change).
 
+use super::by_coords::ByCoords;
 use crate::core::geo::{flat_line_meters, lon_lat_to_mercator_normalized};
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::min_heap::MinHeap;
@@ -96,10 +97,8 @@ pub struct RouteReading {
 /// before any settlement's place changes (the planner makes one for the plans of one network).
 #[derive(Debug, Default)]
 pub struct DrawnReadings {
-    /// The readings of each route, by the bits of its coordinates.
-    by_coords: FxHashMap<Box<[u32]>, RouteReading>,
-    /// The coordinates looked up last, as bits.
-    key: Vec<u32>,
+    /// The readings of each route, by its coordinates.
+    by_coords: ByCoords<RouteReading>,
     /// The settlements by id, as indexes into `state.settlements`.
     pub by_id: Option<FxHashMap<i64, usize>>,
 }
@@ -107,12 +106,7 @@ pub struct DrawnReadings {
 impl DrawnReadings {
     /// The readings kept of coordinates `c` (none yet the first time they are asked for).
     pub fn of(&mut self, c: &[f32]) -> &mut RouteReading {
-        self.key.clear();
-        self.key.extend(c.iter().map(|x| x.to_bits()));
-        if !self.by_coords.contains_key(self.key.as_slice()) {
-            self.by_coords.insert(self.key.as_slice().into(), RouteReading::default());
-        }
-        self.by_coords.get_mut(self.key.as_slice()).expect("inserted above")
+        self.by_coords.of(c)
     }
 }
 

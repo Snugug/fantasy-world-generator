@@ -5,7 +5,7 @@
 //!   `to_world(0, +1)` = `(-sin(orientation_rad), cos(orientation_rad))` ALWAYS points WATERWARD;
 //!   `to_world(0, -1)` ALWAYS points LANDWARD (`orientation_rad = atan2(-water_nx, water_ny)`).
 
-use super::river_bank_snapper::{ReachPolyline, RiverBankSnapper};
+use super::river_bank_snapper::RiverBankSnapper;
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
 use crate::core::{RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
@@ -13,6 +13,20 @@ use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, Riv
 use std::f64::consts::PI;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
+
+/// Where a rural site stands once snapped to its waterfront or cleared of water and roads.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedSiteCoords {
+    /// The nearest dry cell to the resolved point.
+    pub cell: u32,
+    pub lon: f64,
+    pub lat: f64,
+    /// The waterward orientation of a waterfront site.
+    pub waterfront_orient: Option<f64>,
+    pub on_river: bool,
+    /// Whether a waterfront site stands on the coast (`None` away from the water).
+    pub on_coast: Option<bool>,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct WaterfrontSnap {
@@ -32,30 +46,28 @@ pub fn waterward_orientation(wx: f64, wy: f64) -> f64 {
 
 /// True when the site center AND its dry landward compound core sit on rendered dry land
 /// (not inside ocean, lakes, gravel bars, or any river polygon / channel).
-pub(crate) fn waterfront_footprint_is_dry(
-    state: &WorldState,
-    river_idx: &RiverCrossingIndex,
-    lon: f64,
-    lat: f64,
-    orientation_rad: f64,
-    probes_local: &[[f64; 2]],
-    m_lon: f64,
-    m_lat: f64,
-) -> bool {
+pub(crate) fn waterfront_footprint_is_dry(state: &WorldState, river_idx: &RiverCrossingIndex, footprint: &WaterfrontFootprint<'_>) -> bool {
     let dry_idx = get_rendered_dry_land_index(state);
-    waterfront_footprint_is_dry_with(&dry_idx, river_idx, lon, lat, orientation_rad, probes_local, m_lon, m_lat)
+    waterfront_footprint_is_dry_with(&dry_idx, river_idx, footprint)
+}
+
+/// A waterfront site's footprint: its centre, the way it faces, the points of its compound
+/// (in metres about the centre, before turning), and the metres in a degree there.
+pub(crate) struct WaterfrontFootprint<'a> {
+    pub(crate) lon: f64,
+    pub(crate) lat: f64,
+    pub(crate) orientation_rad: f64,
+    pub(crate) probes_local: &'a [[f64; 2]],
+    pub(crate) m_lon: f64,
+    pub(crate) m_lat: f64,
 }
 
 pub(super) fn waterfront_footprint_is_dry_with(
     dry_idx: &RenderedDryLandIndex,
     river_idx: &RiverCrossingIndex,
-    lon: f64,
-    lat: f64,
-    orientation_rad: f64,
-    probes_local: &[[f64; 2]],
-    m_lon: f64,
-    m_lat: f64,
+    footprint: &WaterfrontFootprint<'_>,
 ) -> bool {
+    let WaterfrontFootprint { lon, lat, orientation_rad, probes_local, m_lon, m_lat } = *footprint;
     let cos_a = orientation_rad.cos();
     let sin_a = orientation_rad.sin();
     for &[lx, ly] in probes_local {
@@ -75,18 +87,14 @@ pub(super) fn waterfront_footprint_is_dry_with(
 
 /// Probes outward along unit normal `(nx, ny)` from a river centerline point `(rx, ry)` to find
 /// the exact rendered dry bank edge (no arbitrary 260 m cap!), then steps `setback_m` inland.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn probe_exact_river_bank(
     dry_idx: &RenderedDryLandIndex,
     river_idx: &RiverCrossingIndex,
-    rx: f64,
-    ry: f64,
-    nx: f64,
-    ny: f64,
+    [rx, ry]: [f64; 2],
+    [nx, ny]: [f64; 2],
     initial_half_w: f64,
     setback_m: f64,
-    m_lon: f64,
-    m_lat: f64,
+    [m_lon, m_lat]: [f64; 2],
 ) -> Option<(f64, f64)> {
     let is_wet = |d: f64| -> bool {
         let px = rx + (nx * d) / m_lon;
@@ -171,26 +179,6 @@ pub fn snap_to_flowing_river_bank(
         best: None,
     };
 
-    for rv in &state.rivers {
-        snapper.scan_polyline(&ReachPolyline {
-            coords: &rv.coordinates,
-            discharges: &rv.discharge_at_vertex,
-            widths: rv.width_meters_at_vertex.as_deref().map(|v| &**v),
-            mouth_blends: rv.mouth_blend_at_vertex.as_deref().map(|v| &**v),
-            is_main: true,
-        });
-        if let Some(ref channels) = rv.channels {
-            for ch in channels {
-                snapper.scan_polyline(&ReachPolyline {
-                    coords: &ch.coordinates,
-                    discharges: &ch.discharge_at_vertex,
-                    widths: Some(&ch.width_meters_at_vertex),
-                    mouth_blends: ch.mouth_blend_at_vertex.as_deref().map(|v| &**v),
-                    is_main: false,
-                });
-            }
-        }
-    }
-
+    snapper.scan_rivers();
     snapper.best.map(|(_, s)| s)
 }

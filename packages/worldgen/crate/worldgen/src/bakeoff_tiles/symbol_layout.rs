@@ -1,7 +1,7 @@
 //! Low-level SDF glyph quad accumulator, 2D AABB collision set, and centered-text emitter
 //! shared across `CountryLabels`, `CityLabels`, and `CityMicroLabels`.
 
-use super::types::{GlyphMetricsTable, RawMesh};
+use super::types::{GlyphMetricsTable, GlyphRun, RawMesh};
 use crate::tile_clip::TILE_EXTENT;
 
 pub const PX_TO_TILE: f64 = 8.0;
@@ -67,18 +67,7 @@ pub struct SymbolAcc {
 }
 
 impl SymbolAcc {
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_quad(
-        &mut self,
-        ax: f32,
-        ay: f32,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        uv: [f32; 4],
-        params: [f32; 4],
-    ) {
+    pub fn push_quad(&mut self, [ax, ay]: [f32; 2], [x0, y0, x1, y1]: [f32; 4], uv: [f32; 4], params: [f32; 4]) {
         let [u0, v0, u1, v1] = uv;
         let [fs, halo, prio, cat] = params;
         let b = self.v_count;
@@ -126,18 +115,14 @@ pub fn measure_text(text: &str, atlas: &GlyphMetricsTable, font_size: f64, track
     total
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn emit_glyph_run(
     acc: &mut SymbolAcc,
     atlas: &GlyphMetricsTable,
     pt: [f64; 2],
-    text: &str,
-    start_x: f64,
-    baseline_y: f64,
-    font_size: f64,
-    tracking: f64,
+    run: GlyphRun<'_>,
     params: [f32; 4],
 ) {
+    let GlyphRun { text, start_x, baseline_y, font_size, tracking } = run;
     let base = f64::from(atlas.base_font_size);
     let pad = f64::from(atlas.atlas_pad);
     let scale = font_size / base;
@@ -152,12 +137,8 @@ pub fn emit_glyph_run(
         let x1 = x0 + f64::from(g.width) * scale;
         let y1 = y0 + f64::from(g.height) * scale;
         acc.push_quad(
-            pt[0] as f32,
-            pt[1] as f32,
-            x0 as f32,
-            y0 as f32,
-            x1 as f32,
-            y1 as f32,
+            [pt[0] as f32, pt[1] as f32],
+            [x0 as f32, y0 as f32, x1 as f32, y1 as f32],
             [g.u0, g.v0, g.u1, g.v1],
             params,
         );
@@ -218,5 +199,12 @@ pub fn try_emit_centered(
     }
     let baseline_y = spec.font_size * 0.34 + dy_px;
     let params = [spec.font_size as f32, spec.halo_width, spec.priority, spec.category];
-    emit_glyph_run(acc, atlas, spec.pt, spec.text, -total_adv * 0.5, baseline_y, spec.font_size, spec.tracking, params);
+    emit_glyph_run(
+        acc, atlas, spec.pt,
+        GlyphRun {
+            text: spec.text, start_x: -total_adv * 0.5, baseline_y, font_size: spec.font_size,
+            tracking: spec.tracking,
+        },
+        params,
+    );
 }

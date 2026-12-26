@@ -193,8 +193,8 @@ fn resolve_format_and_rotation(
     let mut orientation: MapOrientation = overrides.orientation.unwrap_or(MapOrientation::Landscape);
     let mut aspect_preset: MapAspectId;
 
-    if overrides.aspect_preset.is_some() && overrides.format_id.is_none() && overrides.orientation.is_none() {
-        aspect_preset = overrides.aspect_preset.unwrap();
+    if let (Some(preset), None, None) = (overrides.aspect_preset, overrides.format_id, overrides.orientation) {
+        aspect_preset = preset;
         let (f, o) = decompose_aspect_id(aspect_preset);
         format_id = f;
         orientation = o;

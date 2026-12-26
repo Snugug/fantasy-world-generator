@@ -1,6 +1,6 @@
 //! What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 
-use super::create_stub_settlement::create_stub_settlement;
+use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
 use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
@@ -122,7 +122,7 @@ impl<'a> BurgPlacer<'a> {
         }
         let polity_len = tp.polities.len() as f64;
         let max_provincials_per_polity =
-            f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round())) as usize;
+            crate::math::clamp_nan_lo(((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round(), 3.0, 6.0) as usize;
         let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round()) as usize;
         let capital_is_coastal_by_polity = coastal_capitals(state, tp);
         let mut coastal_prov_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();
@@ -189,7 +189,7 @@ impl<'a> BurgPlacer<'a> {
         let use_substrate_toponym = sub_cid > 0
             && sub_str >= 150
             && (tier == AdministrativeTier::Provincial || score >= top40_hab_threshold)
-            && tp.toponym_rng.next() < 0.55;
+            && tp.toponym_rng.next_unit() < 0.55;
         let burg_namebase = resolve_culture_language_namebase(
             state,
             Some(if use_substrate_toponym {
@@ -219,15 +219,7 @@ impl<'a> BurgPlacer<'a> {
         let sid = tp.next_settlement_id;
         tp.next_settlement_id += 1;
         tp.settlements.push(create_stub_settlement(
-            sid,
-            burg_name,
-            c,
-            lon,
-            lat,
-            pid,
-            burg_culture_id,
-            state.meta.world_seed,
-            tier,
+            sid, burg_name, StubSite { cell_id: c, lon, lat }, pid, burg_culture_id, state.meta.world_seed, tier,
         ));
     }
 

@@ -9,7 +9,7 @@ use super::segment_stays_ocean::pick_safe_harbor_point;
 use crate::core::{River, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RiverMouthExit {
@@ -28,7 +28,7 @@ pub struct RiverMouthExitResolver {
     pub max_river_bank_snap_meters: f64,
     pub max_cross_cell_river_snap_meters: f64,
     pub max_mouth_port_snap_meters: f64,
-    pub land_idx: Rc<LandmassPolygonIndex>,
+    pub land_idx: Arc<LandmassPolygonIndex>,
 }
 
 impl RiverMouthExitResolver {

@@ -38,7 +38,7 @@
 
 // Publicly imported submodules (preserved for external callers)
 pub mod station_calls;
-pub mod station_layout;
+pub mod layout_types;
 
 // Geometry & spatial queries
 mod segment_near_station;
@@ -90,6 +90,6 @@ pub use segment_near_station::{
 pub use station_calls::{
     layout_station, DepotTargets, StationApproach, StationLayoutInput,
 };
-pub use station_layout::{
+pub use layout_types::{
     FootprintSeg, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, STATION_BANK_CLEARANCE_M, STATION_TRACK_DRAW_WIDTH_M,
 };

@@ -6,11 +6,11 @@ use super::world_scene_lines::{finalize_buckets, pack_polyline_uniform};
 use crate::bakeoff_tiles::line_extrude::{
     append_run_as_clipped_segments, build_line_pts, clip_tile_polyline_with_phase, DEFAULT_MAX_MITER,
 };
+use crate::bakeoff_tiles::city_macro_ctx::OverrideWindow;
 use crate::bakeoff_tiles::macro_adjust::{adjust_hub_runs, CityHubAdjustCtx};
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::tectonics::TectonicBoundaryKind;
 use crate::core::{RouteMedium, WorldState};
-use crate::tile_clip::ClipBox;
 use rustc_hash::FxHashSet;
 
 pub const TELEPORT_SIGIL_RADIUS_M: f64 = 68.0;
@@ -103,20 +103,15 @@ pub(super) fn build_teleportation_overlay(state: &WorldState, world_bounds: [f64
     finalize_buckets(buckets)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_city_medium_override(
     state: &WorldState,
     medium: RouteMedium,
     cat: f32,
     cities: &[CityHubAdjustCtx],
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    inv_mpm: f64,
-    out_clip: ClipBox,
+    window: OverrideWindow,
     out: &mut Vec<f32>,
 ) -> FxHashSet<u32> {
+    let OverrideWindow { lo, hi, origin_nx, origin_ny, inv_mpm, out_clip, .. } = window;
     let mut hub_ids = FxHashSet::default();
     let pad = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.5;
     let mut scratch = Vec::with_capacity(64);
@@ -139,7 +134,7 @@ fn build_city_medium_override(
         if max_nx < lo[0] - pad || min_nx > hi[0] + pad || max_ny < lo[1] - pad || min_ny > hi[1] + pad {
             continue;
         }
-        let sa = (r.traffic.trade + r.traffic.administrative) as f64;
+        let sa = r.traffic.trade + r.traffic.administrative;
         for run in adjust_hub_runs(vec![local], cities) {
             for clipped in clip_tile_polyline_with_phase(&run, out_clip, 0.0) {
                 build_line_pts(&clipped, sa, 0.0, &mut scratch);
@@ -151,39 +146,17 @@ fn build_city_medium_override(
 }
 
 /// Builds city-local deflected `airships` override segments (toward `skyport_hub_meters`).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_city_airships_override(
-    state: &WorldState,
-    cities: &[CityHubAdjustCtx],
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    inv_mpm: f64,
-    out_clip: ClipBox,
-) -> Vec<f32> {
+pub(super) fn build_city_airships_override(state: &WorldState, cities: &[CityHubAdjustCtx], window: OverrideWindow) -> Vec<f32> {
     let mut out = Vec::new();
-    build_city_medium_override(state, RouteMedium::Airship, 6.0, cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip, &mut out);
+    build_city_medium_override(state, RouteMedium::Airship, 6.0, cities, window, &mut out);
     out
 }
 
 /// Builds city-local deflected `teleportation` ley lines + 68m physical arcane sigil rings
 /// centered at each active teleportation hub's `teleport_hub_meters` (`cat = 8.0`).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_city_teleportation_override(
-    state: &WorldState,
-    cities: &[CityHubAdjustCtx],
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    inv_mpm: f64,
-    out_clip: ClipBox,
-) -> Vec<f32> {
+pub(super) fn build_city_teleportation_override(state: &WorldState, cities: &[CityHubAdjustCtx], window: OverrideWindow) -> Vec<f32> {
     let mut out = Vec::new();
-    let hub_ids = build_city_medium_override(
-        state, RouteMedium::Teleportation, 7.0, cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip, &mut out,
-    );
+    let hub_ids = build_city_medium_override(state, RouteMedium::Teleportation, 7.0, cities, window, &mut out);
     if hub_ids.is_empty() { return out; }
     let mut scratch = Vec::with_capacity(32);
     let segs = 28usize;
@@ -197,7 +170,7 @@ pub(super) fn build_city_teleportation_override(
             let theta = (k as f64 / segs as f64) * std::f64::consts::TAU;
             ring.push([cx + theta.cos() * r, cy + theta.sin() * r]);
         }
-        for clipped in clip_tile_polyline_with_phase(&ring, out_clip, 0.0) {
+        for clipped in clip_tile_polyline_with_phase(&ring, window.out_clip, 0.0) {
             build_line_pts(&clipped, 1.0, f64::from(TELEPORT_CITY_SIGIL_SCALAR_B), &mut scratch);
             append_run_as_clipped_segments(&scratch, [(200_000 + city.settlement_id) as f32, 8.0], DEFAULT_MAX_MITER as f32, &mut out);
         }

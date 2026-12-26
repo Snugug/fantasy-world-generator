@@ -8,21 +8,28 @@ use crate::core::{Prng, RiverChannel, RiverChannelKind, RiverIslandKind};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
 
+/// Where a braid's bars may lie about its spine: the belt's outer edge on each side and the main
+/// thread's offset at each vertex, and the side the main thread keeps to.
+#[derive(Clone, Copy)]
+pub struct BarLanes<'p> {
+    pub left_outer: &'p [f64],
+    pub right_outer: &'p [f64],
+    pub main_off_arr: &'p [f64],
+    pub main_side: f64,
+}
+
 /// Synthesizes `2..=7` staggered dry gravel & alluvial bar polygon holes strictly inside the
 /// braidplain and strictly clear of the navigable main thalweg `main_off_arr`.
-#[allow(clippy::too_many_arguments)]
 pub fn synthesize_braid_bars(
     surf: &HydroSurface<'_>,
     orig_spine: &[Point2D],
-    left_outer: &[f64],
-    right_outer: &[f64],
-    main_off_arr: &[f64],
-    main_side: f64,
+    belt: BarLanes<'_>,
     w_avg: f64,
     max_belt_hw: f64,
     span_m: f64,
     rng: &mut Prng,
 ) -> Vec<(Vec<Point2D>, RiverIslandKind)> {
+    let BarLanes { left_outer, right_outer, main_off_arr, main_side } = belt;
     let seg_n = orig_spine.len();
     let mut bars: Vec<(Vec<Point2D>, RiverIslandKind)> = Vec::new();
     let n_rows = if max_belt_hw >= 230.0 { 2usize } else { 1usize };
@@ -33,8 +40,8 @@ pub fn synthesize_braid_bars(
             if bars.len() >= 7 {
                 break;
             }
-            let u0 = 0.08 + (col as f64 + 0.10 * rng.next()) * (0.84 / n_cols as f64);
-            let u1 = (u0 + (0.72 / n_cols as f64) * (0.78 + 0.20 * rng.next())).min(0.93);
+            let u0 = 0.08 + (col as f64 + 0.10 * rng.next_unit()) * (0.84 / n_cols as f64);
+            let u1 = (u0 + (0.72 / n_cols as f64) * (0.78 + 0.20 * rng.next_unit())).min(0.93);
             let ka = ((u0 * (seg_n - 1) as f64).round() as usize).clamp(1, seg_n - 4);
             let kb = ((u1 * (seg_n - 1) as f64).round() as usize).clamp(ka + 2, seg_n - 2);
             let k_mid = (ka + kb) / 2;
@@ -68,7 +75,7 @@ pub fn synthesize_braid_bars(
 
             let bar_hw = ((lane_hi - lane_lo) * 0.44).clamp(18.0, max_belt_hw * 0.34);
             let bar_off = 0.5 * (lane_lo + lane_hi);
-            let ring = build_streamlined_island(surf, &orig_spine[ka..=kb], bar_off, bar_hw, rng.next() * 97.0);
+            let ring = build_streamlined_island(surf, &orig_spine[ka..=kb], bar_off, bar_hw, rng.next_unit() * 97.0);
             if ring.len() >= 6 {
                 let kind = if row == 0 && col % 2 == 0 {
                     RiverIslandKind::Alluvial

@@ -180,7 +180,7 @@ pub fn build_city_local_water_index(
     if has_local_ocean { collect_shore_edges(&land_polys, clip_r, &mut shore_edges); }
     if !lake_polys.is_empty() { collect_shore_edges(&lake_polys, clip_r, &mut shore_edges); }
     let (mut sx0, mut sy0, mut sx1, mut sy1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for pair in shore_edges.chunks_exact(2) {
+    for pair in shore_edges.as_chunks::<2>().0 {
         sx0 = sx0.min(pair[0]); sy0 = sy0.min(pair[1]); sx1 = sx1.max(pair[0]); sy1 = sy1.max(pair[1]);
     }
     let (quay_polys, plaza_polys, station_outline) = city_quays_plazas_and_station(geom);
@@ -222,7 +222,7 @@ pub fn classify_point_in_ocean_or_lake(water: &CityLocalWaterIndex, x_m: f64, y_
         && y_m >= water.shore_min_y - pad_m && y_m <= water.shore_max_y + pad_m
     {
         let pad2 = pad_m * pad_m;
-        for e in water.shore_edges.chunks_exact(4) {
+        for e in water.shore_edges.as_chunks::<4>().0 {
             if dist_sq_point_to_segment(x_m, y_m, e[0], e[1], e[2], e[3]) < pad2 { return true; }
         }
     }
@@ -237,10 +237,10 @@ pub fn segment_hits_ocean_or_lake(water: &CityLocalWaterIndex, ax: f64, ay: f64,
         && water.shore_max_y >= s_min_y && water.shore_min_y <= s_max_y
     {
         let pad2 = pad_m * pad_m;
-        for e in water.shore_edges.chunks_exact(4) {
+        for e in water.shore_edges.as_chunks::<4>().0 {
             if e[0].max(e[2]) < s_min_x || e[0].min(e[2]) > s_max_x { continue; }
             if e[1].max(e[3]) < s_min_y || e[1].min(e[3]) > s_max_y { continue; }
-            let d2 = seg_seg_dist_sq(ax, ay, bx, by, e[0], e[1], e[2], e[3]);
+            let d2 = seg_seg_dist_sq([ax, ay], [bx, by], [e[0], e[1]], [e[2], e[3]]);
             if if pad_m > 0.0 { d2 < pad2 } else { d2 <= 1e-12 } { return true; }
         }
     }

@@ -1,6 +1,7 @@
 //! SDF glyph quad builder, text measurement, and city micro-label builder shared by `labels.rs`
 //! and `city_scene.rs`.
 
+use crate::bakeoff_tiles::GlyphRun;
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_TEXT};
 use super::studio_layers::StudioLayerId;
 use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh};
@@ -14,18 +15,7 @@ pub(super) struct GlyphMeshBuilder {
 }
 
 impl GlyphMeshBuilder {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn push_quad(
-        &mut self,
-        ax: f32,
-        ay: f32,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        uv: [f32; 4],
-        params: [f32; 4],
-    ) {
+    pub(super) fn push_quad(&mut self, [ax, ay]: [f32; 2], [x0, y0, x1, y1]: [f32; 4], uv: [f32; 4], params: [f32; 4]) {
         let [u0, v0, u1, v1] = uv;
         let [fs, halo, prio, cat] = params;
         let b = self.v_count;
@@ -39,18 +29,14 @@ impl GlyphMeshBuilder {
         self.v_count += 4;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_text_run(
         &mut self,
         atlas: &GlyphMetricsTable,
         anchor: [f32; 2],
-        text: &str,
-        start_x: f64,
-        baseline_y: f64,
-        font_size: f64,
-        tracking: f64,
+        run: GlyphRun<'_>,
         params: [f32; 4],
     ) -> (u32, u32) {
+        let GlyphRun { text, start_x, baseline_y, font_size, tracking } = run;
         let first_index = self.indices.len() as u32;
         let base = f64::from(atlas.base_font_size);
         let pad = f64::from(atlas.atlas_pad);
@@ -66,12 +52,8 @@ impl GlyphMeshBuilder {
             let x1 = x0 + f64::from(g.width) * scale;
             let y1 = y0 + f64::from(g.height) * scale;
             self.push_quad(
-                anchor[0],
-                anchor[1],
-                x0 as f32,
-                y0 as f32,
-                x1 as f32,
-                y1 as f32,
+                anchor,
+                [x0 as f32, y0 as f32, x1 as f32, y1 as f32],
                 [g.u0, g.v0, g.u1, g.v1],
                 params,
             );
@@ -147,7 +129,10 @@ pub(super) fn build_city_micro_labels(
         let adv = measure_text(text, atlas, fs, tracking);
         let params = [fs as f32, halo, lbl.priority as f32, cat as f32];
         let (first_index, index_count) =
-            builder.push_text_run(atlas, [rx, ry], text, -adv * 0.5, fs * 0.34, fs, tracking, params);
+            builder.push_text_run(
+                atlas, [rx, ry],
+                GlyphRun { text, start_x: -adv * 0.5, baseline_y: fs * 0.34, font_size: fs, tracking }, params,
+            );
         if index_count > 0 {
             records.push(GpuLabelRecord {
                 anchor_nx: nx,

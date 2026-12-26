@@ -1,5 +1,6 @@
 //! The way found, read back from the search and pulled tight between its square ends.
 
+use std::cmp::Ordering;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_straighten::all_distinct;
@@ -70,7 +71,7 @@ impl<'a> Plan<'a> {
         let mut tight: Vec<u32> = r[..(i0 + 1).min(r.len())].to_vec();
         let mut i = i0;
         while i < i_last {
-            let took = (i + 2..=i_last).rev().find_map(|jj| self.sq_shortcut(cx, search, g, r, &tight, i, jj).map(|line| (jj, line)));
+            let took = (i + 2..=i_last).rev().find_map(|jj| self.sq_shortcut(cx, search, g, r, &tight, (i, jj)).map(|line| (jj, line)));
             match took {
                 Some((jj, line)) => {
                     tight.extend_from_slice(&line[1..]);
@@ -88,8 +89,7 @@ impl<'a> Plan<'a> {
 
     /// The straight way from `r[i]` to `r[jj]`, where it keeps to the rules, crosses no cell already
     /// taken, costs no more than the way it replaces, and keeps the turns at its ends within limits.
-    #[allow(clippy::too_many_arguments)]
-    fn sq_shortcut(&mut self, cx: &SquareCtx<'_, 'a>, search: &SquareSearch, g: &mut PlanarRailGraphState<'a>, r: &[u32], tight: &[u32], i: usize, jj: usize) -> Option<Vec<u32>> {
+    fn sq_shortcut(&mut self, cx: &SquareCtx<'_, 'a>, search: &SquareSearch, g: &mut PlanarRailGraphState<'a>, r: &[u32], tight: &[u32], (i, jj): (usize, usize)) -> Option<Vec<u32>> {
         let line = self.raster_line(r[i], r[jj]).filter(|l| l.len() >= 2)?;
         let used: FxHashSet<u32> = tight.iter().chain(r[jj..].iter()).copied().collect();
         let n = line.len();
@@ -103,7 +103,7 @@ impl<'a> Plan<'a> {
         let rhs = self.way_ground_cost(r, i, jj) + self.river_cost(r, i, jj);
         let cos_sq = cx.given.line.cos_sq;
         let at_b = jj == r.len() - 1;
-        if !(lhs <= rhs) || (i == 0 && !self.sq_carries_on(g, cos_sq, cx.st.a, line[1], r[1])) || (at_b && !self.sq_carries_on(g, cos_sq, cx.st.b, line[n - 2], r[r.len() - 2])) {
+        if !matches!(lhs.partial_cmp(&rhs), Some(Ordering::Less | Ordering::Equal)) || (i == 0 && !self.sq_carries_on(g, cos_sq, cx.st.a, line[1], r[1])) || (at_b && !self.sq_carries_on(g, cos_sq, cx.st.b, line[n - 2], r[r.len() - 2])) {
             return None;
         }
         let prev: Option<i64> = if i == 0 {

@@ -256,10 +256,7 @@ pub fn generate_rail_network(
     }
     let base_routes: Vec<Route> = routes
         .iter()
-        .filter(|r| {
-            r.to_rural_site_id.is_none()
-                && (r.medium == RouteMedium::Land || r.medium == RouteMedium::Sea || r.medium == RouteMedium::River)
-        })
+        .filter(|r| is_base_medium(r))
         .cloned()
         .collect();
     let args = GenerateRailArgs {
@@ -285,8 +282,7 @@ pub fn generate_rail_network(
     generated.rail_services
 }
 
-/// `isBaseMedium` (unused in the TS as well).
-#[allow(dead_code)]
+/// Whether `r` is a road, sea lane or river lane between settlements: what the railways are planned over.
 fn is_base_medium(r: &Route) -> bool {
     r.to_rural_site_id.is_none()
         && (r.medium == RouteMedium::Land || r.medium == RouteMedium::Sea || r.medium == RouteMedium::River)

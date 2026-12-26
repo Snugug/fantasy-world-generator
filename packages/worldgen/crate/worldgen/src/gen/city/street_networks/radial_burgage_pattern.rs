@@ -1,5 +1,6 @@
 //! Concentric radial-burgage and cul-de-sac-tree street pattern emitter.
 
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
@@ -31,7 +32,10 @@ impl StreetNetworkState {
             {
                 spoke_angles.push(cand);
                 let curve = if self.pattern == StreetNetworkPattern::CulDeSacTree { rng.range(-0.06, 0.06) } else { rng.range(-0.04, 0.04) };
-                self.add_spoke(ctx, cand, inner_ring_r, outer_ring_r, CityStreetTier::Secondary, profile.secondary_width_m, curve, true);
+                self.add_spoke(
+                    ctx, Spoke { angle: cand, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: curve },
+                    CityStreetTier::Secondary, profile.secondary_width_m, true,
+                );
             }
             i += 1;
         }
@@ -53,7 +57,10 @@ impl StreetNetworkState {
                     let mid_a = a0 + gap * 0.5;
                     let r_start = ring_radii[0];
                     let r_end = ring_radii[ring_radii.len() - 1];
-                    self.add_spoke(ctx, mid_a, r_start, r_end, CityStreetTier::Alley, profile.alley_width_m * 1.1, 0.0, true);
+                    self.add_spoke(
+                        ctx, Spoke { angle: mid_a, r_start, r_end, curve_amt: 0.0 }, CityStreetTier::Alley,
+                        profile.alley_width_m * 1.1, true,
+                    );
                 }
                 // Mid-ring cross-block arc connectors cleanly terminating at spoke a0 and spoke a1
                 for r in 0..ring_radii.len() - 1 {

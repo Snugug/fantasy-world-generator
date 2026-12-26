@@ -34,7 +34,7 @@ pub fn station_loads(calls: &[StationCall], params: &RailEraParams) -> StationLo
     };
     let hours = f64::max(params.operating_hours, 1e-9);
     for call in calls {
-        if !(call.trains_per_day > 0.0) {
+        if call.trains_per_day <= 0.0 || call.trains_per_day.is_nan() {
             continue;
         }
         let to_a = call.ends.contains(&StationEnd::A);
@@ -72,7 +72,7 @@ pub fn station_loads(calls: &[StationCall], params: &RailEraParams) -> StationLo
 
 /// Smallest track count ≥ `floor` that keeps `erlangs` per track at or below `cap` (rule 3).
 pub fn tracks_for_load(erlangs: f64, cap: f64, floor: f64) -> f64 {
-    if !(erlangs > 0.0) {
+    if erlangs <= 0.0 || erlangs.is_nan() {
         return floor;
     }
     f64::max(floor, (erlangs / f64::max(cap, 1e-9) - 1e-9).ceil())
@@ -121,7 +121,7 @@ pub fn plan_goods(
         };
     }
     let sidings =
-        f64::min(MAX_GOODS_SIDINGS, f64::max(1.0, (tonnes / f64::max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil()));
+        crate::math::clamp_nan_lo((tonnes / f64::max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil(), 1.0, MAX_GOODS_SIDINGS);
     let separate_reason = if sidings > params.max_yard_sidings {
         Some(SeparateReason::Sidings)
     } else if quay_distance_m.is_some_and(|q| {

@@ -8,6 +8,7 @@ use super::services_rules::{FACING_SIGHT_KM, HEADING_SIGHT_KM, MAX_SHARE_OF_SPAN
 use crate::core::geo::{flat_line_meters, haversine_meters};
 use crate::core::{AdministrativeTier, RailService, RailServiceKind, Route, Settlement, WorldState};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 
 /// A rail route between two stations.
 pub struct Stretch<'a> {
@@ -159,8 +160,8 @@ impl<'a> Services<'a> {
             while let Some(v) = stack.pop() {
                 for l in self.legs(v) {
                     let u = self.other_end(l.s, v);
-                    if !piece.contains_key(&u) {
-                        piece.insert(u, id);
+                    if let Entry::Vacant(slot) = piece.entry(u) {
+                        slot.insert(id);
                         stack.push(u);
                     }
                 }

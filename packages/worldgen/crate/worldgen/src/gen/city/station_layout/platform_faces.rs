@@ -3,7 +3,7 @@
 //! Lanes and platform boxes are constructed in station coordinates (`s` along the axis, `y` across it).
 
 use super::station_calls::{Lane, LaneRelease, PlatformBox};
-use super::station_layout::{StationEnd, StationPlatformKind, StationTrackRole, AB};
+use super::layout_types::{StationEnd, StationPlatformKind, StationTrackRole, AB};
 use crate::core::StationPlan;
 
 /// The spacings the faces are laid with, and which side of the axis the town is on.
@@ -17,8 +17,21 @@ pub(super) struct FaceGeometry {
     pub far_side: f64,
 }
 
+/// One group of platform tracks: whether they pair about island platforms, the span they run over,
+/// which ends connect to the running lines, their role, and whether a lone track's side platform is
+/// on its outer side.
+#[derive(Clone, Copy)]
+pub(super) struct PlatformGroup {
+    pub(super) island: bool,
+    pub(super) s0: f64,
+    pub(super) s1: f64,
+    pub(super) conn_a: bool,
+    pub(super) conn_b: bool,
+    pub(super) role: StationTrackRole,
+    pub(super) side_platform_outside: bool,
+}
+
 /// `layPlatformTracks`: lays one direction's (or a terminus's) platform tracks outwards from `cursor` on side σ.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lay_platform_tracks_fn(
     lanes: &mut Vec<Lane>,
     boxes: &mut Vec<PlatformBox>,
@@ -26,14 +39,9 @@ pub(super) fn lay_platform_tracks_fn(
     count: f64,
     sigma: f64,
     mut cursor: f64,
-    island: bool,
-    s0: f64,
-    s1: f64,
-    conn_a: bool,
-    conn_b: bool,
-    role: StationTrackRole,
-    side_platform_outside: bool,
+    group: PlatformGroup,
 ) -> f64 {
+    let PlatformGroup { island, s0, s1, conn_a, conn_b, role, side_platform_outside } = group;
     let (island_sp, island_edge, side_edge, side_w, d) = geo;
     let mut k = 0.0;
     while k < count {
@@ -103,7 +111,10 @@ pub(super) fn lay_through_faces(lanes: &mut Vec<Lane>, boxes: &mut Vec<PlatformB
                 t += 1.0;
             }
         }
-        lay_platform_tracks_fn(lanes, boxes, geo, p, sigma, cursor, plan.island, -half_l, half_l, true, true, StationTrackRole::Platform, true);
+        lay_platform_tracks_fn(lanes, boxes, geo, p, sigma, cursor, PlatformGroup {
+            island: plan.island, s0: -half_l, s1: half_l, conn_a: true, conn_b: true,
+            role: StationTrackRole::Platform, side_platform_outside: true,
+        });
     }
 }
 
@@ -254,7 +265,10 @@ pub(super) fn lay_terminus_faces(
     let faces = f64::max(1.0, plan.bays.a + plan.bays.b + f64::max(plan.platform_tracks.a_to_b, plan.platform_tracks.b_to_a));
     let island = plan.island || faces >= 2.0;
     // Lay faces from the far side towards the town (σ = +1 here, mirrored after).
-    lay_platform_tracks_fn(lanes, boxes, geo, faces, 1.0, 0.0, island, -half_l, half_l, true, false, StationTrackRole::Bay, true);
+    lay_platform_tracks_fn(lanes, boxes, geo, faces, 1.0, 0.0, PlatformGroup {
+        island, s0: -half_l, s1: half_l, conn_a: true, conn_b: false, role: StationTrackRole::Bay,
+        side_platform_outside: true,
+    });
     // Run-round beside the far-most face (its far side is free of platform).
     if plan.run_round_for.turnback {
         lanes.push(Lane {

@@ -44,17 +44,8 @@ fn edge_jitter_hash(x0: f64, y0: f64, x1: f64, y1: f64, seed: u32) -> f64 {
     h as f64 / 4294967296.0 - 0.5
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn is_on_map_boundary(
-    lon: f64,
-    lat: f64,
-    min_lon: f64,
-    min_lat: f64,
-    max_lon: f64,
-    max_lat: f64,
-    eps_lon: f64,
-    eps_lat: f64,
-) -> bool {
+/// Whether `(lon, lat)` lies within `eps` of an edge of the map box `[min_lon, min_lat, max_lon, max_lat]`.
+pub fn is_on_map_boundary(lon: f64, lat: f64, [min_lon, min_lat, max_lon, max_lat]: [f64; 4], [eps_lon, eps_lat]: [f64; 2]) -> bool {
     (lon - min_lon).abs() <= eps_lon
         || (lon - max_lon).abs() <= eps_lon
         || (lat - min_lat).abs() <= eps_lat

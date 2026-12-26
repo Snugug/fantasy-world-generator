@@ -10,6 +10,16 @@ use crate::gen::city::cadastral_fields::resolve_parcel_output_for_label;
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, l_shape_poly, rect_poly, regular_poly, Pt};
 use crate::jsb::Int16Array;
 
+/// A peri-urban building's footprint: its centre, width, depth and bearing.
+#[derive(Clone, Copy)]
+pub struct PeriFootprint {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub d: f64,
+    pub ang: f64,
+}
+
 impl PeriUrbanBelt<'_, '_> {
     /// `pushGround(rawPts, kind, tone, _minZoom, detailLabel, produceGood, parcelForm)`.
     pub fn push_ground(
@@ -133,19 +143,15 @@ impl PeriUrbanBelt<'_, '_> {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn push_peri_building(
         &mut self,
-        x: f64,
-        y: f64,
-        w: f64,
-        d: f64,
-        ang: f64,
+        footprint: PeriFootprint,
         kind: CityBuildingKind,
         shape: PeriShape,
         height_class: u8,
         roof_tone: u32,
     ) {
+        let PeriFootprint { x, y, w, d, ang } = footprint;
         if !self.ctx.is_dry(x, y, f64::max(w, d) * 0.6) {
             return;
         }

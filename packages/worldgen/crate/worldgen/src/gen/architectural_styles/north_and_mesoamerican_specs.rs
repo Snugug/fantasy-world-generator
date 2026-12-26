@@ -1,6 +1,5 @@
 //! Architectural style specifications for Mississippian, Puebloan, Central Mexican, and Maya traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

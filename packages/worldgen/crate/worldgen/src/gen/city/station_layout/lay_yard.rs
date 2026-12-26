@@ -2,7 +2,7 @@
 
 use super::layout_context::StationLayoutContext;
 use super::station_calls::PlatformBox;
-use super::station_layout::{
+use super::layout_types::{
     diverge_pts, ladder_toes, StationGoodsLayout, StationPlatformArea, StationPlatformKind, StationTrack, StationTrackRole,
 };
 use crate::gen::city::geom_helpers::Pt;

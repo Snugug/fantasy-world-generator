@@ -1,17 +1,15 @@
 //! Upload-once GPU buffers & lazy manager for standalone countryside `RuralSiteGpuScene`s (`z >= 9`),
-//! included by `cities.rs`.
+//! owned by the `CityGpuManager` of `cities.rs`.
 
 use std::sync::{Arc, Mutex};
 
-use fmg_worldgen::bakeoff_tiles::GlyphMetricsTable;
-use fmg_worldgen::bakeoff_world_gpu::{RuralSiteGpuScene, WorldGpuCache};
-use fmg_worldgen::loaded_world::LoadedWorld;
+use fmg_worldgen::bakeoff_world_gpu::RuralSiteGpuScene;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
-use super::upload_city_micro_labels;
-use super::super::world_gpu::{GpuLineBuf, GpuPolyMesh};
+use super::cities::{upload_city_micro_labels, SiteSources, SiteView};
+use super::world_gpu::{GpuLineBuf, GpuPolyMesh};
 
 /// Exact `f64` world-Mercator override AABB for one loaded city (zero 8-city cap, zero `f32` drift).
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +49,6 @@ pub struct GpuRuralSite {
     pub micro_label_vao: Option<WebGlVertexArrayObject>,
     pub micro_label_vao_tag: u64,
     pub micro_label_vbo: Option<WebGlBuffer>,
-    pub gpu_bytes: u64,
 }
 
 impl GpuRuralSite {
@@ -62,16 +59,12 @@ impl GpuRuralSite {
         let city_streets = GpuLineBuf::upload(gl, &scene.city_streets)?;
         let city_walls = GpuLineBuf::upload(gl, &scene.city_walls)?;
         let city_details = GpuLineBuf::upload(gl, &scene.city_details)?;
-        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo, lbl_bytes) =
+        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo) =
             upload_city_micro_labels(gl, &scene.micro_label_mesh.vertices, shared_label_ebo)?;
-
-        let mut gpu_bytes = lbl_bytes;
-        for p in [&city_ground, &city_water, &city_buildings].into_iter().flatten() { gpu_bytes += p.gpu_bytes; }
-        for b in [&city_streets, &city_walls, &city_details].into_iter().flatten() { gpu_bytes += b.gpu_bytes; }
 
         Ok(Self {
             scene, city_ground, city_water, city_buildings, city_streets, city_walls, city_details,
-            micro_label_vao, micro_label_vao_tag, micro_label_vbo, gpu_bytes,
+            micro_label_vao, micro_label_vao_tag, micro_label_vbo,
         })
     }
 
@@ -106,14 +99,14 @@ impl RuralSiteGpuStore {
         }
     }
 
-    pub fn drain_ready(&mut self, gl: &GL, shared_label_ebo: &WebGlBuffer, total_gpu_bytes: &mut u64) {
+    pub fn drain_ready(&mut self, gl: &GL, shared_label_ebo: &WebGlBuffer) {
         let batch: Vec<_> = match self.ready.lock() {
             Ok(mut q) if !q.is_empty() => q.drain(..).collect(),
             _ => return,
         };
         for (idx, maybe_scene) in batch {
             self.in_flight.remove(&idx);
-            self.upload_slot(gl, idx, maybe_scene, shared_label_ebo, total_gpu_bytes);
+            self.upload_slot(gl, idx, maybe_scene, shared_label_ebo);
         }
     }
 
@@ -123,32 +116,25 @@ impl RuralSiteGpuStore {
         idx: usize,
         maybe_scene: Option<Arc<RuralSiteGpuScene>>,
         shared_label_ebo: &WebGlBuffer,
-        total_gpu_bytes: &mut u64,
     ) {
         if self.uploaded.contains_key(&idx) { return; }
         let entry = maybe_scene.and_then(|s| GpuRuralSite::upload(gl, s, shared_label_ebo).ok());
-        if let Some(ref r) = entry { *total_gpu_bytes += r.gpu_bytes; }
         self.uploaded.insert(idx, entry);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         shared_label_ebo: &WebGlBuffer,
-        total_gpu_bytes: &mut u64,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, atlas, world_gpu, .. } = *src;
         out_visible.clear();
-        self.drain_ready(gl, shared_label_ebo, total_gpu_bytes);
-        if zoom < 9.0 { return; }
-        let [min_nx, min_ny, max_nx, max_ny] = view_bounds;
+        self.drain_ready(gl, shared_label_ebo);
+        if view.zoom < 9.0 { return; }
+        let [min_nx, min_ny, max_nx, max_ny] = view.bounds;
         world_gpu.rural_sites.grid.collect_sorted([min_nx, min_ny], [max_nx, max_ny], &mut self.cand_scratch);
 
         let mut missing = Vec::new();
@@ -161,20 +147,20 @@ impl RuralSiteGpuStore {
             } else if world_gpu.is_rural_site_compiled(idx) {
                 let res = world_gpu.resolve_rural_site_scene(world, atlas, idx);
                 self.in_flight.remove(&idx);
-                self.upload_slot(gl, idx, res, shared_label_ebo, total_gpu_bytes);
+                self.upload_slot(gl, idx, res, shared_label_ebo);
                 out_visible.push(idx);
             } else if !self.in_flight.contains(&idx) {
                 missing.push(idx);
             }
         }
         if missing.is_empty() { return; }
-        if allow_sync {
+        if view.allow_sync {
             let compiled: Vec<_> = missing
                 .into_par_iter()
                 .map(|idx| (idx, world_gpu.resolve_rural_site_scene(world, atlas, idx)))
                 .collect();
             for (idx, res) in compiled {
-                self.upload_slot(gl, idx, res, shared_label_ebo, total_gpu_bytes);
+                self.upload_slot(gl, idx, res, shared_label_ebo);
                 out_visible.push(idx);
             }
             return;

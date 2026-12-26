@@ -56,10 +56,10 @@ fn shared_full_tech_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCa
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
-        let mut world = LoadedWorld::from_state(state);
-        let slice_cache = SliceTileCache::build(&mut world);
+        let world = LoadedWorld::from_state(state);
+        let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
-        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
         (world, slice_cache, gpu_cache, atlas)
     })
 }
@@ -174,7 +174,7 @@ fn throat_guard_blocks_same_bank_river_intrusion() {
         la: 60.0, lb: 60.0, lead: 60.0, bend: 320.0, reach: 440.0,
         between: ThroatBetween::Fade,
     };
-    let mapped = map_and_guard_throat_point([-10.0, -80.0], &throat, 1, &bell, 0.0, 0.0, 1.0, Some(&guard));
+    let mapped = map_and_guard_throat_point([-10.0, -80.0], &throat, 1, &bell, [0.0, 0.0], 1.0, Some(&guard));
     assert!(
         !classify_point_in_river(&guard, mapped[0], -mapped[1], 0.0).0,
         "throat guard must keep same-bank point out of river: {mapped:?}"
@@ -235,8 +235,8 @@ fn warped_rail_bridges_split_river_crossings_with_dry_abutments() {
     let x_min = b.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
     let x_max = b.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
     // Wet span is [-22, +22] plus +6 m dry abutment on each bank -> [-28, +28]
-    assert!(x_min <= -26.0 && x_min >= -30.0, "west bridge abutment x_min={x_min}");
-    assert!(x_max >= 26.0 && x_max <= 30.0, "east bridge abutment x_max={x_max}");
+    assert!((-30.0..=-26.0).contains(&x_min), "west bridge abutment x_min={x_min}");
+    assert!((26.0..=30.0).contains(&x_max), "east bridge abutment x_max={x_max}");
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn seed_2026_world_emits_passing_loops_and_tunnel_portals() {
         .scene
         .rails
         .segments
-        .chunks_exact(CLIPPED_SEGMENT_FLOATS)
+        .as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter()
         .any(|s| (s[9] - PASSING_LOOP_SCALAR_B).abs() < 0.01);
     assert!(
         has_passing_loop_src && has_passing_loop_gpu,
@@ -330,7 +330,7 @@ fn seed_2026_world_emits_passing_loops_and_tunnel_portals() {
         .scene
         .rails
         .segments
-        .chunks_exact(CLIPPED_SEGMENT_FLOATS)
+        .as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter()
         .filter(|s| (1..=4).contains(&(s[9].round() as i32)))
         .count();
     let has_any_tunnel_route = slice_cache.rails.iter().any(|l| l.is_tunnel);
@@ -352,19 +352,19 @@ struct RailCityFlags {
 }
 
 fn inspect_rail_city_trackwork(city: &fmg_worldgen::bakeoff_world_gpu::CityGpuScene, f: &mut RailCityFlags) {
-    for seg in city.city_rail_tracks.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+    for seg in city.city_rail_tracks.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
         let (kind, mz) = (seg[9].round() as i32, seg_min_zoom(seg));
         if kind == LINE_KIND_BUFFER_STOP as i32 { f.saw_k40 = true; assert_eq!(mz, 14); }
         else if kind == LINE_KIND_SWITCH_RAILS as i32 { f.saw_k41 = true; assert!(mz >= 11); }
         else if kind == LINE_KIND_SWITCH_TIMBER as i32 { f.saw_k42 = true; assert_eq!(mz, 17); }
         else if kind == LINE_KIND_CHECK_RAIL as i32 { f.saw_k43 = true; assert_eq!(mz, 17); }
     }
-    if city.city_rails.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|s| {
-        (s[9] - RAIL_BRIDGE_SCALAR_B as f32).abs() < 0.05 || (s[9] - SINGLE_TRACK_BRIDGE_SCALAR_B).abs() < 0.05
+    if city.city_rails.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|s| {
+        (s[9] - RAIL_BRIDGE_SCALAR_B).abs() < 0.05 || (s[9] - SINGLE_TRACK_BRIDGE_SCALAR_B).abs() < 0.05
     }) {
         f.saw_warped_bridge = true;
     }
-    if city.city_rail_services.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|s| s[9] < -9999.5) {
+    if city.city_rail_services.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|s| s[9] < -9999.5) {
         f.saw_station_svc = true;
     }
 }
@@ -381,7 +381,7 @@ fn seed_2026_rail_cities_emit_trackwork_services_hub_overrides_and_warped_bridge
             f.rail_cities += 1;
             inspect_rail_city_trackwork(&city, &mut f);
         }
-        if city.city_teleportation.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|seg| {
+        if city.city_teleportation.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|seg| {
             (seg[7] - 8.0).abs() < 0.1 && (seg[9] - 2.0).abs() < 0.1
         }) {
             f.saw_teleport_sigil = true;
@@ -439,15 +439,15 @@ fn city_buildings_landmark_precinct_and_plinth_precede_towers_and_details_are_mi
             checked_landmarks += 1;
             assert_landmark_precinct_order(&city, s.id);
         }
-        if city.city_walls.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|seg| (36..=38).contains(&(seg[9].round() as i32))) {
+        if city.city_walls.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|seg| (36..=38).contains(&(seg[9].round() as i32))) {
             saw_peri_enclosure_in_walls = true;
         }
-        for seg in city.city_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in city.city_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             let kind = seg[9].round() as i32;
             assert!(!(36..=38).contains(&kind), "enclosure_rank==0 (kind {kind}) must be in city_walls");
             assert!(seg_min_zoom(seg) >= 10, "city_details kind {kind} must have min_zoom >= 10");
         }
-        for seg in city.city_rail_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in city.city_rail_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             let kind = seg[9].round() as i32;
             if kind == 24 {
                 assert!(seg_min_zoom(seg) >= 7, "platform coping edge must carry platform min_zoom");
@@ -482,7 +482,7 @@ fn standalone_rural_sites_compile_non_empty_gpu_scenes_on_seed_2026() {
         if !site.city_buildings.is_empty() { non_empty_buildings += 1; }
         if !site.city_details.is_empty() {
             non_empty_details += 1;
-            for seg in site.city_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+            for seg in site.city_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
                 assert!(seg_min_zoom(seg) >= 10, "rural site detail outline must have min_zoom >= 10");
             }
         }

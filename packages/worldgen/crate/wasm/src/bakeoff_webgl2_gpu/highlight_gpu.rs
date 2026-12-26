@@ -117,7 +117,6 @@ pub struct HighlightRingGpu {
     pub origin_ny: f64,
     pub fill: Option<GpuPolyMesh>,
     pub stroke: Option<GpuLineBuf>,
-    pub gpu_bytes: u64,
 }
 
 impl HighlightRingGpu {
@@ -133,15 +132,9 @@ impl HighlightRingGpu {
         self.origin_nx = geom.origin_nx;
         self.origin_ny = geom.origin_ny;
         if !geom.fill_indices.is_empty() {
-            if let Ok(mesh) = GpuPolyMesh::upload_slices(gl, &geom.fill_vertices, &geom.fill_indices) {
-                self.gpu_bytes += mesh.gpu_bytes;
-                self.fill = Some(mesh);
-            }
+            self.fill = GpuPolyMesh::upload_slices(gl, &geom.fill_vertices, &geom.fill_indices).ok();
         }
-        if let Ok(Some(buf)) = GpuLineBuf::upload(gl, &geom.stroke_segments) {
-            self.gpu_bytes += buf.gpu_bytes;
-            self.stroke = Some(buf);
-        }
+        self.stroke = GpuLineBuf::upload(gl, &geom.stroke_segments).ok().flatten();
     }
 
     pub fn clear(&mut self, gl: &GL) {
@@ -151,7 +144,6 @@ impl HighlightRingGpu {
         if let Some(s) = self.stroke.take() {
             s.dispose(gl);
         }
-        self.gpu_bytes = 0;
         self.origin_nx = 0.0;
         self.origin_ny = 0.0;
     }

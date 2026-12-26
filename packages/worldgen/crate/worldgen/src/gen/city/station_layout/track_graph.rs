@@ -2,7 +2,7 @@
 //! start states, and adjacency lists.
 
 use super::route_train::{TrainStart, TrainState};
-use super::station_layout::{StationTrack, StationTrackRole};
+use super::layout_types::{StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
 
 use rustc_hash::FxHashMap;
@@ -53,7 +53,7 @@ impl<'t> TrackGeometry<'t> {
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 { f64::max(0.0, f64::min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
+            let t = if len2 > 0.0 { crate::math::clamp_nan_hi(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2, 0.0, 1.0) } else { 0.0 };
             let dist = crate::math::len2(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
             if dist < best.1 {
                 best = (self.cum[ti][i] + t * len2.sqrt(), dist);
@@ -72,7 +72,7 @@ impl<'t> TrackGeometry<'t> {
             i += 1;
         }
         let seg = c[i + 1] - c[i];
-        let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - c[i]) / seg)) } else { 0.0 };
+        let t = if seg > 0.0 { crate::math::clamp_nan_hi((pos - c[i]) / seg, 0.0, 1.0) } else { 0.0 };
         [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]
     }
 
@@ -119,13 +119,13 @@ impl TrackNodes {
             self.node(i, 0.0);
             self.node(i, geo.len_of(i));
             for (end, pos) in [(pts[0], 0.0), (pts[pts.len() - 1], geo.len_of(i))] {
-                for j in 0..tracks.len() {
-                    if j == i || tracks[j].pts.len() < 2 {
+                for (j, other) in tracks.iter().enumerate() {
+                    if j == i || other.pts.len() < 2 {
                         continue;
                     }
                     let q = geo.project(j, end);
                     // A reversing goods-branch leaves its parent track by a turnout at pos 0.
-                    if tracks[j].role == StationTrackRole::GoodsBranch && q.0 > 0.5 && q.0 < 20.0 {
+                    if other.role == StationTrackRole::GoodsBranch && q.0 > 0.5 && q.0 < 20.0 {
                         continue;
                     }
                     if q.1 <= JOIN_M {

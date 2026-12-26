@@ -12,12 +12,12 @@ use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::graph::PlanarRailGraphState;
 
 /// Compact sorted list of line slots touching a cell: inline up to 4 entries (99.9% of cells,
-/// zero heap allocation), spilling to a boxed `Vec<u32>` only at dense multi-line hubs.
+/// zero heap allocation), spilling to a `Vec<u32>` only at dense multi-line hubs.
 #[derive(Clone, Default)]
 struct SlotList {
     inline: [u32; 4],
     len: u8,
-    extra: Option<Box<Vec<u32>>>,
+    extra: Option<Vec<u32>>,
 }
 
 impl SlotList {
@@ -70,7 +70,7 @@ impl SlotList {
             let at = v.partition_point(|&x| x < slot);
             v.insert(at, slot);
             self.len = 0;
-            self.extra = Some(Box::new(v));
+            self.extra = Some(v);
         }
     }
 

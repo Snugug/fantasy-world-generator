@@ -146,6 +146,8 @@ pub struct RailPlanMemo<'a> {
     /// The places a path passes (no soft calls), by the path: it reads only the path and what is the
     /// same in every plan of the planning (the settlements, the water ports and the mesh).
     pub passed: RefCell<FxHashMap<Vec<u32>, Vec<super::plan_calls::CallNeed<'a>>>>,
+    /// The station distances and route lengths the triangles' detour check has worked out.
+    pub detours: RefCell<super::triangle_detours::DetourKept>,
 }
 
 /// A leg search kept from an earlier plan.

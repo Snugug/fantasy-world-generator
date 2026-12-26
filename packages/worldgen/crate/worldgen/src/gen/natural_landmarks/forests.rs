@@ -111,6 +111,6 @@ pub(super) fn add_forest(ctx: &mut LandmarkContext, build: &mut LandmarkBuild, b
     lm.prominence = (tract.len() * 40) as f64;
     let target = SacredTarget::Forest(build.forests.len());
     let elev = mean_elev.round();
-    build.candidates.push(SacredCandidate::new(SacredKind::Forest, lon, lat, centre, tract, elev, area_km2, target));
+    build.candidates.push(SacredCandidate::new(SacredKind::Forest, [lon, lat], centre, tract, elev, area_km2, target));
     build.forests.push(PendingForest { landmark: lm, word, biome, mean_elev });
 }

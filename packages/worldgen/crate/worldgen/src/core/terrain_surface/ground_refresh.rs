@@ -3,7 +3,7 @@
 use super::compute_cell_elevation_gradients::{
     compute_cell_elevation_gradients_with_elev, compute_single_cell_gradient, GroundField, GROUND_CANDIDATE_RINGS, GROUND_REACH_FACTOR,
 };
-use super::ground_candidates_of::{classify_land_mode, upper_bound_elev, GroundCandidatesTable};
+use super::ground_candidates_of::{classify_land_mode, upper_bound_elev, GroundCandidates, GroundCandidatesTable};
 use crate::core::WorldState;
 use crate::jsb::Float32Array;
 use rayon::prelude::*;
@@ -121,22 +121,46 @@ pub fn refresh_ground_for_dirty_cells(
         }
     }
     let affected = expand_affected_candidate_cells(mesh, grad_dirty, &mut seen);
-    for &c in &affected {
-        if let Some(cands) = table[c].get_mut() {
-            let mut touched = false;
-            for e in &mut cands.entries {
-                let nb = e.id as usize;
-                if seen[nb] == 1 {
-                    e.h0 = cells.elevation_meters[nb];
-                    e.gx = field.grad_lon[nb];
-                    e.gy = field.grad_lat[nb];
-                    touched = true;
-                }
+    let field = &*field;
+    let seen = &seen[..];
+    let elevation_meters = cells.elevation_meters.as_slice();
+    if affected.len() >= 256 {
+        // The affected cells are exactly those marked in `seen`, and each is refreshed from the
+        // field and heights alone, so they can be refreshed together.
+        table.par_iter_mut().zip(seen).enumerate().with_min_len(1024).for_each(|(c, (slot, &mark))| {
+            if mark != 0 {
+                refresh_cell_candidates(slot.get_mut(), field, elevation_meters, seen, c);
             }
-            if touched {
-                cands.land_mode = classify_land_mode(&cands.entries);
-                cands.max_elev = upper_bound_elev(&cands.entries, cells.elevation_meters[c], cands.land_mode);
-            }
+        });
+    } else {
+        for &c in &affected {
+            refresh_cell_candidates(table[c].get_mut(), field, elevation_meters, seen, c);
         }
+    }
+}
+
+/// Brings cell `c`'s memoized candidates (if built) up to date with the heights and gradients of
+/// the cells marked `1` in `seen`.
+fn refresh_cell_candidates(
+    cands: Option<&mut GroundCandidates>,
+    field: &GroundField,
+    elevation_meters: &[f32],
+    seen: &[u8],
+    c: usize,
+) {
+    let Some(cands) = cands else { return };
+    let mut touched = false;
+    for e in &mut cands.entries {
+        let nb = e.id as usize;
+        if seen[nb] == 1 {
+            e.h0 = elevation_meters[nb];
+            e.gx = field.grad_lon[nb];
+            e.gy = field.grad_lat[nb];
+            touched = true;
+        }
+    }
+    if touched {
+        cands.land_mode = classify_land_mode(&cands.entries);
+        cands.max_elev = upper_bound_elev(&cands.entries, elevation_meters[c], cands.land_mode);
     }
 }

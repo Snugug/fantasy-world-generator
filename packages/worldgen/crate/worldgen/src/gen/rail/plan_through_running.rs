@@ -2,6 +2,7 @@
 //! without reversing, and a line may make none of them far round, nor end pointed at a station it
 //! stops short of.
 
+use std::cmp::Ordering;
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_corridor::StopsShort;
@@ -226,9 +227,9 @@ impl<'a> Plan<'a> {
             end_search.run(links, id);
             let mut stop_err = false;
             for &o in &end_search.found.order {
-                let m = end_search.found.meters[&o];
+                let Some(m) = end_search.found.to(o) else { continue };
                 let so: &'a Settlement = self.world.settlement_by_id[&o];
-                if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
+                if o == id || !self.stops_short_of(me, so, m, path) || !matches!(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)).partial_cmp(&cone_cos), Some(Ordering::Greater | Ordering::Equal)) {
                     continue;
                 }
                 // In the second pass a station no line within the rules can reach from this end is no stop.

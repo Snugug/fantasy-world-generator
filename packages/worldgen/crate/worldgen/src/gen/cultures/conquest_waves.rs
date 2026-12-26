@@ -83,6 +83,13 @@ struct ConquestWave<'a> {
     taken_by_map: &'a mut TakenByMap,
 }
 
+/// A cell on a conquest's front and the cost at which the conqueror reached it.
+#[derive(Clone, Copy)]
+struct WaveFront {
+    curr: usize,
+    key: f64,
+}
+
 impl<'a> ConquestWave<'a> {
     fn new(n: usize, ac: &PeoplesPlan, wave_conqueror_set: &'a FxHashSet<u32>, taken_by_map: &'a mut TakenByMap) -> Self {
         ConquestWave {
@@ -121,13 +128,12 @@ impl<'a> ConquestWave<'a> {
 
             let conq_id = self.wave_owner[curr] as u32;
             let conq = &ac.arena[cb.culture_by_id[&conq_id]];
-            self.advance_from(state, pc, ac, cb, conq, curr, key);
+            self.advance_from(state, pc, ac, cb, conq, WaveFront { curr, key });
         }
     }
 
     /// Offers conqueror `conq` each neighbour of `curr` it may enter (unpinned dry land and open
     /// sea), overrunning the dry cells it reaches more cheaply than anyone before.
-    #[allow(clippy::too_many_arguments)]
     fn advance_from(
         &mut self,
         state: &mut WorldState,
@@ -135,9 +141,9 @@ impl<'a> ConquestWave<'a> {
         ac: &PeoplesPlan,
         cb: &EarlySettlement,
         conq: &Culture,
-        curr: usize,
-        key: f64,
+        front: WaveFront,
     ) {
+        let WaveFront { curr, key } = front;
         let conq_id = conq.id;
         let exp_factor = f64::max(0.5, conq.expansionism * 1.25);
 

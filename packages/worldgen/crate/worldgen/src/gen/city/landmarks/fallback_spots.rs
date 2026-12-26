@@ -20,7 +20,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             let r = bs.min_r * (if bs.is_core { 1.0 } else { 0.45 }) + (attempt_f / 28.0) * (bs.max_r - bs.min_r) * 0.75;
             let cx = anchor[0] + f64::cos(a) * r;
             let cy = anchor[1] + f64::sin(a) * r;
-            if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
+            if !self.clear_of_streets(it.item.kind, it.item.scale, [cx, cy], it.angle, it.lm_style, it.lm_spec) {
                 continue;
             }
             if ctx.is_in_water(cx, cy, radius * 0.45) || !ctx.is_inside_envelope(cx, cy) {
@@ -64,7 +64,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             let r = self.rng.range(self.ward_part.plaza_radius_m + 18.0, ctx.base_radius_m * 0.58);
             let cx = ctx.center[0] + f64::cos(a) * r;
             let cy = ctx.center[1] + f64::sin(a) * r;
-            if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
+            if !self.clear_of_streets(it.item.kind, it.item.scale, [cx, cy], it.angle, it.lm_style, it.lm_spec) {
                 continue;
             }
             if ctx.is_in_water(cx, cy, radius * 0.4) {
@@ -93,7 +93,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
                 k += 1.0;
                 let cx = ctx.center[0] + f64::cos(a) * r;
                 let cy = ctx.center[1] + f64::sin(a) * r;
-                if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
+                if !self.clear_of_streets(it.item.kind, it.item.scale, [cx, cy], it.angle, it.lm_style, it.lm_spec) {
                     continue;
                 }
                 if ctx.is_in_water(cx, cy, radius * 0.45) || !ctx.is_inside_envelope(cx, cy) {

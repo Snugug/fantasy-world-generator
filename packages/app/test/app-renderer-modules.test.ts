@@ -25,19 +25,6 @@ import {
   STUDIO_LAYER_INDEX,
 } from '../src/lib/renderer/layer-mask.js';
 import { StudioRendererClient } from '../src/lib/renderer/studio-renderer-client.js';
-import {
-  buildSdfGlyphAtlas,
-  collectWorldAtlasCharset,
-  DEFAULT_ASCII_CHARSET,
-  NATURAL_MARKER_CHARS,
-  packGlyphMetricsForWasm,
-  prewarmDefaultSdfGlyphs,
-  RANK_MARKER_CHARS,
-  RURAL_SITE_MARKER_CHARS,
-  VOLCANO_ACTIVE_CHAR,
-  VOLCANO_DORMANT_CHAR,
-  type WorldAtlasCharsetSource,
-} from '../src/lib/renderer/sdf-glyph-atlas.js';
 import type {
   DrawnNameBox,
   HighlightRingStyle,
@@ -322,88 +309,6 @@ describe('ViewportCamera and projection math', () => {
     expect(sy).toBeGreaterThanOrEqual(0);
     expect(sw).toBeGreaterThan(0);
     expect(sh).toBeGreaterThan(0);
-  });
-});
-
-describe('SDF glyph atlas and WASM metrics packing', () => {
-  it('builds a packed atlas containing ASCII plus all analytic cartographic markers', () => {
-    prewarmDefaultSdfGlyphs();
-    const atlas = buildSdfGlyphAtlas(DEFAULT_ASCII_CHARSET);
-    expect(atlas.width).toBeGreaterThanOrEqual(64);
-    expect(atlas.height).toBeGreaterThanOrEqual(64);
-    expect(atlas.alphaTexels.length).toBe(atlas.width * atlas.height);
-
-    const requiredMarkers = [
-      ...Object.values(RANK_MARKER_CHARS),
-      VOLCANO_ACTIVE_CHAR,
-      VOLCANO_DORMANT_CHAR,
-      ...Object.values(RURAL_SITE_MARKER_CHARS),
-      ...Object.values(NATURAL_MARKER_CHARS),
-    ];
-
-    const markerSignatures = new Set<string>();
-    for (const ch of requiredMarkers) {
-      const m = atlas.glyphs[ch];
-      expect(m).toBeDefined();
-      expect(m!.width).toBe(28);
-      expect(m!.height).toBe(28);
-      expect(m!.glyphWidth).toBe(22);
-      expect(m!.glyphHeight).toBe(22);
-      expect(m!.glyphAdvance).toBe(24);
-      const bx = Math.round(m!.u0 * atlas.width);
-      const by = Math.round(m!.v0 * atlas.height);
-      let sum = 0;
-      let maxVal = 0;
-      for (let r = 0; r < m!.height; r++) {
-        for (let c = 0; c < m!.width; c++) {
-          const v = atlas.alphaTexels[(by + r) * atlas.width + bx + c]!;
-          sum += v;
-          if (v > maxVal) maxVal = v;
-        }
-      }
-      expect(maxVal).toBeGreaterThan(190);
-      markerSignatures.add(`${sum}:${maxVal}`);
-    }
-    expect(markerSignatures.size).toBeGreaterThanOrEqual(10);
-  });
-
-  it('collects deduplicated sorted world charsets and packs exact WASM float32 metrics', () => {
-    const fakeState: WorldAtlasCharsetSource = {
-      settlements: [{ name: 'Åsgard', wards: [{ name: 'Sønder' }] }] as WorldAtlasCharsetSource['settlements'],
-      polities: [{ name: 'Kôr' }] as WorldAtlasCharsetSource['polities'],
-      provinces: [{ name: 'Léon' }] as WorldAtlasCharsetSource['provinces'],
-      municipalities: [{ name: 'Þing' }] as WorldAtlasCharsetSource['municipalities'],
-      rivers: [{ name: 'Río' }] as WorldAtlasCharsetSource['rivers'],
-      waterfalls: [{ name: 'Fóss' }] as WorldAtlasCharsetSource['waterfalls'],
-      volcanoes: [{ name: 'Krakatāu' }] as WorldAtlasCharsetSource['volcanoes'],
-      ruralSites: [{ name: 'Østmark' }] as WorldAtlasCharsetSource['ruralSites'],
-    };
-    const charset = collectWorldAtlasCharset(fakeState, 'Ž');
-    for (const ch of ['Å', 'ø', 'ô', 'é', 'É', 'Þ', 'í', 'ó', 'ā', 'Ø', 'Ž', NATURAL_MARKER_CHARS[60]]) {
-      expect(charset).toContain(ch);
-    }
-
-    const atlas = buildSdfGlyphAtlas('AB');
-    const packed = packGlyphMetricsForWasm(atlas);
-    const glyphCount = Object.keys(atlas.glyphs).length;
-    expect(packed.length).toBe(2 + glyphCount * 10);
-    expect(packed[0]).toBe(atlas.baseFontSize);
-    expect(packed[1]).toBe(atlas.buffer);
-
-    const idxA = Object.keys(atlas.glyphs).indexOf('A');
-    expect(idxA).toBeGreaterThanOrEqual(0);
-    const base = 2 + idxA * 10;
-    const gA = atlas.glyphs['A']!;
-    expect(packed[base]).toBe('A'.codePointAt(0));
-    expect(packed[base + 1]).toBeCloseTo(gA.u0, 5);
-    expect(packed[base + 2]).toBeCloseTo(gA.v0, 5);
-    expect(packed[base + 3]).toBeCloseTo(gA.u1, 5);
-    expect(packed[base + 4]).toBeCloseTo(gA.v1, 5);
-    expect(packed[base + 5]).toBe(gA.width);
-    expect(packed[base + 6]).toBe(gA.height);
-    expect(packed[base + 7]).toBe(gA.glyphLeft);
-    expect(packed[base + 8]).toBe(gA.glyphTop);
-    expect(packed[base + 9]).toBe(gA.glyphAdvance);
   });
 });
 

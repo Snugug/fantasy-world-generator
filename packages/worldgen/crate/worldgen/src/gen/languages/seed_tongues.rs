@@ -130,7 +130,7 @@ impl LanguageSeeder {
         let (c_exp, c_type, c_id) = (c.expansionism, c.culture_type, c.id);
         let mut parent_id: Option<u32> = None;
         let mut root_name: Option<String> = None;
-        if c_exp >= 1.15 && self.rng.next() < 0.45 {
+        if c_exp >= 1.15 && self.rng.next_unit() < 0.45 {
             let living_name = self.name(base, LanguageKind::Language, LanguageStatus::Living, None, Some(c_type));
             let classical_name = self.name(base, LanguageKind::Language, LanguageStatus::Liturgical, Some(living_name.clone()), None);
             let classical_id = self.ids.alloc();
@@ -153,7 +153,7 @@ impl LanguageSeeder {
     /// tongue's name.
     fn seed_group_parent(&mut self, state: &mut WorldState, lead: usize, base: &Namebase) -> ((u32, String, LanguageStatus), String) {
         let lead_id = state.cultures[lead].id;
-        let use_classical_parent = self.rng.next() < 0.6;
+        let use_classical_parent = self.rng.next_unit() < 0.6;
         let base_tongue_name = self.name(base, LanguageKind::Language, LanguageStatus::Living, None, Some(state.cultures[lead].culture_type));
         let living = |parent| Tongue { kind: LanguageKind::Language, status: LanguageStatus::Living, parent, base, origin: lead_id };
         if use_classical_parent {
@@ -194,7 +194,7 @@ impl LanguageSeeder {
                 })
                 .copied();
             if let Some((_, shared_lang_id)) = shared_candidate {
-                if self.rng.next() < 0.35 {
+                if self.rng.next_unit() < 0.35 {
                     Self::assign(state, ci, shared_lang_id, base);
                     assigned_in_group.push((ci, shared_lang_id));
                     continue;

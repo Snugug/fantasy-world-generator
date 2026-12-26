@@ -1,25 +1,26 @@
 //! Build trail web (`LandNetwork`, `build_trail_web`) for land network.
 
 use super::edge_surfaces::{
-    trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext,
+    trail_cost_per_meter_with, EdgeSurfaces, LandLink, RoadSurface, TrailCostCaches, TrailCostContext,
     DELAUNAY_DETOUR_RATIO, TRAIL_REUSE_FACTOR,
 };
 pub use super::trail_connectivity::CellUnion;
 use super::trail_connectivity::{
     can_avoid_forbidden, cell_or_neighbor_stamped, compute_non_forbidden_components, UrquhartDistances,
 };
-use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::core::geo::haversine_meters;
 use crate::core::{RouteMedium, Settlement, WorldState};
 use crate::gen::road_economy::scratch_for;
 use crate::gen::road_graph::{
-    compute_delaunay_and_urquhart_edges, compute_dry_land_components, find_mesh_path,
+    compute_delaunay_and_urquhart_edges, find_mesh_path,
     get_route_spatial_cache, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState,
     RoadEdgeKey, RouteSearchScratch, SettlementEdge,
 };
+use super::trail_web_nodes::{build_mercator_node_coords, dominant_web_root, group_nodes_by_landmass};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 #[derive(Debug)]
@@ -43,17 +44,19 @@ struct TrailWeb<'s> {
     ice_phase2_link_ids: Vec<usize>,
     joined: CellUnion,
     scratch: Rc<RefCell<RouteSearchScratch>>,
+    cost_caches: TrailCostCaches,
 }
 
 impl TrailWeb<'_> {
     fn path_trail(&mut self, from: &Settlement, to: &Settlement, forbid_ice_and_summits: bool) -> Option<MeshPathResult> {
         let state = self.state;
-        let spatial = get_route_spatial_cache(state);
+        let caches = &self.cost_caches;
+        let half_edge_meters = &caches.spatial.half_edge_dist_meters;
         let road_graph = &self.road_graph;
         let context = TrailCostContext { road_graph: Some(road_graph), goal_cell: Some(to.cell_id as usize), forbid_ice_and_summits };
         let river_threshold = self.river_threshold;
         let mut cost = |u: usize, v: usize, i: usize| {
-            trail_cost_per_meter(state, u, v, i, river_threshold, &context) * spatial.half_edge_dist_meters[i] as f64
+            trail_cost_per_meter_with(state, caches, u, v, i, river_threshold, &context) * half_edge_meters[i] as f64
         };
         let mut scratch = self.scratch.borrow_mut();
         find_mesh_path(
@@ -97,26 +100,6 @@ impl TrailWeb<'_> {
     }
 }
 
-fn build_mercator_node_coords(state: &WorldState) -> (Vec<f64>, Vec<f64>) {
-    let mesh = &state.mesh;
-    let n = mesh.cell_count as usize;
-    let mut settlement_by_cell: FxHashMap<usize, &Settlement> = FxHashMap::default();
-    for s in &state.settlements {
-        settlement_by_cell.entry(s.cell_id as usize).or_insert(s);
-    }
-    let mut node_nx = vec![0.0; n];
-    let mut node_ny = vec![0.0; n];
-    for c in 0..n {
-        let [nx, ny] = match settlement_by_cell.get(&c) {
-            Some(s) => lon_lat_to_mercator_normalized(s.lon, s.lat),
-            None => lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64),
-        };
-        node_nx[c] = nx;
-        node_ny[c] = ny;
-    }
-    (node_nx, node_ny)
-}
-
 fn seed_pinned_land_routes(state: &WorldState, web: &mut TrailWeb<'_>) -> BTreeSet<RoadEdgeKey> {
     let mesh = &state.mesh;
     let mut pinned_edges: BTreeSet<RoadEdgeKey> = BTreeSet::new();
@@ -144,43 +127,6 @@ fn seed_pinned_land_routes(state: &WorldState, web: &mut TrailWeb<'_>) -> BTreeS
         }
     }
     pinned_edges
-}
-
-fn group_nodes_by_landmass(state: &WorldState) -> BTreeMap<i32, Vec<&Settlement>> {
-    // One node per occupied dry cell (lowest settlement id), grouped by landmass.
-    let land_comp = compute_dry_land_components(state);
-    let mut nodes_by_comp: BTreeMap<i32, Vec<&Settlement>> = BTreeMap::new();
-    let mut node_cells: FxHashSet<usize> = FxHashSet::default();
-    let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    sorted.sort_by_key(|a| a.id);
-    for s in sorted {
-        let comp = land_comp[s.cell_id as usize];
-        if comp < 0 || node_cells.contains(&(s.cell_id as usize)) {
-            continue;
-        }
-        node_cells.insert(s.cell_id as usize);
-        nodes_by_comp.entry(comp).or_default().push(s);
-    }
-    nodes_by_comp
-}
-
-fn dominant_web_root(joined: &mut CellUnion, nodes: &[&Settlement]) -> Option<usize> {
-    let mut counts: FxHashMap<usize, usize> = FxHashMap::default();
-    for s in nodes {
-        let r = joined.find(s.cell_id as usize);
-        *counts.entry(r).or_insert(0) += 1;
-    }
-    let mut best: Option<usize> = None;
-    let mut best_count = 0;
-    for s in nodes {
-        let r = joined.find(s.cell_id as usize);
-        let n = counts[&r];
-        if n > best_count {
-            best = Some(r);
-            best_count = n;
-        }
-    }
-    if best_count == nodes.len() { None } else { best }
 }
 
 fn connect_landmass_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet_radius_meters: f64) {
@@ -263,6 +209,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         ice_phase2_link_ids: Vec::new(),
         joined: CellUnion::new(n),
         scratch: scratch_for(state),
+        cost_caches: TrailCostCaches::of(state),
     };
     let pinned_edges = seed_pinned_land_routes(state, &mut web);
 
@@ -314,6 +261,7 @@ fn build_large_landmasses_parallel(
                 ice_phase2_link_ids: Vec::new(),
                 joined: CellUnion::new(n),
                 scratch: scratch_for(state),
+                cost_caches: TrailCostCaches::of(state),
             };
             connect_landmass_trails(&mut local, active_comps[ci], state.meta.planet_radius_meters);
             (ci, local.links, local.ice_phase2_link_ids)

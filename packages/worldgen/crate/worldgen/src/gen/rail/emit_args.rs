@@ -7,6 +7,9 @@ use super::lay_rules::LayRules;
 use crate::gen::terrain_ground::TerrainGround;
 use rustc_hash::FxHashSet;
 
+/// `continuing_first(station, first, others)`: which of `others` a track's trains continue on.
+pub type ContinuingFirst<'e> = dyn FnMut(u32, u32, &[u32]) -> Option<u32> + 'e;
+
 /// The arguments of [`super::emit::emit_station_to_station_routes`]. The planner's maps are taken as
 /// lookups: `settlement_by_cell(c)`, the settlement in cell `c`; `chain_traffic(a, b)`, the traffic
 /// between settlements a < b; `crossing_tangent(station, far)`, the way the line crossing `station`
@@ -28,7 +31,7 @@ pub struct EmitRailArgs<'e, 'a> {
     /// Stations a line crosses across their axis: the way its track to each neighbouring station leaves (they keep their own line).
     pub crossing_tangent: &'e dyn Fn(u32, u32) -> Option<[f64; 2]>,
     /// At a junction station, which of the other tracks (by first cell) a track's trains continue on, or null.
-    pub continuing_first: &'e mut dyn FnMut(u32, u32, &[u32]) -> Option<u32>,
+    pub continuing_first: &'e mut ContinuingFirst<'e>,
     /// The lines' stretches between consecutive stations, as cells (for stretches through junctions in open country).
     pub station_stretches: &'e [&'e [u32]],
     pub memo: &'e mut RailPlanMemo<'a>,

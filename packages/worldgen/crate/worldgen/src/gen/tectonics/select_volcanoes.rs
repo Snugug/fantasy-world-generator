@@ -114,7 +114,7 @@ fn space_out_volcanoes(candidates: &[usize], cell_x: &[f32], cell_y: &[f32], tar
 fn roll_volcano_kind(rng: &mut Prng, tectonic_setting: VolcanoTectonicSetting, is_oceanic: bool) -> VolcanoKind {
     match tectonic_setting {
         VolcanoTectonicSetting::Rift => {
-            if rng.next() < 0.72 {
+            if rng.next_unit() < 0.72 {
                 VolcanoKind::RiftFissure
             } else {
                 VolcanoKind::Caldera
@@ -123,21 +123,21 @@ fn roll_volcano_kind(rng: &mut Prng, tectonic_setting: VolcanoTectonicSetting, i
         VolcanoTectonicSetting::Hotspot => {
             if is_oceanic {
                 VolcanoKind::Shield
-            } else if rng.next() < 0.65 {
+            } else if rng.next_unit() < 0.65 {
                 VolcanoKind::Caldera
             } else {
                 VolcanoKind::Shield
             }
         }
         VolcanoTectonicSetting::IslandArc => {
-            if rng.next() < 0.78 {
+            if rng.next_unit() < 0.78 {
                 VolcanoKind::Stratovolcano
             } else {
                 VolcanoKind::Caldera
             }
         }
         _ => {
-            if rng.next() < 0.82 {
+            if rng.next_unit() < 0.82 {
                 VolcanoKind::Stratovolcano
             } else {
                 VolcanoKind::Caldera
@@ -146,19 +146,26 @@ fn roll_volcano_kind(rng: &mut Prng, tectonic_setting: VolcanoTectonicSetting, i
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The per-cell fields volcanoes are chosen from: position, height, plate, crust type, and the
+/// volcano score and tectonic setting the ranges left.
+#[derive(Clone, Copy)]
+pub struct VolcanoFields<'p> {
+    pub cell_x: &'p [f32],
+    pub cell_y: &'p [f32],
+    pub h: &'p [f32],
+    pub plate_id_arr: &'p [u8],
+    pub crust_type_arr: &'p [u8],
+    pub scores: &'p [f32],
+    pub settings: &'p [u8],
+}
+
 pub fn select_volcanoes(
     mesh: &MeshGraph,
-    cell_x: &[f32],
-    cell_y: &[f32],
-    h: &[f32],
-    plate_id_arr: &[u8],
-    crust_type_arr: &[u8],
-    scores: &[f32],
-    settings: &[u8],
+    fields: VolcanoFields<'_>,
     target_range: [f64; 2],
     rng: &mut Prng,
 ) -> Vec<Volcano> {
+    let VolcanoFields { cell_x, cell_y, h, plate_id_arr, crust_type_arr, scores, settings } = fields;
     let mut candidates = volcano_candidates(mesh, h, scores, target_range[0]);
 
     let pull = |c: usize| scores[c] as f64 + h[c] as f64 * 0.006;
@@ -184,7 +191,7 @@ pub fn select_volcanoes(
         } else {
             0.3
         };
-        let activity = if rng.next() < active_prob { VolcanoActivity::Active } else { VolcanoActivity::Dormant };
+        let activity = if rng.next_unit() < active_prob { VolcanoActivity::Active } else { VolcanoActivity::Dormant };
         let name = generate_initial_volcano_name(rng, kind, &mut used_names);
 
         volcanoes.push(Volcano {

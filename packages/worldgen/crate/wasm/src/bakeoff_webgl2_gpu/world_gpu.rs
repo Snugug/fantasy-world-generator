@@ -17,20 +17,19 @@ pub use super::gpu_meshes::{
 };
 
 /// Upload-once 16×16 chunked world polygon layer (1 VBO + 1 EBO + 1 VAO + per-chunk index ranges).
+#[derive(Default)]
 pub struct GpuChunkedPolys {
     pub mesh: Option<GpuPolyMesh>,
     pub ranges: Vec<ChunkDrawRange>,
-    pub gpu_bytes: u64,
 }
 
 impl GpuChunkedPolys {
     pub fn upload(gl: &GL, layer: &ChunkedPolyLayer) -> Result<Self, String> {
         if layer.indices.is_empty() {
-            return Ok(Self { mesh: None, ranges: Vec::new(), gpu_bytes: 0 });
+            return Ok(Self::default());
         }
         let mesh = GpuPolyMesh::upload_slices(gl, &layer.vertices, &layer.indices)?;
-        let gpu_bytes = mesh.gpu_bytes;
-        Ok(Self { mesh: Some(mesh), ranges: layer.ranges.clone(), gpu_bytes })
+        Ok(Self { mesh: Some(mesh), ranges: layer.ranges.clone() })
     }
 
     pub fn dispose(self, gl: &GL) {
@@ -82,16 +81,16 @@ impl ChunkLineVao {
 }
 
 /// Upload-once 16×16 chunked world line layer: 1 shared `64 B/seg` VBO + per-chunk instanced VAOs.
+#[derive(Default)]
 pub struct GpuChunkedLines {
     pub vbo: Option<WebGlBuffer>,
     pub chunks: Vec<ChunkLineVao>,
-    pub gpu_bytes: u64,
 }
 
 impl GpuChunkedLines {
     pub fn upload(gl: &GL, layer: &ChunkedLineLayer) -> Result<Self, String> {
         if layer.segments.is_empty() || layer.ranges.is_empty() {
-            return Ok(Self { vbo: None, chunks: Vec::new(), gpu_bytes: 0 });
+            return Ok(Self::default());
         }
         let vbo = gl.create_buffer().ok_or("create_buffer (chunked line VBO) failed")?;
         let bytes = f32_slice_as_bytes(&layer.segments);
@@ -112,7 +111,7 @@ impl GpuChunkedLines {
             });
         }
         gl.bind_vertex_array(None);
-        Ok(Self { vbo: Some(vbo), chunks, gpu_bytes: bytes.len() as u64 })
+        Ok(Self { vbo: Some(vbo), chunks })
     }
 
     pub fn dispose(self, gl: &GL) {
@@ -131,7 +130,7 @@ pub struct GpuWorldLabelsBuf {
     pub vao_tag: u64,
     pub vbo: Option<WebGlBuffer>,
     pub ebo: WebGlBuffer,
-    pub vbo_bytes: u64,
+    pub ebo_tag: u64,
 }
 
 impl GpuWorldLabelsBuf {
@@ -140,7 +139,7 @@ impl GpuWorldLabelsBuf {
         gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ebo));
         gl.buffer_data_with_i32(GL::ELEMENT_ARRAY_BUFFER, 4, GL::STREAM_DRAW);
         if labels.mesh.vertices.is_empty() {
-            return Ok(Self { vao: None, vao_tag: 0, vbo: None, ebo, vbo_bytes: 0 });
+            return Ok(Self { vao: None, vao_tag: 0, vbo: None, ebo, ebo_tag: next_gpu_tag() });
         }
         let vao = gl.create_vertex_array().ok_or("create_vertex_array (world labels) failed")?;
         let vbo = gl.create_buffer().ok_or("create_buffer (world label VBO) failed")?;
@@ -150,7 +149,7 @@ impl GpuWorldLabelsBuf {
         gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, vb, GL::STATIC_DRAW);
         configure_symbol_vao(gl, &vbo, &ebo);
         gl.bind_vertex_array(None);
-        Ok(Self { vao: Some(vao), vao_tag: next_gpu_tag(), vbo: Some(vbo), ebo, vbo_bytes: vb.len() as u64 })
+        Ok(Self { vao: Some(vao), vao_tag: next_gpu_tag(), vbo: Some(vbo), ebo, ebo_tag: next_gpu_tag() })
     }
 
     pub fn dispose(self, gl: &GL) {
@@ -182,7 +181,6 @@ pub struct GpuWorldBuffers {
     pub overview_rails: GpuChunkedLines,
     pub overlays: GpuLazyOverlays,
     pub world_labels: GpuWorldLabelsBuf,
-    pub total_gpu_bytes: u64,
 }
 
 impl GpuWorldBuffers {
@@ -206,31 +204,12 @@ impl GpuWorldBuffers {
         let overview_routes = GpuChunkedLines::upload(gl, &scene.overview.routes)?;
         let overview_rails = GpuChunkedLines::upload(gl, &scene.overview.rails)?;
         let world_labels = GpuWorldLabelsBuf::upload(gl, labels)?;
-        let total_gpu_bytes = map_ocean.gpu_bytes
-            + landmass.gpu_bytes
-            + lakes.gpu_bytes
-            + polities.gpu_bytes
-            + river_water.gpu_bytes
-            + river_bars.gpu_bytes
-            + coastlines.gpu_bytes
-            + borders.gpu_bytes
-            + map_frame.gpu_bytes
-            + rivers.gpu_bytes
-            + waterfalls.gpu_bytes
-            + routes.gpu_bytes
-            + rails.gpu_bytes
-            + overview_coastlines.gpu_bytes
-            + overview_borders.gpu_bytes
-            + overview_rivers.gpu_bytes
-            + overview_routes.gpu_bytes
-            + overview_rails.gpu_bytes
-            + world_labels.vbo_bytes;
         Ok(Self {
             map_ocean, landmass, lakes, polities, river_water, river_bars,
             coastlines, borders, map_frame, rivers, waterfalls, routes, rails,
             overview_coastlines, overview_borders, overview_rivers, overview_routes, overview_rails,
             overlays: GpuLazyOverlays::default(),
-            world_labels, total_gpu_bytes,
+            world_labels,
         })
     }
 
@@ -277,11 +256,6 @@ impl GpuWorldBuffers {
             StudioLayerId::MapFrame => Some(&self.map_frame),
             _ => self.overlays.line(layer),
         }
-    }
-
-    #[inline]
-    pub fn tracked_gpu_bytes(&self) -> u64 {
-        self.total_gpu_bytes + self.overlays.total_gpu_bytes
     }
 
     pub fn dispose(self, gl: &GL) {

@@ -70,9 +70,9 @@ impl LandSquares {
         let mut land_cells = vec![0u32; land_offsets[size * size] as usize];
         {
             let mut cursor = land_offsets.clone();
-            for c in 0..n {
-                if square_of[c] >= 0 {
-                    let sq = square_of[c] as usize;
+            for (c, &square) in square_of.iter().enumerate().take(n) {
+                if square >= 0 {
+                    let sq = square as usize;
                     land_cells[cursor[sq] as usize] = c as u32;
                     cursor[sq] += 1;
                 }

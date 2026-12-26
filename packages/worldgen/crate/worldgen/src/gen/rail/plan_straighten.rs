@@ -92,7 +92,7 @@ impl<'a> Plan<'a> {
         let mut river_of_cell = vec![-1i32; mesh.cell_count as usize];
         for rv in &state.rivers {
             let mut hint = 0usize;
-            for p in rv.coordinates.chunks_exact(2) {
+            for p in rv.coordinates.as_chunks::<2>().0 {
                 hint = find_nearest_cell(mesh, p[0] as f64, p[1] as f64, hint as f64);
                 river_of_cell[hint] = rv.id as i32;
             }

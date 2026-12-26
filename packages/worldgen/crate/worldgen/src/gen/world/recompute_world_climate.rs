@@ -43,7 +43,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     let old_bounds = state.meta.bounds.clone();
     let params = &state.meta.params;
     let prev_width_km = params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = crate::math::clamp_nan_hi(map_width_km, MIN_MAP_WIDTH_KM, MAX_MAP_WIDTH_KM);
     let format_id = format_id_of(params);
     let orientation = orientation_of(params);
     let aspect_preset = params.aspect_preset.unwrap_or_else(|| resolve_aspect_id(format_id, orientation));

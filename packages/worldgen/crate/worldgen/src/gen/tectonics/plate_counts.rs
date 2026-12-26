@@ -3,7 +3,7 @@
 use super::boundary_relief::sculpt_boundary_relief;
 use super::build_warp_grid::smoothstep;
 use super::extract_tectonic_boundaries::extract_tectonic_boundaries;
-use super::select_volcanoes::select_volcanoes;
+use super::select_volcanoes::{select_volcanoes, VolcanoFields};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
 use super::sculpt_old_world::guard_old_world_margins;
@@ -136,15 +136,12 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     // 8. Place well-spaced, named `Volcano[]`
     let volcanoes = select_volcanoes(
         ctx.mesh,
-        &ctx.cell_x,
-        &ctx.cell_y,
-        &ctx.args.gen.h,
-        &ctx.args.cells.plate_id,
-        &ctx.args.cells.crust_type,
-        &volcano_candidate_score,
-        &volcano_candidate_setting,
-        regime.volcano_count,
-        &mut ctx.name_rng,
+        VolcanoFields {
+            cell_x: &ctx.cell_x, cell_y: &ctx.cell_y, h: &ctx.args.gen.h, plate_id_arr: &ctx.args.cells.plate_id,
+            crust_type_arr: &ctx.args.cells.crust_type, scores: &volcano_candidate_score,
+            settings: &volcano_candidate_setting,
+        },
+        regime.volcano_count, &mut ctx.name_rng,
     );
     *ctx.args.volcanoes = volcanoes;
 }

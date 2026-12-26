@@ -2,7 +2,7 @@
 //! truthful `is_near_real_river`, and post-snap dry Voronoi cell re-binding.
 
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
-use super::snap_waterfront::{waterfront_footprint_is_dry, waterward_orientation, WaterfrontSnap};
+use super::snap_waterfront::{waterfront_footprint_is_dry, waterward_orientation, WaterfrontFootprint, WaterfrontSnap};
 use crate::core::{RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex, ShoreEdge};
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
@@ -114,7 +114,9 @@ impl SaltShoreSnapper<'_> {
             if !self.routes.is_clear_of_routes(bx, by, self.clear_m) {
                 continue;
             }
-            if !waterfront_footprint_is_dry(self.state, self.river_idx, bx, by, orient, SALT_PROBES, m_lon, m_lat) {
+            let footprint =
+                WaterfrontFootprint { lon: bx, lat: by, orientation_rad: orient, probes_local: SALT_PROBES, m_lon, m_lat };
+            if !waterfront_footprint_is_dry(self.state, self.river_idx, &footprint) {
                 continue;
             }
             return Some(WaterfrontSnap {

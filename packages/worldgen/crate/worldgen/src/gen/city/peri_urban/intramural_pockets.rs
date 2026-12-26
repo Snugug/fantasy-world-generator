@@ -100,12 +100,12 @@ impl PeriUrbanBelt<'_, '_> {
     /// Plants the pocket as an orchard or vineyard, as garden plots, or as a field.
     fn plant_intramural_pocket(&mut self, pocket: IntraPocket, slot: usize) {
         let IntraPocket { poly, st, thickness: intra_thickness } = pocket;
-        let r_roll = self.rng.next();
+        let r_roll = self.rng.next_unit();
         // Only genuinely large walled open grounds (>= 3,200 m²) can hold an intramural orchard,
         // vineyard, or siege field; smaller urban pockets become vegetable or herb gardens only!
         let large_enough_for_orchard_or_field = st.area >= 3200.0 && intra_thickness >= 12.5;
         if self.orchard_ok && large_enough_for_orchard_or_field && r_roll < 0.34 {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let p = self.produce(CityGroundKind::Orchard, roll, true, false, false);
             self.push_ground(&poly, CityGroundKind::Orchard, slot % 4, Some(p.label), Some(p.good), Some("Intramural orchard"));
             self.push_enclosure(&poly, None);
@@ -119,7 +119,7 @@ impl PeriUrbanBelt<'_, '_> {
                 vec![poly]
             };
             for (pi, plot) in plots.iter().enumerate() {
-                let roll = self.rng.next();
+                let roll = self.rng.next_unit();
                 let p = self.produce(CityGroundKind::Garden, roll, true, false, false);
                 self.push_ground(
                     plot,
@@ -132,7 +132,7 @@ impl PeriUrbanBelt<'_, '_> {
                 self.push_enclosure(plot, None);
             }
         } else {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let p = self.produce_no_ctx(CityGroundKind::Field, roll);
             self.push_ground(&poly, CityGroundKind::Field, slot % 4, Some(p.label), Some(p.good), Some("Intramural field"));
             self.push_enclosure(&poly, None);

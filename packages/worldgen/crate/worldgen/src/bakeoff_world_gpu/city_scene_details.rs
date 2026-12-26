@@ -25,17 +25,23 @@ const LANDMARK_OUTLINE_WIDTH_M: f64 = 0.95;
 const PLATFORM_EDGE_WIDTH_M: f64 = 0.6;
 const RAIL_BRIDGE_SHADOW_SCALE: f64 = 1.25;
 
-#[allow(clippy::too_many_arguments)]
+/// How a closed ring is stroked: its feature id, style, width, kind and the zoom it appears at.
+#[derive(Clone, Copy)]
+pub(super) struct RingStroke {
+    pub(super) fid: f32,
+    pub(super) style: u32,
+    pub(super) width_m: f64,
+    pub(super) kind: f64,
+    pub(super) min_zoom: u32,
+}
+
 pub(super) fn push_closed_ring(
     out: &mut Vec<LocalQueuedLine>,
-    fid: f32,
-    style: u32,
-    width_m: f64,
-    kind: f64,
-    min_zoom: u32,
+    stroke: RingStroke,
     ring_q: &[i16],
     buf: &mut Vec<[f64; 2]>,
 ) {
+    let RingStroke { fid, style, width_m, kind, min_zoom } = stroke;
     project_quantized_into(ring_q, 0.0, 0.0, 1.0, buf);
     if buf.len() < 3 { return; }
     let mut closed = Vec::with_capacity(buf.len() + 1);
@@ -68,10 +74,24 @@ fn append_building_and_landmark_outlines(
     for b in &geom.buildings {
         let bs = b.style_index.or_else(|| ward_styles.get(&b.ward_id).copied()).unwrap_or(style);
         let min_z = b.min_zoom.saturating_sub(1).max(10);
-        push_closed_ring(details, b.id as f32, bs, BUILDING_OUTLINE_WIDTH_M, LINE_KIND_BUILDING_OUTLINE, min_z, &b.ring[..], buf);
+        push_closed_ring(
+            details,
+            RingStroke {
+                fid: b.id as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M, kind: LINE_KIND_BUILDING_OUTLINE,
+                min_zoom: min_z,
+            },
+            &b.ring[..], buf,
+        );
         if let Some(Some(ref holes)) = b.holes {
             for h in holes {
-                push_closed_ring(details, b.id as f32, bs, BUILDING_OUTLINE_WIDTH_M * 0.85, LINE_KIND_COURTYARD_OUTLINE, min_z, &h[..], buf);
+                push_closed_ring(
+                    details,
+                    RingStroke {
+                        fid: b.id as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M * 0.85,
+                        kind: LINE_KIND_COURTYARD_OUTLINE, min_zoom: min_z,
+                    },
+                    &h[..], buf,
+                );
             }
         }
     }
@@ -86,7 +106,10 @@ fn append_building_and_landmark_outlines(
             } else {
                 LINE_KIND_LANDMARK_OUTLINE
             };
-            push_closed_ring(details, fid, ls, LANDMARK_OUTLINE_WIDTH_M, kind, min_z, &part.ring[..], buf);
+            push_closed_ring(
+                details, RingStroke { fid, style: ls, width_m: LANDMARK_OUTLINE_WIDTH_M, kind, min_zoom: min_z },
+                &part.ring[..], buf,
+            );
         }
     }
 }
@@ -101,10 +124,24 @@ fn append_peri_urban_building_outlines(
     for b in &pu.buildings {
         let bs = b.style_index.unwrap_or(style);
         let min_z = b.min_zoom.saturating_sub(1).max(10);
-        push_closed_ring(details, b.id as f32, bs, BUILDING_OUTLINE_WIDTH_M, LINE_KIND_BUILDING_OUTLINE, min_z, &b.ring[..], buf);
+        push_closed_ring(
+            details,
+            RingStroke {
+                fid: b.id as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M, kind: LINE_KIND_BUILDING_OUTLINE,
+                min_zoom: min_z,
+            },
+            &b.ring[..], buf,
+        );
         if let Some(Some(ref holes)) = b.holes {
             for h in holes {
-                push_closed_ring(details, b.id as f32, bs, BUILDING_OUTLINE_WIDTH_M * 0.85, LINE_KIND_COURTYARD_OUTLINE, min_z, &h[..], buf);
+                push_closed_ring(
+                    details,
+                    RingStroke {
+                        fid: b.id as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M * 0.85,
+                        kind: LINE_KIND_COURTYARD_OUTLINE, min_zoom: min_z,
+                    },
+                    &h[..], buf,
+                );
             }
         }
     }
@@ -126,7 +163,14 @@ pub(super) fn build_city_detail_lines(
         if g.kind != CityGroundKind::Platform { continue; }
         let gs = g.style_index.or_else(|| ward_styles.get(&g.ward_id).copied()).unwrap_or(style);
         let min_z = g.min_zoom.saturating_sub(1).max(7);
-        push_closed_ring(&mut rail_details, g.id as f32, gs, PLATFORM_EDGE_WIDTH_M, LINE_KIND_PLATFORM_EDGE, min_z, &g.ring[..], &mut buf);
+        push_closed_ring(
+            &mut rail_details,
+            RingStroke {
+                fid: g.id as f32, style: gs, width_m: PLATFORM_EDGE_WIDTH_M, kind: LINE_KIND_PLATFORM_EDGE,
+                min_zoom: min_z,
+            },
+            &g.ring[..], &mut buf,
+        );
     }
     for st in &geom.streets {
         let Some(crossing) = st.rail_crossing else { continue };

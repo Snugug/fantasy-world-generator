@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{
-    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
+    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank, StepCosts,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
 use super::settlement_cells_cache::settlement_cells_for;
@@ -14,8 +14,8 @@ use super::through_towns_on_the_way::{
 use super::upgrade_valid_box::{bbox_of_cells, search_ellipse_box, union_box};
 use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
-use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandLink, LandNetwork, RoadSurface};
-use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, FindMeshPathOpts, MeshPathResult};
+use crate::gen::land_network::{build_cost, build_cost_per_km, build_cost_with, road_effective_km_with, LandLink, LandNetwork, RoadSurface};
+use crate::gen::road_graph::{find_mesh_path, get_route_spatial_cache, half_edge_index, road_edge_key, FindMeshPathOpts, MeshPathResult};
 use std::collections::BTreeMap;
 
 /// What `onLine` returns for an edge on the upgraded line.
@@ -83,29 +83,29 @@ impl LineUpgrade<'_> {
         let tier_mode_cost = mode_cost_per_tonne_km(mode_of_surface(tier));
         let surfaces = &net.surface_of_edge;
         let pinned = &net.pinned_edges;
+        let spatial = &*get_route_spatial_cache(state);
         let mut edge_cost = |u: usize, v: usize, i: usize| -> f64 {
             let surface = surfaces.of_step(u, v, i);
-            let cost;
-            match surface {
+            let cost = match surface {
                 Some(s) if s != RoadSurface::Trail && surface_rank(s) >= tier_rank => {
-                    let per_tonne = road_effective_km(state, u, v, i, s) * mode_cost_per_tonne_km(mode_of_surface(s));
-                    cost = w * per_tonne * REUSE_TRAVEL_SHARE;
+                    let per_tonne = road_effective_km_with(state, spatial, u, v, i, s) * mode_cost_per_tonne_km(mode_of_surface(s));
+                    w * per_tonne * REUSE_TRAVEL_SHARE
                 }
                 _ => {
                     if has_pinned && pinned.contains(&road_edge_key(u, v)) {
                         return f64::INFINITY;
                     }
                     let on_road = matches!(surface, Some(s) if s != RoadSurface::Trail);
-                    let full = build_cost(state, u, v, i, tier, river_threshold);
+                    let full = build_cost_with(state, spatial, u, v, i, tier, river_threshold);
                     let search_build = if on_road {
-                        f64::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
+                        f64::max(0.0, full - build_cost_with(state, spatial, u, v, i, surface.unwrap(), river_threshold))
                     } else {
                         full
                     };
-                    let per_tonne = road_effective_km(state, u, v, i, tier) * tier_mode_cost;
-                    cost = search_build + w * per_tonne * if on_road { REUSE_TRAVEL_SHARE } else { 1.0 };
+                    let per_tonne = road_effective_km_with(state, spatial, u, v, i, tier) * tier_mode_cost;
+                    search_build + w * per_tonne * if on_road { REUSE_TRAVEL_SHARE } else { 1.0 }
                 }
-            }
+            };
             if v != goal && is_settlement_cell[v] == 1 {
                 cost * SETTLEMENT_PULL_SHARE
             } else {
@@ -163,7 +163,6 @@ impl LineUpgrade<'_> {
 
 /// §6.6 step 2, whole link (see the TS). Returns `None` when the link is already at `tier`
 /// throughout or no line pays (unless `force`).
-#[allow(clippy::too_many_arguments)]
 pub fn find_upgrade_line(
     state: &WorldState,
     net: &LandNetwork,
@@ -180,7 +179,7 @@ pub fn find_upgrade_line(
         return None;
     }
     let w = f64::max(0.0, weighted_tonnes);
-    if !(w > 0.0) && !force {
+    if (w <= 0.0 || w.is_nan()) && !force {
         return None;
     }
     if link_is_at_least(net, link, tier) {
@@ -192,14 +191,15 @@ pub fn find_upgrade_line(
     }
 
     let upgrade = LineUpgrade { state, tier, w, river_threshold };
-    let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
+    let costs = StepCosts::new(state, net, river_threshold);
+    let (current_length_km, current_per_tonne) = link_current_cost(&costs, link);
     let ellipse_box = search_ellipse_box(state, start, goal, current_length_km);
     let min_cost_per_meter = upgrade.min_cost_per_meter(net, ellipse_box);
     valid_box = union_box(valid_box, ellipse_box);
     let status_quo = w
         * f64::min(
             current_per_tonne,
-            network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne, Some(&mut valid_box)),
+            network_per_tonne(&costs, start, goal, current_per_tonne, Some(&mut valid_box)),
         );
     let sett_lookup = settlement_cells_for(state);
     let scratch = scratch_for(state);
@@ -232,18 +232,15 @@ pub fn find_upgrade_line(
 }
 
 /// §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier`, and move the link
-/// onto it. Road on the old line falls back to what the links still using it need.
-pub fn apply_upgrade_line(state: &WorldState, net: &mut LandNetwork, link_idx: usize, line: &UpgradeLine, tier_u: UpgradeTier) {
-    apply_upgrade_line_with_users(state, net, link_idx, line, tier_u, None);
-}
-
+/// onto it. Road on the old line falls back to what the links still using it need. `users` must
+/// hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub fn apply_upgrade_line_with_users(
     state: &WorldState,
     net: &mut LandNetwork,
     link_idx: usize,
     line: &UpgradeLine,
     tier_u: UpgradeTier,
-    users: Option<&mut EdgeUsers>,
+    users: &mut EdgeUsers,
 ) {
     let tier = tier_surface(tier_u);
     net.road_graph.add_path(state, &line.cells);
@@ -256,17 +253,8 @@ pub fn apply_upgrade_line_with_users(
             net.surface_of_edge.set(key, tier);
         }
     }
-    let old = if let Some(u) = users {
-        let prev = net.links[link_idx].cells.clone();
-        move_link(u, net, link_idx, line.cells.clone());
-        let keys = edge_keys_of(&prev);
-        settle_surfaces(net, &keys, Some(u));
-        prune_unused_edges(state, net, &keys, Some(u));
-        return;
-    } else {
-        std::mem::replace(&mut net.links[link_idx].cells, line.cells.clone())
-    };
-    let keys = edge_keys_of(&old);
-    settle_surfaces(net, &keys, None);
-    prune_unused_edges(state, net, &keys, None);
+    let keys = edge_keys_of(&net.links[link_idx].cells);
+    move_link(users, net, link_idx, line.cells.clone());
+    settle_surfaces(net, &keys, users);
+    prune_unused_edges(state, net, &keys, users);
 }

@@ -51,8 +51,8 @@ impl SwapPlan {
             }
             move_link(users, net, m.link_idx, m.cells);
         }
-        settle_surfaces(net, &before, Some(users));
-        prune_unused_edges(state, net, &before, Some(users));
+        settle_surfaces(net, &before, users);
+        prune_unused_edges(state, net, &before, users);
     }
 }
 

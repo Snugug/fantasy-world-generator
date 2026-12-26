@@ -4,7 +4,7 @@ use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::river_graph::RiverNavigation;
 use super::river_graph_snap::SnappedSettlement;
-use super::river_mouth_link::{append_mouth_to_harbor_connector, append_river_span_thalweg, push_dedup_f32};
+use super::river_mouth_link::{append_mouth_to_harbor_connector, append_river_span_thalweg, push_dedup_f32, MouthDock};
 use crate::core::{RouteMedium, RouteTraffic, Settlement};
 use crate::core::geo::haversine_meters;
 
@@ -148,9 +148,7 @@ pub(super) fn emit_inland_river_leg<'s>(
             append_mouth_to_harbor_connector(
                 state,
                 part,
-                dst_rv,
-                stitch_vi,
-                &mouth_exit,
+                MouthDock { river: dst_rv, dock_vi: stitch_vi, exit: &mouth_exit },
                 dst,
                 &dst_harbor,
                 &mut coords,

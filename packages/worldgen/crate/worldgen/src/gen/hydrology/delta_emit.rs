@@ -26,7 +26,6 @@ pub(super) struct BuiltDeltaArm {
     pub(super) alive: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_and_emit_delta(
     surf: &HydroSurface<'_>,
     _pts: &[Point2D],

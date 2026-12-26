@@ -50,7 +50,7 @@ fn assert_delaunay(pts: &[[f64; 2]]) {
             assert!(incircle_rel(a, b, c, d) <= 1e-9, "edge {e} is not Delaunay");
         }
     }
-    for tri in t.triangles.chunks_exact(3) {
+    for tri in t.triangles.as_chunks::<3>().0 {
         assert!(orient(p(tri[0]), p(tri[1]), p(tri[2])) > 0.0, "triangles are counter-clockwise");
     }
     let h = t.hull.len();

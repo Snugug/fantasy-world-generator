@@ -40,7 +40,7 @@ impl CityAudit<'_> {
         let pn = pad_ring.len();
         for pi in 0..pn {
             let (pa, pb) = (pad_ring[pi], pad_ring[(pi + 1) % pn]);
-            let Some(hit) = segment_intersection(a[0], a[1], b[0], b[1], pa[0], pa[1], pb[0], pb[1]) else {
+            let Some(hit) = segment_intersection(a, b, pa, pb) else {
                 continue;
             };
             let ph = [hit.x, hit.y];

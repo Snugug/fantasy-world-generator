@@ -20,18 +20,25 @@ fn add_living_weight(weights: &mut BTreeMap<u32, f64>, living_ids: &BTreeSet<u32
     weights.insert(lid, cur + delta);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The world's cultures and languages with their indices by id, the ids of the living languages,
+/// and the living language used when none other applies.
+#[derive(Clone, Copy)]
+struct LanguageTables<'p> {
+    cultures: &'p [Culture],
+    culture_by_id: &'p BTreeMap<u32, usize>,
+    languages: &'p [Language],
+    lang_by_id: &'p BTreeMap<u32, usize>,
+    living_ids: &'p BTreeSet<u32>,
+    fallback_living_id: u32,
+}
+
 fn add_local_vernacular_weights(
     s: &Settlement,
     local_lid: u32,
-    cultures: &[Culture],
-    culture_by_id: &BTreeMap<u32, usize>,
-    languages: &[Language],
-    lang_by_id: &BTreeMap<u32, usize>,
-    living_ids: &BTreeSet<u32>,
-    fallback_living_id: u32,
+    tables: LanguageTables<'_>,
     weights: &mut BTreeMap<u32, f64>,
 ) {
+    let LanguageTables { cultures, culture_by_id, languages, lang_by_id, living_ids, fallback_living_id } = tables;
     let cult_share_entries: Vec<(u32, f64)> = match &s.culture_shares {
         Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(&id, &v)| (id, v)).collect(),
         None => Vec::new(),
@@ -79,7 +86,6 @@ fn add_official_language_weights(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn add_trade_contact_weights(
     i: usize,
     settlements: &[Settlement],
@@ -98,7 +104,7 @@ fn add_trade_contact_weights(
         let j = e1.to_idx;
         let nb = &settlements[j];
         let nb_lid = primary_living[j];
-        let trade_factor = f64::max(0.0, f64::min(1.0, e1.trade));
+        let trade_factor = crate::math::clamp_nan_hi(e1.trade, 0.0, 1.0);
         let pop_ratio = (f64::max(200.0, nb.population) / s_pop).sqrt();
         let is_port_or_border = e1.medium.is(RouteMedium::Sea)
             || e1.medium.is(RouteMedium::River)
@@ -117,7 +123,7 @@ fn add_trade_contact_weights(
                 }
                 let nb2 = &settlements[k];
                 let total_cost = e1.base_cost + e2.base_cost;
-                let t2 = f64::max(0.0, f64::min(1.0, f64::min(e1.trade, e2.trade)));
+                let t2 = crate::math::clamp_nan_hi(f64::min(e1.trade, e2.trade), 0.0, 1.0);
                 let c2 = f64::min(
                     0.2,
                     f64::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),
@@ -207,14 +213,11 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         }
         let mut weights: BTreeMap<u32, f64> = BTreeMap::new();
         add_local_vernacular_weights(
-            s,
-            primary_living[i],
-            &state.cultures,
-            &culture_by_id,
-            languages,
-            &lang_by_id,
-            &living_ids,
-            fallback_living_id,
+            s, primary_living[i],
+            LanguageTables {
+                cultures: &state.cultures, culture_by_id: &culture_by_id, languages, lang_by_id: &lang_by_id,
+                living_ids: &living_ids, fallback_living_id,
+            },
             &mut weights,
         );
         add_official_language_weights(s, &state.polities, &polity_by_id, &living_ids, &mut weights);

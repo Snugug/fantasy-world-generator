@@ -7,8 +7,8 @@
 
 use super::world_scene::{ChunkedLineLayer, WorldChunkGrid, WORLD_CHUNK_COUNT};
 use super::world_scene_lines::{
-    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment, push_segment_with_flags,
-    river_line_cat, SEG_FLAG_INTERP_SCALARS,
+    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment, push_segment_with_flags, river_line_cat,
+    SEG_FLAG_INTERP_SCALARS, LineSegment,
 };
 use crate::bakeoff_tiles::line_extrude::DEFAULT_MAX_MITER;
 use crate::bakeoff_tiles::macro_prep::PreprojectedMacroLine;
@@ -109,7 +109,10 @@ fn pack_simplified_uniform(
         let seg_len = len2(p1[0] - p0[0], p1[1] - p0[1]);
         let prev = (k > 0).then(|| [nx[idx[k - 1]], ny[idx[k - 1]]]);
         let next = (k < last).then(|| [nx[idx[k + 2]], ny[idx[k + 2]]]);
-        push_segment(grid, buckets, p0, p1, prev, next, cum, cum + seg_len, attrs, miter);
+        push_segment(
+            grid, buckets, LineSegment { p0, p1, prev, next, dist0_merc: cum, dist1_merc: cum + seg_len }, attrs,
+            miter,
+        );
         cum += seg_len;
     }
 }
@@ -131,17 +134,12 @@ fn build_overview_rivers(grid: &mut WorldChunkGrid, lines: &[PreprojectedRiverLi
             let sb = pack_interp_unit(line.blends[i0], line.blends[i1]);
             let attrs = [line.id as f32, river_line_cat(line.mouth_kind, backed), sa, sb];
             push_segment_with_flags(
-                grid,
-                &mut buckets,
-                [line.nx[i0], line.ny[i0]],
-                [line.nx[i1], line.ny[i1]],
-                prev,
-                next,
-                line.cum_merc[i0],
-                line.cum_merc[i1],
-                attrs,
-                SEG_FLAG_INTERP_SCALARS,
-                RIVER_MAX_MITER,
+                grid, &mut buckets,
+                LineSegment {
+                    p0: [line.nx[i0], line.ny[i0]], p1: [line.nx[i1], line.ny[i1]], prev, next,
+                    dist0_merc: line.cum_merc[i0], dist1_merc: line.cum_merc[i1],
+                },
+                attrs, SEG_FLAG_INTERP_SCALARS, RIVER_MAX_MITER,
             );
         }
     }

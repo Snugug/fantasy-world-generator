@@ -97,8 +97,8 @@ fn boost_fall_line_scores(state: &WorldState, scores: &mut [f32]) {
 /// Every cell's habitability score, with the fall-line bonus.
 fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
     let mut scores = vec![0f32; n];
-    for c in 0..n {
-        scores[c] = score_cell_habitability(state, c) as f32;
+    for (c, score) in scores.iter_mut().enumerate() {
+        *score = score_cell_habitability(state, c) as f32;
     }
     boost_fall_line_scores(state, &mut scores);
     scores
@@ -106,10 +106,9 @@ fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
 
 /// The cells a settlement may stand on, most habitable first.
 fn ranked_candidates(scores: &[f32]) -> Vec<usize> {
-    let n = scores.len();
     let mut candidates: Vec<usize> = Vec::new();
-    for c in 0..n {
-        if scores[c] as f64 > 0.12 {
+    for (c, &score) in scores.iter().enumerate() {
+        if score as f64 > 0.12 {
             candidates.push(c);
         }
     }
@@ -177,7 +176,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let capitals = found_capitals(state, tools, &candidates, &scores, diag_meters);
     let polities = &capitals.polities;
     // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.22)));
+    let river_threshold = (13.5 * f64::powf(n as f64 / 4000.0, -0.22)).clamp(9.5, 26.0);
     let major_river_flux = river_threshold * 1.5;
     let mut is_city_state_map: FxHashMap<u32, bool> = FxHashMap::default();
     let mut dominant_culture_by_polity: FxHashMap<u32, u32> = FxHashMap::default();

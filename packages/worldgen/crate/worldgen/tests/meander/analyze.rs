@@ -102,7 +102,7 @@ fn stem_of(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<Stem> {
 }
 
 /// 1. Signed curvature & consecutive sign flips at interior vertices: (kappa, |turn| in degrees,
-/// sign-flip rate).
+///    sign-flip rate).
 fn curvature(s: &Stem) -> (Vec<f64>, Vec<f64>, f64) {
     let (pts, end_i, m_lat) = (&s.pts, s.end_i, s.m_lat);
     let mut kappa = vec![0.0_f64; end_i + 1];

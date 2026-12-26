@@ -7,8 +7,13 @@
 //!   GPU ward highlight ring, and synchronous visible-symbol picking snapshots
 
 pub mod cities;
+mod cities_rural;
+mod city_layers;
+pub mod draw_cmd;
+mod engine_attach;
 mod engine_invalidate;
 mod engine_ops;
+pub mod gl_context;
 pub mod gl_helpers;
 pub mod glsl_city_line_pull;
 pub mod glsl_city_poly;
@@ -32,7 +37,6 @@ mod render_exec_city;
 mod render_passes;
 pub mod render_plan;
 pub mod state_cache;
-pub mod stats;
 pub mod targets;
 pub mod terrain_rtt;
 pub mod terrain_rtt_pack;
@@ -49,18 +53,17 @@ use web_sys::{
 };
 
 use crate::bakeoff_runtime::{
-    clamp_lat, default_visibility_mask, resolve_slots_into, BakeoffPreparedWorld, CameraState,
-    LruTileCache, RenderSlot, ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
+    clamp_lat, default_visibility_mask, CameraState, LruTileCache, RenderSlot, ThemeId, TileKey,
+    DEFAULT_TILE_CACHE_CAPACITY,
 };
 
-use engine_ops::AttachedWorld;
+use engine_attach::AttachedWorld;
+use gl_context::{create_webgl2_gpu_context, GlCaps};
 use highlight_gpu::HighlightRingGpu;
+use label_cull::LabelIndexStreams;
 use programs::ProgramBank;
 use render_plan::FrameScratch;
-use state_cache::{GlStateCache, TimerQueryRing};
-use stats::{
-    create_webgl2_gpu_context, format_stats_json, wasm_memory_bytes, GlCaps, TileTimingSample,
-};
+use state_cache::GlStateCache;
 use targets::MrtTargets;
 use terrain_rtt::TerrainTileTex;
 use ubo_ring::UboRing;
@@ -68,7 +71,7 @@ use world_gpu::next_gpu_tag;
 
 #[wasm_bindgen]
 pub struct BakeoffWebGl2GpuEngine {
-    _canvas: OffscreenCanvas,
+    canvas: OffscreenCanvas,
     gl: GL,
     caps: GlCaps,
     camera: CameraState,
@@ -79,20 +82,16 @@ pub struct BakeoffWebGl2GpuEngine {
     ubos: UboRing,
     targets: MrtTargets,
     state_cache: GlStateCache,
-    timer_ring: TimerQueryRing,
+    label_streams: LabelIndexStreams,
     empty_vao: Option<WebGlVertexArrayObject>,
     empty_vao_tag: u64,
     glyph_atlas_tex: Option<(WebGlTexture, u64)>,
-    glyph_atlas_bytes: u64,
     highlight_ring: HighlightRingGpu,
     attached: Option<AttachedWorld>,
     terrain_cache: LruTileCache<TerrainTileTex>,
-    terrain_tile_bytes: u64,
     slots_scratch: Vec<RenderSlot>,
     missing_scratch: Vec<TileKey>,
     frame_scratch: FrameScratch,
-    tile_samples: Vec<TileTimingSample>,
-    last_draw_calls: u32,
     in_flight_sync: Option<WebGlSync>,
     disposed: bool,
 }
@@ -130,11 +129,10 @@ impl BakeoffWebGl2GpuEngine {
             .ok_or_else(|| JsError::new("create_vertex_array failed"))?;
         let mut targets = MrtTargets::new();
         targets.ensure(&gl, fb_w, fb_h, !caps.is_software_renderer).map_err(|e| JsError::new(&e))?;
-        let timer_ring = TimerQueryRing::new(&gl, caps.disjoint_timer);
         let theme = ThemeId::from_style_str(style_id);
 
         Ok(Self {
-            _canvas: canvas,
+            canvas,
             gl,
             caps,
             camera: cam,
@@ -145,38 +143,19 @@ impl BakeoffWebGl2GpuEngine {
             ubos,
             targets,
             state_cache: GlStateCache::default(),
-            timer_ring,
+            label_streams: LabelIndexStreams::default(),
             empty_vao: Some(empty_vao),
             empty_vao_tag: next_gpu_tag(),
             glyph_atlas_tex: None,
-            glyph_atlas_bytes: 0,
             highlight_ring: HighlightRingGpu::default(),
             attached: None,
             terrain_cache: LruTileCache::new(DEFAULT_TILE_CACHE_CAPACITY),
-            terrain_tile_bytes: 0,
             slots_scratch: Vec::with_capacity(24),
             missing_scratch: Vec::with_capacity(24),
             frame_scratch: FrameScratch::default(),
-            tile_samples: Vec::new(),
-            last_draw_calls: 0,
             in_flight_sync: None,
             disposed: false,
         })
-    }
-
-    /// Phase 2 (`worldGenMs`): finalizes parallel shader links, builds `WorldGpuCache`, uploads
-    /// immutable terrain data textures, upload-once 16×16 RTC world geometry, and glyph atlas.
-    pub fn attach_world(
-        &mut self,
-        prepared: &mut BakeoffPreparedWorld,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<(), JsError> {
-        let (world, slice_cache) = prepared.take_parts().map_err(|e| JsError::new(&e))?;
-        self.attach_loaded_world(world, slice_cache, packed_glyph_metrics, glyph_atlas_r8, atlas_w, atlas_h)
-            .map(|_| ())
     }
 
     pub fn set_style(&mut self, style_id: &str) {
@@ -186,7 +165,7 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     pub fn set_layer_visibility(&mut self, layer_id: &str, visible: bool) {
-        let Some(layer) = StudioLayerId::from_str(layer_id) else { return };
+        let Some(layer) = StudioLayerId::from_id(layer_id) else { return };
         if visible {
             self.visibility_mask |= layer.bit();
         } else {
@@ -199,7 +178,7 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     pub fn set_layer_opacity(&mut self, layer_id: &str, opacity: f32) {
-        let Some(layer) = StudioLayerId::from_str(layer_id) else { return };
+        let Some(layer) = StudioLayerId::from_id(layer_id) else { return };
         if opacity.is_finite() {
             self.layer_opacities[layer.index()] = Some(opacity.clamp(0.0, 1.0));
         }
@@ -230,8 +209,8 @@ impl BakeoffWebGl2GpuEngine {
         self.camera.height_px = height_px.max(1.0);
         self.camera.dpr = dpr.max(1.0);
         let (fb_w, fb_h) = (self.camera.fb_width(), self.camera.fb_height());
-        self._canvas.set_width(fb_w);
-        self._canvas.set_height(fb_h);
+        self.canvas.set_width(fb_w);
+        self.canvas.set_height(fb_h);
     }
 
     pub fn set_camera(&mut self, center_lon: f64, center_lat: f64, zoom: f64) {
@@ -242,43 +221,14 @@ impl BakeoffWebGl2GpuEngine {
 
     /// Returns the compact 12-`f32`/entry snapshot of surviving visible symbols from the last frame:
     /// `[left_css, top_css, right_css, bottom_css, anchor_x_css, anchor_y_css, lon, lat, category, layer_id, entity_id, symbol_kind]`.
-    pub fn visible_symbols_snapshot(&self) -> Vec<f32> {
-        self.frame_scratch.label_grid.pack_drawn_symbols_f32()
+    pub fn visible_symbols_snapshot(&self) -> js_sys::Float32Array {
+        js_sys::Float32Array::from(self.frame_scratch.label_grid.drawn_symbols_packed())
     }
 
     /// Runs terrain RTT for missing visible tiles, uploads newly visible lazy overlays, prepares
     /// lazy visible cities, executes the full scene + post-process frame, and returns pending count.
-    pub fn render_frame(
-        &mut self,
-        now: f64,
-        max_rtt_tiles: u32,
-        allow_sync_cities: bool,
-        wait_gpu_done: bool,
-    ) -> u32 {
-        self.render_frame_inner(now, max_rtt_tiles, allow_sync_cities, wait_gpu_done)
-    }
-
-    pub fn pending_work(&self) -> u32 {
-        let Some(att) = self.attached.as_ref() else { return 0 };
-        let mut slots = Vec::new();
-        let mut missing = Vec::new();
-        resolve_slots_into(&self.camera, &|k| self.terrain_cache.contains(k), 4, &mut slots, &mut missing);
-        (missing.len() + att.cities.pending_count()) as u32
-    }
-
-    pub fn last_gpu_timestamp_ms(&mut self) -> f64 {
-        self.timer_ring.poll(&self.gl);
-        self.timer_ring.take_last_gpu_ms().unwrap_or(f64::NAN)
-    }
-
-    pub fn finish_gpu(&mut self) {
-        if !self.disposed {
-            self.gl.finish();
-            self.timer_ring.poll(&self.gl);
-            if let Some(sync) = self.in_flight_sync.take() {
-                self.gl.delete_sync(Some(&sync));
-            }
-        }
+    pub fn render_frame(&mut self, max_rtt_tiles: u32) -> u32 {
+        self.render_frame_inner(max_rtt_tiles)
     }
 
     /// Non-blocking 0 ns WebGL2 GPU fence poll: returns `true` once the last submitted frame's
@@ -296,37 +246,20 @@ impl BakeoffWebGl2GpuEngine {
         false
     }
 
-    pub fn stats_json(&self) -> String {
-        let tracked = self.tracked_gpu_bytes();
-        let pending = self.attached.as_ref().map(|a| a.cities.pending_count()).unwrap_or(0);
-        format_stats_json(
-            pending,
-            self.terrain_cache.len(),
-            self.last_draw_calls,
-            wasm_memory_bytes(),
-            tracked,
-            &self.tile_samples,
-        )
-    }
-
-    pub fn capture_rgba(&mut self) -> Result<Vec<u8>, JsError> {
-        self.capture_rgba_inner()
-    }
-
-    pub fn capture_dims(&self) -> Vec<u32> {
-        vec![self.camera.fb_width(), self.camera.fb_height()]
-    }
-
-    pub fn capital_coords(&self) -> Vec<f64> {
-        let Some(att) = self.attached.as_ref() else { return vec![0.0, 0.0] };
-        let (lon, lat) = att.slice_cache.capital_coord();
-        vec![lon, lat]
-    }
-
-    pub fn bounds(&self) -> Vec<f64> {
-        let Some(att) = self.attached.as_ref() else { return vec![0.0; 4] };
-        let b = &att.world.state.meta.bounds;
-        vec![b.min_lon, b.min_lat, b.max_lon, b.max_lat]
+    /// Draws the current view whole (every town prepared) and returns its pixels, top row first.
+    #[wasm_bindgen(unchecked_return_type = "{ width: number; height: number; rgba: Uint8Array }")]
+    pub fn capture_rgba(&mut self) -> Result<js_sys::Object, JsError> {
+        let (width, height, rgba) = self.capture_rgba_inner()?;
+        let out = js_sys::Object::new();
+        for (key, value) in [
+            ("width", JsValue::from(width)),
+            ("height", JsValue::from(height)),
+            ("rgba", js_sys::Uint8Array::from(rgba.as_slice()).into()),
+        ] {
+            js_sys::Reflect::set(&out, &JsValue::from_str(key), &value)
+                .map_err(|e| JsError::new(&format!("capture result: {e:?}")))?;
+        }
+        Ok(out)
     }
 
     pub fn dispose(&mut self) {
@@ -341,7 +274,6 @@ impl BakeoffWebGl2GpuEngine {
         if let Some(vao) = self.empty_vao.take() {
             self.gl.delete_vertex_array(Some(&vao));
         }
-        self.timer_ring.dispose(&self.gl);
         self.targets.dispose(&self.gl);
         self.ubos.dispose(&self.gl);
         self.programs.dispose(&self.gl);

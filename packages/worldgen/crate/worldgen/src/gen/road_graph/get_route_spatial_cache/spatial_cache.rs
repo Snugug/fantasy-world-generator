@@ -48,11 +48,11 @@ fn stamp_values_of(state: &WorldState) -> [f64; 7] {
     let last = n.saturating_sub(1);
     [
         n as f64,
-        mesh.cell_lon.get(0).map_or(0.0, |&v| v as f64),
-        mesh.cell_lat.get(0).map_or(0.0, |&v| v as f64),
+        mesh.cell_lon.first().map_or(0.0, |&v| v as f64),
+        mesh.cell_lat.first().map_or(0.0, |&v| v as f64),
         mesh.cell_lon.get(last).map_or(0.0, |&v| v as f64),
         mesh.cell_lat.get(last).map_or(0.0, |&v| v as f64),
-        cells.waterbody_id.get(0).map_or(-2.0, |&v| v as f64),
+        cells.waterbody_id.first().map_or(-2.0, |&v| v as f64),
         cells.waterbody_id.get(last).map_or(-2.0, |&v| v as f64),
     ]
 }
@@ -282,6 +282,8 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
     RouteSpatialCache {
         stamp_values,
         ocean_crossings: Mutex::default(),
+        landmass_index: Mutex::default(),
+        ocean_clearance: std::sync::OnceLock::new(),
         deep_ocean,
         deep_dry,
         is_coastal_land: measures.is_coastal_land,

@@ -112,7 +112,7 @@ pub(crate) fn find_hit_river<'a>(
     best_river
 }
 
-fn resolve_route<'a>(state: &'a WorldState, rref: RouteRef) -> &'a Route {
+fn resolve_route(state: &WorldState, rref: RouteRef) -> &Route {
     if rref.is_rural {
         &state.rural_routes.as_deref().unwrap()[rref.idx as usize]
     } else {
@@ -172,19 +172,27 @@ pub(crate) fn find_best_route<'a>(
     best_route
 }
 
+/// How far from a point marker a hit may land: in degrees of longitude and latitude, and the
+/// latitude reach squared.
+#[derive(Clone, Copy)]
+pub(crate) struct MarkerTolerance {
+    pub lon: f64,
+    pub lat: f64,
+    pub sq: f64,
+}
+
 pub(crate) fn find_closest_marker<F>(
     tree: &StaticBBoxIndex<u32>,
     lon: f64,
     lat: f64,
     tol: &LineTolerances,
-    marker_tol_lon: f64,
-    marker_tol_lat: f64,
-    marker_tol_sq: f64,
+    marker_tol: MarkerTolerance,
     coords_of: F,
 ) -> Option<usize>
 where
     F: Fn(usize) -> (f64, f64),
 {
+    let MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq } = marker_tol;
     let mut best: Option<usize> = None;
     let mut best_d = marker_tol_sq;
     tree.search_each(
@@ -205,20 +213,25 @@ where
     best
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where the map was hit and at what zoom.
+#[derive(Clone, Copy)]
+pub(crate) struct HitPoint {
+    pub(crate) lon: f64,
+    pub(crate) lat: f64,
+    pub(crate) zoom: f64,
+}
+
 pub(crate) fn find_best_rural_site<'a>(
     index: &SpatialHitIndex,
     world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
-    zoom: f64,
+    at: HitPoint,
     tol: &LineTolerances,
-    marker_tol_lon: f64,
-    marker_tol_lat: f64,
-    marker_tol_sq: f64,
+    marker_tol: MarkerTolerance,
     has_settlement: bool,
     details: &mut SettlementDetailHits,
 ) -> Option<&'a RuralSite> {
+    let MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq } = marker_tol;
+    let HitPoint { lon, lat, zoom } = at;
     let sites = world.state.rural_sites.as_deref()?;
     if sites.is_empty() || has_settlement {
         return None;

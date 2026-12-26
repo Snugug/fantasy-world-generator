@@ -1,6 +1,5 @@
 //! Architectural style specifications for East Asian, Nomadic Steppe, and African traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

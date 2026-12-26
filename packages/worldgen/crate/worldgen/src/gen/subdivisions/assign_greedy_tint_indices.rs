@@ -76,10 +76,10 @@ pub fn assign_greedy_tint_indices<T: Tintable>(
         }
     }
     if let Some(anchor_id) = anchor_entity_id {
-        if !tint_by_id.contains_key(&anchor_id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = tint_by_id.entry(anchor_id) {
             if let Some(&anchor) = entities.iter().find(|&&e| arena[e].id() == anchor_id) {
                 arena[anchor].set_tint_index(0);
-                tint_by_id.insert(anchor_id, 0);
+                e.insert(0);
             }
         }
     }

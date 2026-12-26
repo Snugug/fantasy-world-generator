@@ -146,11 +146,10 @@ impl<'a> RiverCells<'a> {
     pub(super) fn inflow_counts(&self, downhill: &[i32]) -> Vec<u8> {
         let n = downhill.len();
         let mut in_river_count = vec![0u8; n];
-        for c in 0..n {
+        for (c, &dst) in downhill.iter().enumerate() {
             if !self.is_river(c) {
                 continue;
             }
-            let dst = downhill[c];
             if dst >= 0 {
                 let dst = dst as usize;
                 if self.is_river(dst) {
@@ -164,9 +163,9 @@ impl<'a> RiverCells<'a> {
     /// River cells nothing flows into, plus every lake outlet, in cell order.
     pub(super) fn sources(&self, in_river_count: &[u8]) -> Vec<usize> {
         let mut sources: Vec<usize> = Vec::new();
-        for c in 0..in_river_count.len() {
+        for (c, &inflows) in in_river_count.iter().enumerate() {
             // Always spawn explicit `source_lake_wid` outflows even when a side tributary enters `out_cell`!
-            if self.is_river(c) && (in_river_count[c] == 0 || self.lake_outlet_wid.contains_key(&c)) {
+            if self.is_river(c) && (inflows == 0 || self.lake_outlet_wid.contains_key(&c)) {
                 sources.push(c);
             }
         }

@@ -203,12 +203,11 @@ impl ShelfFan {
         let mut linked = false;
         for i in s0..e0 {
             let nb = state.mesh.cell_neighbor_ids[i] as usize;
-            if nb == best_rim || fan_cells.iter().any(|&(fc, _)| fc == nb) {
-                if cr.downhill[nb] >= 0 {
-                    cr.downhill[mouth_c] = nb as i32;
-                    linked = true;
-                    break;
-                }
+            if (nb == best_rim || fan_cells.iter().any(|&(fc, _)| fc == nb))
+                && cr.downhill[nb] >= 0 {
+                cr.downhill[mouth_c] = nb as i32;
+                linked = true;
+                break;
             }
         }
         if !linked {

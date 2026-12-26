@@ -17,12 +17,12 @@ import type {
   CityA11yLandmark,
   CityA11yWard,
   GenerationStage,
+  GlyphAtlasMetrics,
   NaturalLandmarkSummary,
   PolityGeoSummary,
   TerritoryGeographySummary,
 } from '@fantasy-maps/worldgen';
 import type { HitTestResult } from '../lib/renderer/hit-types.js';
-import type { SdfGlyphAtlas } from '../lib/renderer/sdf-glyph-atlas.js';
 
 export type LoadStage =
   | GenerationStage
@@ -87,6 +87,8 @@ export type WorkerRequest =
       widthCssPx: number;
       heightCssPx: number;
       dpr: number;
+      /** Set on the frame the page asks for on being given a new world, at that world's camera. */
+      firstOfWorld?: true;
     }
   | { type: 'resize'; widthCssPx: number; heightCssPx: number; dpr: number; frameSeq?: number }
   | {
@@ -140,7 +142,7 @@ export interface WorldSummary {
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
-  glyphAtlas: SdfGlyphAtlas;
+  glyphAtlas: GlyphAtlasMetrics;
 }
 
 export type WorkerResponse =

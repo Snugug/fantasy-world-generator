@@ -50,7 +50,9 @@ fn probe_segment(a: [f64; 2], b: [f64; 2], seg_len: f64, (lake_idx, river_idx, d
             }
         } else if lake_idx.point_in_any_lake(px, py) || !dry_idx.is_dry_land(px, py) {
             out.water_m += step_m;
-            if river_idx.query_river_water(px, py, 20.0, 10.0).is_none() {
+            // A bar inside a river's banks is neither sea nor lake: a bridge may stand on it.
+            let sea_or_lake = lake_idx.point_in_any_lake(px, py) || !dry_idx.is_land_not_ocean_or_lake(px, py);
+            if sea_or_lake && river_idx.query_river_water(px, py, 20.0, 10.0).is_none() {
                 out.ocean_or_lake = true;
             }
         }

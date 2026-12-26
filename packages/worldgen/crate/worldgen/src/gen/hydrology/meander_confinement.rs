@@ -145,63 +145,60 @@ pub(super) fn belt_half_width_m(
     (base * surf.terrace_belt_factor(p[0], p[1])).min(max_belt_upper)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn is_valid_migration_pt(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
+    ground: MigrationGround<'_>,
     cand: Point2D,
-    valley: &ValleyAxis<'_>,
-    h_source: f64,
-    upstream_elev: f64,
-    freedom: f64,
-    width_m: f64,
-    belt_mult: f64,
-    is_fine_pass: bool,
-    idx: usize,
-    n: usize,
+    limits: MigrationLimits,
+    vertex: ChainVertex,
     cell_hint: &mut usize,
 ) -> bool {
+    let MigrationGround { surf, valley, .. } = ground;
     let (v_idx, dist_axis) = valley.station(surf, cand);
     let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
-    is_valid_migration_pt_at(
-        surf,
-        grid,
-        cand,
-        valley,
-        (v_idx, dist_axis),
-        h_source,
-        upstream_elev,
-        freedom,
-        width_m,
-        belt_mult,
-        is_fine_pass,
-        idx,
-        n,
-        cell_hint,
-        &mut sampler,
-    )
+    is_valid_migration_pt_at(ground, cand, (v_idx, dist_axis), limits, vertex, cell_hint, &mut sampler)
+}
+
+/// What a meandering river moves over: the ground, the other rivers, its valley axis and its source height.
+#[derive(Clone, Copy)]
+pub(super) struct MigrationGround<'p> {
+    pub(super) surf: &'p HydroSurface<'p>,
+    pub(super) grid: &'p RiverSpatialGrid,
+    pub(super) valley: &'p ValleyAxis<'p>,
+    pub(super) h_source: f64,
+}
+
+/// How far a vertex may migrate: the lowest bed upstream of it, its freedom to move, the channel width,
+/// the meander-belt multiplier, and whether this is the fine pass that lets bends pinch off.
+#[derive(Clone, Copy)]
+pub(super) struct MigrationLimits {
+    pub(super) upstream_elev: f64,
+    pub(super) freedom: f64,
+    pub(super) width_m: f64,
+    pub(super) belt_mult: f64,
+    pub(super) is_fine_pass: bool,
+}
+
+/// Vertex `idx` of a centerline of `n` vertices.
+#[derive(Clone, Copy)]
+pub(super) struct ChainVertex {
+    pub(super) idx: usize,
+    pub(super) n: usize,
 }
 
 /// Validates a candidate migration point given its precomputed `(v_idx, dist_axis)` and a hoisted
 /// `GroundSampler` (avoids redundant valley bucket searches and `GroundCandidates` lookups).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn is_valid_migration_pt_at(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
+    ground: MigrationGround<'_>,
     cand: Point2D,
-    valley: &ValleyAxis<'_>,
     (v_idx, dist_axis): (usize, f64),
-    h_source: f64,
-    upstream_elev: f64,
-    freedom: f64,
-    width_m: f64,
-    belt_mult: f64,
-    is_fine_pass: bool,
-    idx: usize,
-    n: usize,
+    limits: MigrationLimits,
+    vertex: ChainVertex,
     cell_hint: &mut usize,
     sampler: &mut crate::gen::terrain_ground::GroundSampler<'_>,
 ) -> bool {
+    let ChainVertex { idx, n } = vertex;
+    let MigrationLimits { upstream_elev, freedom, width_m, belt_mult, is_fine_pass } = limits;
+    let MigrationGround { surf, grid, valley, h_source } = ground;
     if dist_axis > belt_min_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) {
         let belt_half_w = belt_half_width_m(surf, cand, width_m, freedom, belt_mult, is_fine_pass);
         if dist_axis > belt_half_w {

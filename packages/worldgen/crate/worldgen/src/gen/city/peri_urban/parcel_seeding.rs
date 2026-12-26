@@ -1,6 +1,7 @@
 //! Voronoi parcel seeding, crop/livestock preference resolution, and orchard orientation for
 //! the peri-urban agrarian apron.
 
+use crate::gen::city::cadastral_fields::resolve_parcel_produce::ParcelClimate;
 use super::belt_context::PeriUrbanBelt;
 use super::split_poly_across_segments::fence_material_for_style;
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, CityGroundKind, TradeGood};
@@ -56,17 +57,14 @@ impl PeriUrbanBelt<'_, '_> {
         while ring < ring_count {
             let base_frac = (ring + 0.5) / ring_count;
             let approx_r = mean_urban_r + base_depth * base_frac;
-            let count = f64::max(10.0, f64::min(34.0, ((2.0 * PI * approx_r) / cell_spacing).round()));
+            let count = crate::math::clamp_nan_hi(((2.0 * PI * approx_r) / cell_spacing).round(), 10.0, 34.0);
             let phase = (ring % 2.0) * (PI / count) + ctx.primary_axis_rad;
             let mut i = 0.0;
             while i < count {
                 let a = phase + (i / count) * PI * 2.0 + self.rng.range(-0.28 / count, 0.28 / count) * PI * 2.0;
                 let in_r = self.inner_r_at(a);
                 let out_r = self.outer_r_at(a);
-                let frac = f64::max(
-                    0.08,
-                    f64::min(0.94, base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count)),
-                );
+                let frac = crate::math::clamp_nan_hi(base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count), 0.08, 0.94);
                 let r = in_r + (out_r - in_r) * frac;
                 let x = center[0] + f64::cos(a) * r;
                 let y = center[1] + f64::sin(a) * r;
@@ -87,9 +85,10 @@ impl PeriUrbanBelt<'_, '_> {
     fn seed_outer_guard_ring(&mut self) {
         let center = self.center;
         let (cell_spacing, base_depth, mean_urban_r) = (self.cell_spacing, self.apron.base_depth, self.mean_urban_r);
-        let outer_guard_count = f64::max(
+        let outer_guard_count = crate::math::clamp_nan_hi(
+            ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round(),
             20.0,
-            f64::min(48.0, ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round()),
+            48.0,
         );
         let mut i = 0.0;
         while i < outer_guard_count {
@@ -161,7 +160,7 @@ impl PeriUrbanBelt<'_, '_> {
             0.0
         } else {
             let share = livestock_val / f64::max(1.0, livestock_val + grain_val * 0.45);
-            f64::max(-0.18, f64::min(0.28, share - 0.35))
+            crate::math::clamp_nan_hi(share - 0.35, -0.18, 0.28)
         };
         let prefs = [
             prefers_silk.then_some(OrchardPrefer::Silk),
@@ -175,12 +174,12 @@ impl PeriUrbanBelt<'_, '_> {
 
     /// One consistent crop per contiguous orchard/vineyard cluster, different between the two.
     fn pick_cluster_produce(&mut self, cluster_a_pref: Option<OrchardPrefer>, cluster_b_pref: Option<OrchardPrefer>) {
-        let roll_a = self.rng.next();
+        let roll_a = self.rng.next_unit();
         let cluster_a_prod = self.pick_orchard_cluster_produce(cluster_a_pref, roll_a);
-        let roll_b = (self.rng.next() + 0.45) % 1.0;
+        let roll_b = (self.rng.next_unit() + 0.45) % 1.0;
         let mut cluster_b_prod = self.pick_orchard_cluster_produce(cluster_b_pref, roll_b);
         if cluster_b_prod.label == cluster_a_prod.label {
-            let roll = (self.rng.next() + 0.68) % 1.0;
+            let roll = (self.rng.next_unit() + 0.68) % 1.0;
             cluster_b_prod = self.produce(CityGroundKind::Orchard, roll, true, false, false);
         }
         self.orchards.cluster_a_prod = Some(cluster_a_prod);
@@ -246,12 +245,18 @@ impl PeriUrbanBelt<'_, '_> {
             near_river: Some(near_river),
             is_draft_paddock: Some(is_draft_paddock),
         };
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, Some(&pctx))
+        resolve_parcel_produce(
+            kind, self.regime, self.style, self.biome,
+            ParcelClimate { temp_c: self.climate.temp_c, precip_mm: self.climate.precip }, roll, Some(&pctx),
+        )
     }
 
     /// Resolves parcel produce with no extra parcel context flags.
     pub fn produce_no_ctx(&self, kind: CityGroundKind, roll: f64) -> ParcelProduceInfo {
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, None)
+        resolve_parcel_produce(
+            kind, self.regime, self.style, self.biome,
+            ParcelClimate { temp_c: self.climate.temp_c, precip_mm: self.climate.precip }, roll, None,
+        )
     }
 
     pub fn pick_pasture_roll(&self, raw_roll: f64) -> f64 {

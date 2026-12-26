@@ -43,7 +43,7 @@ fn land_free_reach_deg(state: &WorldState, clearance: &OceanClearance, lon64: f6
     let dy_c = mesh.cell_lat[hint] as f64 - lat64;
     let d = (dx_c * dx_c + dy_c * dy_c).sqrt();
     let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
-    if !(reach > 0.0) {
+    if reach <= 0.0 || reach.is_nan() {
         reach = (land_clearance_at(state, clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
     }
     reach
@@ -90,7 +90,7 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     let dx_s = x1 - x0;
     let dy_s = y1 - y0;
     let span = (dx_s * dx_s + dy_s * dy_s).sqrt();
-    let steps = f64::max(48.0, f64::min(512.0, (span / 0.00075).ceil()));
+    let steps = crate::math::clamp_nan_hi((span / 0.00075).ceil(), 48.0, 512.0);
     let clearance = ocean_clearance_of(state);
     let step_deg = span / steps;
     let mut hint = hint_cell;

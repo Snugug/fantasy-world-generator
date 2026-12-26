@@ -1,14 +1,10 @@
 //! Lazy on-demand per-city & standalone rural-site GPU scene compiler/uploader (`CityGpuManager`,
 //! `GpuCity`, `GpuRuralSite`) with unlimited `f64` per-chunk Mercator override box queries.
 
-#[path = "cities_rural.rs"]
-mod cities_rural;
-
-pub use cities_rural::{filter_chunk_override_boxes, CityOverrideBox, GpuRuralSite};
+pub use super::cities_rural::{filter_chunk_override_boxes, CityOverrideBox, GpuRuralSite};
 
 use std::sync::{Arc, Mutex};
 
-use cities_rural::RuralSiteGpuStore;
 use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
 use fmg_worldgen::bakeoff_world_gpu::{CityGpuScene, WorldGpuCache};
 use fmg_worldgen::loaded_world::LoadedWorld;
@@ -16,8 +12,27 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
+use super::cities_rural::RuralSiteGpuStore;
 use super::gl_helpers::f32_slice_as_bytes;
 use super::world_gpu::{configure_symbol_vao, next_gpu_tag, GpuLineBuf, GpuPolyMesh};
+
+/// The world data that settlement and rural-site scenes are compiled from.
+#[derive(Clone, Copy)]
+pub struct SiteSources<'a> {
+    pub world: &'a Arc<LoadedWorld>,
+    pub slice_cache: &'a Arc<SliceTileCache>,
+    pub atlas: &'a Arc<GlyphMetricsTable>,
+    pub world_gpu: &'a Arc<WorldGpuCache>,
+}
+
+/// The part of the world a frame shows, and whether scenes missing from it are compiled
+/// before the frame draws (`allow_sync`) or on the pool for a later frame.
+#[derive(Clone, Copy)]
+pub struct SiteView {
+    pub bounds: [f64; 4],
+    pub zoom: f64,
+    pub allow_sync: bool,
+}
 
 /// Upload-once GPU buffers for one settlement (`z = 7..20`).
 pub struct GpuCity {
@@ -40,7 +55,6 @@ pub struct GpuCity {
     pub micro_label_vao: Option<WebGlVertexArrayObject>,
     pub micro_label_vao_tag: u64,
     pub micro_label_vbo: Option<WebGlBuffer>,
-    pub gpu_bytes: u64,
 }
 
 impl GpuCity {
@@ -61,30 +75,15 @@ impl GpuCity {
         let city_airships = GpuLineBuf::upload(gl, &scene.city_airships)?;
         let city_teleportation = GpuLineBuf::upload(gl, &scene.city_teleportation)?;
 
-        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo, lbl_bytes) =
+        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo) =
             upload_city_micro_labels(gl, &scene.micro_label_mesh.vertices, shared_label_ebo)?;
-
-        let mut gpu_bytes = lbl_bytes;
-        for p in [&city_ground, &city_rail_ground, &city_water, &city_buildings].into_iter().flatten() {
-            gpu_bytes += p.gpu_bytes;
-        }
-        for b in [
-            &city_streets, &city_rail_tracks, &city_walls, &city_details, &city_rail_details,
-            &city_routes, &city_rails, &city_rails_through, &city_rail_services,
-            &city_airships, &city_teleportation,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            gpu_bytes += b.gpu_bytes;
-        }
 
         Ok(Self {
             scene, city_ground, city_rail_ground, city_water, city_buildings,
             city_streets, city_rail_tracks, city_walls, city_details, city_rail_details,
             city_routes, city_rails, city_rails_through, city_rail_services,
             city_airships, city_teleportation,
-            micro_label_vao, micro_label_vao_tag, micro_label_vbo, gpu_bytes,
+            micro_label_vao, micro_label_vao_tag, micro_label_vbo,
         })
     }
 
@@ -113,8 +112,8 @@ pub(super) fn upload_city_micro_labels(
     gl: &GL,
     vertices: &[f32],
     shared_ebo: &WebGlBuffer,
-) -> Result<(Option<WebGlVertexArrayObject>, u64, Option<WebGlBuffer>, u64), String> {
-    if vertices.is_empty() { return Ok((None, 0, None, 0)); }
+) -> Result<(Option<WebGlVertexArrayObject>, u64, Option<WebGlBuffer>), String> {
+    if vertices.is_empty() { return Ok((None, 0, None)); }
     let vao = gl.create_vertex_array().ok_or("create_vertex_array (city micro labels) failed")?;
     let vbo = gl.create_buffer().ok_or("create_buffer (city micro label VBO) failed")?;
     let vb = f32_slice_as_bytes(vertices);
@@ -123,7 +122,7 @@ pub(super) fn upload_city_micro_labels(
     gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, vb, GL::STATIC_DRAW);
     configure_symbol_vao(gl, &vbo, shared_ebo);
     gl.bind_vertex_array(None);
-    Ok((Some(vao), next_gpu_tag(), Some(vbo), vb.len() as u64))
+    Ok((Some(vao), next_gpu_tag(), Some(vbo)))
 }
 
 type ReadyCityQueue = Arc<Mutex<Vec<(usize, Option<Arc<CityGpuScene>>)>>>;
@@ -135,7 +134,7 @@ pub struct CityGpuManager {
     ready: ReadyCityQueue,
     rural: RuralSiteGpuStore,
     pub shared_label_ebo: WebGlBuffer,
-    pub total_gpu_bytes: u64,
+    pub shared_label_ebo_tag: u64,
     cand_scratch: Vec<u32>,
 }
 
@@ -150,7 +149,7 @@ impl CityGpuManager {
             ready: Arc::new(Mutex::new(Vec::new())),
             rural: RuralSiteGpuStore::new(),
             shared_label_ebo,
-            total_gpu_bytes: 0,
+            shared_label_ebo_tag: next_gpu_tag(),
             cand_scratch: Vec::with_capacity(16),
         })
     }
@@ -165,33 +164,27 @@ impl CityGpuManager {
             self.in_flight.remove(&idx);
             self.upload_slot(gl, idx, maybe_scene);
         }
-        self.rural.drain_ready(gl, &self.shared_label_ebo, &mut self.total_gpu_bytes);
+        self.rural.drain_ready(gl, &self.shared_label_ebo);
     }
 
     fn upload_slot(&mut self, gl: &GL, idx: usize, maybe_scene: Option<Arc<CityGpuScene>>) {
         if self.uploaded.contains_key(&idx) { return; }
         let entry = maybe_scene.and_then(|s| GpuCity::upload(gl, s, &self.shared_label_ebo).ok());
-        if let Some(ref c) = entry { self.total_gpu_bytes += c.gpu_bytes; }
         self.uploaded.insert(idx, entry);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        slice_cache: &Arc<SliceTileCache>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, slice_cache, atlas, world_gpu } = *src;
         out_visible.clear();
         self.drain_ready(gl);
-        if zoom < 7.0 { return; }
-        let [min_nx, min_ny, max_nx, max_ny] = view_bounds;
+        if view.zoom < 7.0 { return; }
+        let [min_nx, min_ny, max_nx, max_ny] = view.bounds;
         slice_cache.grids.settlements.collect_sorted([min_nx, min_ny], [max_nx, max_ny], &mut self.cand_scratch);
 
         let mut missing = Vec::new();
@@ -210,40 +203,29 @@ impl CityGpuManager {
                 missing.push(idx);
             }
         }
-        self.schedule_missing(gl, missing, allow_sync, world, slice_cache, atlas, world_gpu, out_visible);
+        self.schedule_missing(gl, missing, view.allow_sync, src, out_visible);
     }
 
     /// Resolves visible standalone `RuralSite` indices intersecting `view_bounds` (`z >= 9`).
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible_rural(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         out_visible_rural: &mut Vec<usize>,
     ) {
-        self.rural.prepare_visible(
-            gl, view_bounds, zoom, allow_sync, world, atlas, world_gpu,
-            &self.shared_label_ebo, &mut self.total_gpu_bytes, out_visible_rural,
-        );
+        self.rural.prepare_visible(gl, view, src, &self.shared_label_ebo, out_visible_rural);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn schedule_missing(
         &mut self,
         gl: &GL,
         missing: Vec<usize>,
         allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        slice_cache: &Arc<SliceTileCache>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        src: &SiteSources<'_>,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, slice_cache, atlas, world_gpu } = *src;
         if missing.is_empty() { return; }
         if allow_sync {
             let compiled: Vec<_> = missing
@@ -330,6 +312,5 @@ impl CityGpuManager {
         }
         self.rural.dispose(gl);
         gl.delete_buffer(Some(&self.shared_label_ebo));
-        self.total_gpu_bytes = 0;
     }
 }

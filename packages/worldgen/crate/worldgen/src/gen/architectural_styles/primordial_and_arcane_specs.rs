@@ -1,6 +1,5 @@
 //! Architectural style specifications for amphibious, cyclopean, hive, living flora, and clockwork traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

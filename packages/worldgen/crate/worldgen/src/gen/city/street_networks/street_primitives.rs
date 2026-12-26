@@ -3,12 +3,21 @@
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
-use super::street_line_emitter::raw_line;
+use super::street_line_emitter::{raw_line, LineLimits};
 use crate::core::{CityStreetTier, SettlementScaleBand};
 use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::WallShape;
+
+/// A radial street: its bearing from the centre, the radii it runs between, and how much it curves.
+#[derive(Clone, Copy)]
+pub(crate) struct Spoke {
+    pub(crate) angle: f64,
+    pub(crate) r_start: f64,
+    pub(crate) r_end: f64,
+    pub(crate) curve_amt: f64,
+}
 
 impl StreetNetworkState {
     /// Computes unstretched core ring radius, active street pattern, axis trig, rectangular grid
@@ -61,18 +70,15 @@ impl StreetNetworkState {
 
     /// Emits a radial spoke from `r_start` to `r_end` along `angle`, stepping inward if needed so
     /// river-crossing spokes begin on dry ground.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_spoke(
         &mut self,
         ctx: &CitySiteContext,
-        angle: f64,
-        r_start: f64,
-        r_end: f64,
+        spoke: Spoke,
         tier: CityStreetTier,
         w: f64,
-        curve_amt: f64,
         clip_to_city: bool,
     ) {
+        let Spoke { angle, r_start, r_end, curve_amt } = spoke;
         if r_end <= r_start + 8.0 {
             return;
         }
@@ -105,10 +111,7 @@ impl StreetNetworkState {
             let a = angle + f64::sin(t * PI) * curve_amt;
             pts.push([cx + f64::cos(a) * r, cy + f64::sin(a) * r]);
         }
-        self.add_line(ctx, tier, pts, w, true, clip_to_city, false);
-        if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway {
-            self.radial_arterial_rays.push((angle, r_end));
-        }
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city, allow_station: false });
     }
 
     /// Exact ray-polygon distance from `center` to a polygon along `angle`.
@@ -135,7 +138,7 @@ impl StreetNetworkState {
             let ry = a[1] - self.cy;
             let t = (rx * ey - ry * ex) / denom;
             let u = (rx * dy - ry * dx) / denom;
-            if t > 1e-4 && u >= -1e-6 && u <= 1.0 + 1e-6 && t < best_t {
+            if t > 1e-4 && (-1e-6..=1.0 + 1e-6).contains(&u) && t < best_t {
                 best_t = t;
             }
         }
@@ -163,7 +166,7 @@ impl StreetNetworkState {
         }
         // Use clipToCity=false so dry land never tears holes in a circular ring road, while
         // checkDry=true still clips cleanly at genuine ocean/lake shorelines and bridges rivers.
-        self.add_line(ctx, tier, pts, w, true, false, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: false, allow_station: false });
     }
 
     /// Emits a circular arc street between angles `a0` and `a1`.
@@ -187,15 +190,7 @@ impl StreetNetworkState {
             let a = a0 + (diff * s as f64) / steps;
             pts.push([self.cx + f64::cos(a) * eff_radius, self.cy + f64::sin(a) * eff_radius]);
         }
-        self.add_line(ctx, tier, pts, w, true, false, false);
-    }
-
-    /// Projects a world-space point into the grid's local axis frame.
-    #[allow(dead_code)]
-    pub(crate) fn to_local_grid(&self, p: Pt) -> Pt {
-        let dx = p[0] - self.cx;
-        let dy = p[1] - self.cy;
-        [dx * self.cos_a + dy * self.sin_a, -dx * self.sin_a + dy * self.cos_a]
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: false, allow_station: false });
     }
 
     /// Caps a rectangular grid half-extent inside the envelope along `axis_angle` and its opposite.
@@ -219,7 +214,7 @@ impl StreetNetworkState {
             return false;
         }
         let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let steps = f64::max(2.0, f64::min(18.0, (len / 28.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((len / 28.0).ceil(), 2.0, 18.0);
         let mut s = 1.0;
         while s < steps {
             let t = s / steps;
@@ -237,7 +232,7 @@ impl StreetNetworkState {
             return false;
         }
         let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let steps = f64::max(2.0, f64::min(14.0, (len / 32.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((len / 32.0).ceil(), 2.0, 14.0);
         let mut s = 1.0;
         while s < steps {
             let t = s / steps;

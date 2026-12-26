@@ -1,5 +1,6 @@
 //! Street-network generation entry point (`generate_street_network`) and shared `StreetNetworkState`.
 
+use super::street_line_emitter::LineLimits;
 use std::rc::Rc;
 
 use super::raw_street_line::{GatePoint, RailStationAnchor, RawStreetLine, StreetNetworkResult};
@@ -22,8 +23,6 @@ pub(crate) struct EmittedBridge {
 /// `computeMainRoadComponents`'s result (raw-line indexes).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MainRoadComponents {
-    #[allow(dead_code)]
-    pub indices: Vec<usize>,
     pub components: Vec<Vec<usize>>,
     pub primary_component: Vec<usize>,
 }
@@ -76,9 +75,6 @@ pub struct StreetNetworkState {
     pub(crate) rail: RailRightOfWay,
     pub(crate) teleport_hub_pos: Option<Pt>,
     pub(crate) skyport_hub_pos: Option<Pt>,
-    /// Radial arterial rays recorded during spoke emission (`(angle_rad, max_r)`).
-    #[allow(dead_code)]
-    pub(crate) radial_arterial_rays: Vec<(f64, f64)>,
     pub(crate) core_outer_ring_r: f64,
     pub(crate) pattern: StreetNetworkPattern,
     pub(crate) cos_a: f64,
@@ -125,7 +121,7 @@ impl StreetNetworkState {
             self.rot_pt(-rad, rad),
             self.rot_pt(-rad, -rad),
         ];
-        self.add_line(ctx, tier, pts, w, true, true, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: true, allow_station: false });
     }
 }
 

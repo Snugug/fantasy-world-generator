@@ -181,7 +181,7 @@ fn index_river_polys(state: &WorldState, frame: GridFrame) -> (Vec<DryLandRiverP
             .collect();
         let pi = river_polys.len() as u32;
         let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
-        collect_covered_grid_cells_f32(&poly.outer_ring[..], &outer, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS, &mut covered_scratch);
+        collect_covered_grid_cells_f32(&poly.outer_ring[..], &outer, [min_lon, min_lat], [inv_dx, inv_dy], [COLS, ROWS], &mut covered_scratch);
         covered_pairs.extend(covered_scratch.iter().map(|&ci| (ci as u32, pi)));
         river_polys.push(DryLandRiverPoly { outer, habitable_islands });
     }
@@ -269,6 +269,30 @@ impl RenderedDryLandIndex {
             }
         }
         true
+    }
+
+    /// Whether `p` is in the sea or a lake with none of that water's shore inside the box reaching
+    /// `reach` degrees to each side of it, so that [`Self::is_dry_land`] is false at every point
+    /// of the box: with no edge of the shore in it, the whole box lies on `p`'s side of the shore.
+    pub fn in_water_with_no_shore_within(&self, p: [f64; 2], reach: [f64; 2]) -> bool {
+        if !self.has_landmass {
+            return false;
+        }
+        let (lo, hi) = ([p[0] - reach[0], p[1] - reach[1]], [p[0] + reach[0], p[1] + reach[1]]);
+        if self.landmass.contains(p) {
+            let ci = self.frame.row(p[1]) * COLS + self.frame.col(p[0]);
+            let lake_around = |li: &u32| {
+                let lake = &self.lakes[*li as usize];
+                lake.contains(p[0], p[1]) && !lake.any_edge_near_box(lo, hi)
+            };
+            return self.lake_cells.of(ci).iter().any(lake_around);
+        }
+        let misses = |e: &ShoreEdge| {
+            e.a[0].max(e.b[0]) < lo[0] || e.a[0].min(e.b[0]) > hi[0] || e.a[1].max(e.b[1]) < lo[1] || e.a[1].min(e.b[1]) > hi[1]
+        };
+        self.frame.cells_of_box(lo, hi).all(|ci| {
+            self.cell_may_have_water[ci] != 0 && self.salt_shore_buckets.of(ci).iter().all(|e| !e.is_ocean || misses(e))
+        })
     }
 
     /// True when `(lon, lat)` is inside a landmass polygon and outside every lake (allowing river

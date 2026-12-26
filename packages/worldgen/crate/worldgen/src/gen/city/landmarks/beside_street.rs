@@ -252,7 +252,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
     /// The landmark set back from street anchor `cand` on its side(s), where clear.
     fn try_anchor_sides(&mut self, it: &LandmarkItem<'s>, scan: &PassScan, cand: StreetAnchor, this_sa: usize) -> Option<(Pt, f64)> {
         let (ctx, kind, scale, rad, mode) = (self.ctx, it.item.kind, scan.scale, scan.rad, scan.mode);
-        let first_side = if this_sa % 2 == 0 { 1.0 } else { -1.0 };
+        let first_side = if this_sa.is_multiple_of(2) { 1.0 } else { -1.0 };
         let n_sides = if mode == Pass::River || mode == Pass::Hub { 2 } else { 1 };
         let off = f64::max(
             rad + 10.0,
@@ -268,7 +268,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             if scan.enforce_ocean_margin && self.is_near_ocean_harbor(cx, cy, 190.0) {
                 continue;
             }
-            if !self.clear_of_streets(kind, scale, cx, cy, cand.angle_rad, it.lm_style, it.lm_spec) {
+            if !self.clear_of_streets(kind, scale, [cx, cy], cand.angle_rad, it.lm_style, it.lm_spec) {
                 continue;
             }
             if ctx.is_in_water(cx, cy, rad * 0.45) || !ctx.is_inside_envelope(cx, cy) {

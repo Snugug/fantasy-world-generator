@@ -17,7 +17,7 @@ fn assign_river_names(state: &mut WorldState, world_seed: u32) {
             continue;
         }
         let len = river.coordinates.len();
-        let sample_idx = if len >= 4 { len - 4 } else { 0 };
+        let sample_idx = len.saturating_sub(4);
         let river_cell = state.mesh.nearest_cell(river.coordinates[sample_idx] as f64, river.coordinates[sample_idx + 1] as f64, 0);
         let mut culture_id = state.cells.culture_id[river_cell] as u32;
         if culture_id == 0 {

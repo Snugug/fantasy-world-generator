@@ -1,6 +1,6 @@
-//! Parallel pre-warming of `HalfEdgeGround` (`best_step_profile` + hydro/static multipliers) across
-//! Rayon threads once per world on active paved landmasses, eliminating single-threaded terrain
-//! profiling stalls inside `LegSearch`.
+//! Parallel reading of `HalfEdgeGround` (`best_step_profile` + hydro/static multipliers) across
+//! Rayon threads, once per world near the stations of active paved landmasses, so `LegSearch`
+//! does not profile terrain one step at a time on its own thread (see also `half_edge_warm`).
 
 use super::half_edge_metrics::{best_step_profile, HalfEdgeGround, ICE_BIOME_IDX, STEP_CROSSINGS};
 use super::rail_water::lerp;
@@ -8,6 +8,7 @@ use super::rules::RAILWAY_ENGINEERING_RULES;
 use super::step_ground::{elevation_penalty_of, step_static_multiplier, HalfEdgeMetrics, RAIL_HEIGHT_CUTOFF_METERS};
 use crate::core::geo::haversine_meters;
 use crate::core::WorldState;
+use crate::gen::rail_ground::GroundProfile;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::TerrainGround;
@@ -15,9 +16,12 @@ use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-struct PrewarmedEdge {
+pub(super) struct PrewarmedEdge {
     he_uv: u32,
     he_vu: u32,
+    /// The step's cells, the lower first.
+    u: u32,
+    v: u32,
     stage: u8,
     valid_dry: u8,
     steep: u8,
@@ -28,12 +32,16 @@ struct PrewarmedEdge {
     tunnel_meters: f32,
     mult_uv: f32,
     mult_vu: f32,
+    /// The step's ground profile, where it was read.
+    profile: Option<GroundProfile>,
 }
 
-fn empty_prewarmed(he_uv: u32, he_vu: u32, stage: u8) -> PrewarmedEdge {
+fn empty_prewarmed((he_uv, he_vu, u, v): (u32, u32, u32, u32), stage: u8) -> PrewarmedEdge {
     PrewarmedEdge {
         he_uv,
         he_vu,
+        u,
+        v,
         stage,
         valid_dry: 0,
         steep: 0,
@@ -44,6 +52,7 @@ fn empty_prewarmed(he_uv: u32, he_vu: u32, stage: u8) -> PrewarmedEdge {
         tunnel_meters: 0.0,
         mult_uv: 0.0,
         mult_vu: 0.0,
+        profile: None,
     }
 }
 
@@ -63,25 +72,26 @@ fn can_build_dry_edge(state: &WorldState, lake_idx: &LakePolygonIndex, ui: usize
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn eval_undirected_edge(
+pub(super) fn eval_undirected_edge(
     state: &WorldState,
     tg: &TerrainGround,
     lake_idx: &LakePolygonIndex,
     river_idx: &RiverCrossingIndex,
     river_threshold: f64,
-    (he_uv, he_vu, u, v): (u32, u32, u32, u32),
+    pair: (u32, u32, u32, u32),
 ) -> PrewarmedEdge {
+    let (he_uv, _, u, v) = pair;
     let (ui, vi) = (u as usize, v as usize);
     if !can_build_dry_edge(state, lake_idx, ui, vi) {
-        return empty_prewarmed(he_uv, he_vu, 1);
+        return empty_prewarmed(pair, 1);
     }
     let p = best_step_profile(tg, state, u, v);
-    let mut out = empty_prewarmed(he_uv, he_vu, 2);
+    let mut out = empty_prewarmed(pair, 2);
     out.raw_slope = p.sustained_grade as f32;
     out.climb_meters = p.climb_meters as f32;
     out.highest_meters = p.highest_meters as f32;
     out.tunnel_meters = p.tunnel_meters as f32;
+    out.profile = Some(p.clone());
     if p.highest_meters > RAIL_HEIGHT_CUTOFF_METERS {
         return out;
     }
@@ -214,9 +224,20 @@ pub(crate) fn prewarm_half_edge_ground(
         .par_iter()
         .map(|&p| eval_undirected_edge(state, tg, lake_idx, river_idx, river_threshold, p))
         .collect();
-    let mut kept = metrics.ground.borrow_mut();
-    for e in &evaluated {
-        write_slot(&mut kept, e.he_uv as usize, e, e.mult_uv);
-        write_slot(&mut kept, e.he_vu as usize, e, e.mult_vu);
+    keep_evaluated(&mut metrics.ground.borrow_mut(), evaluated, mesh.cell_count as u64);
+}
+
+/// Writes the evaluated steps into `kept`, each way along each that is not read yet, with their
+/// profiles (by `u * cells + v`, `u` the lower cell).
+pub(super) fn keep_evaluated(kept: &mut HalfEdgeGround, evaluated: Vec<PrewarmedEdge>, cells: u64) {
+    for mut e in evaluated {
+        for (he, mult) in [(e.he_uv as usize, e.mult_uv), (e.he_vu as usize, e.mult_vu)] {
+            if kept.stage[he] == 0 {
+                write_slot(kept, he, &e, mult);
+            }
+        }
+        if let Some(p) = e.profile.take() {
+            kept.profiles.insert(e.u as u64 * cells + e.v as u64, p);
+        }
     }
 }

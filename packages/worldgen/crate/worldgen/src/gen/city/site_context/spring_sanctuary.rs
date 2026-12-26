@@ -45,10 +45,7 @@ impl SiteBuild<'_> {
                 }
             }
         }
-        if on_station_footprint(self.station_layout.as_ref(), px, py, apron_r + 35.0, false) {
-            return false;
-        }
-        true
+        !on_station_footprint(self.station_layout.as_ref(), px, py, apron_r + 35.0, false)
     }
 
     /// The radius of the wall ring about the centre, when the settlement is walled.
@@ -133,7 +130,7 @@ impl SiteBuild<'_> {
             {
                 continue;
             }
-            let pool_radius_m = f64::min(30.0, f64::max(18.0, base_r * 0.048));
+            let pool_radius_m = crate::math::clamp_nan_lo(base_r * 0.048, 18.0, 30.0);
             let apron_radius_m = pool_radius_m + 14.0;
             let exclusion_radius_m = apron_radius_m + 12.0;
 

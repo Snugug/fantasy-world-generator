@@ -83,7 +83,7 @@ fn hinterland_profile(state: &WorldState, land_comp: &[i32], settlement_id: u32,
     for &c in ring.iter() {
         let w = if c == c0 { 2.2 } else { 1.0 };
         weight_sum += w;
-        for (a, v) in acc.iter_mut().zip(cell_scores(state, c as usize)) {
+        for (a, v) in acc.iter_mut().zip(cell_scores(state, c)) {
             *a += w * v;
         }
     }

@@ -5,6 +5,7 @@ use super::knickpoint_profile::KnickpointProfile;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, Waterfall};
 use crate::gen::spline::Point2D;
+use rayon::prelude::*;
 
 /// Fast pre-branching knickpoint detection so `generate_river_branching` keeps braids and island
 /// splits strictly clear (`±5` vertices) of real waterfalls and rapids.
@@ -37,7 +38,7 @@ pub fn predetect_knickpoint_verts(surf: &HydroSurface<'_>, pts: &[Point2D], flux
 /// Detects 4-regime waterfalls & rapids (`Cataract`, `Plunge`, `Cascade`, navigable `Rapids`)
 /// directly on the FINAL incised continuous terrain profile with exact `p_crest = pts[vi]` registration.
 pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Waterfall> {
-    let per_river: Vec<Vec<Waterfall>> = rivers.iter().map(|river| detect_river_waterfalls(surf, river)).collect();
+    let per_river: Vec<Vec<Waterfall>> = rivers.par_iter().map(|river| detect_river_waterfalls(surf, river)).collect();
     let mut waterfalls = Vec::new();
     let mut next_id: u32 = 1;
     for batch in per_river {
@@ -50,7 +51,6 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
 
     waterfalls
 }
-
 
 /// The waterfalls and rapids of one river, upstream to downstream (ids not yet assigned).
 fn detect_river_waterfalls(surf: &HydroSurface<'_>, river: &River) -> Vec<Waterfall> {

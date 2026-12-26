@@ -2,6 +2,7 @@
 //! short trapped pockets, and crosses straight over the tracks, routes around the station, or cuts.
 
 use super::cut_street_at_station::{push_pt, LineCut};
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::station_street_cut::CutLineState;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::{on_station_platform, on_station_street_block};
@@ -147,7 +148,7 @@ impl CutLineState<'_, '_> {
             let mid: Pt = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
             let bridge = g.platform || self.double_track_toward(mid);
             let rails = self.rails_between(from, to);
-            self.net.add_crossing(self.ctx, from, to, lc.tier, lc.width_m, bridge, &rails);
+            self.net.add_crossing(self.ctx, from, to, CarriedStreet { tier: lc.tier, width_m: lc.width_m }, bridge, &rails);
             road.cursor = g.e + 1;
             return;
         }
@@ -181,7 +182,7 @@ impl CutLineState<'_, '_> {
             push_pt(&mut road.run, p);
         }
         for cr in &bypass.crossings {
-            self.net.add_crossing(self.ctx, cr.from, cr.to, lc.tier, lc.width_m, cr.bridge, &cr.rails);
+            self.net.add_crossing(self.ctx, cr.from, cr.to, CarriedStreet { tier: lc.tier, width_m: lc.width_m }, cr.bridge, &cr.rails);
         }
         road.cursor = if use_pulled { to_idx } else { g.e + 1 };
     }

@@ -90,7 +90,6 @@ fn compute_tunnel_meters(h: &[f64], n_f: f64, spacing: f64, tunnel_grade: f64) -
 
 /// `groundProfileOfPiece(state, lon0, lat0, lon1, lat1, opts)`. `tg` is the world's ground cache;
 /// the sample array is a scratch buffer inside it (allocation only for `samples`).
-#[allow(clippy::too_many_arguments)]
 pub fn ground_profile_of_piece(
     tg: &TerrainGround,
     state: &WorldState,

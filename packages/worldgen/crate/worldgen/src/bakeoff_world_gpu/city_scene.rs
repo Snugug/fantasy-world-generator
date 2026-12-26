@@ -164,7 +164,7 @@ impl CityGpuScene {
         let (micro_labels, micro_label_mesh) =
             build_city_micro_labels(&geom.labels, origin_nx, origin_ny, merc_per_meter, atlas);
         let ov = build_city_macro_overrides(
-            world, slice_cache, s, geom, origin_nx, origin_ny, merc_per_meter, override_r_m,
+            world, slice_cache, s, geom, [origin_nx, origin_ny], merc_per_meter, override_r_m,
         );
 
         Some(Self {

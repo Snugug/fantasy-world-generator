@@ -1,5 +1,5 @@
 import type { AdministrativeTier } from '@fantasy-maps/core';
-import type { SdfGlyphAtlas } from './renderer/sdf-glyph-atlas.js';
+import type { GlyphAtlasMetrics } from '@fantasy-maps/worldgen';
 import type { MapA11yFeature } from './map-a11y/model.js';
 import { mapLabelBox, settlementLabelZoomScale } from './map-label-box.js';
 
@@ -20,7 +20,7 @@ export interface TownOnScreen {
   y: number;
 }
 
-export type LabelAtlas = Pick<SdfGlyphAtlas, 'glyphs' | 'baseFontSize'>;
+export type LabelAtlas = Pick<GlyphAtlasMetrics, 'glyphs' | 'baseFontSize'>;
 
 /** Marker width and name height in px at 1x scale, by tier (tiles/src/symbol-buffer.ts). */
 const DRAWN: Record<AdministrativeTier, { marker: number; font: number }> = {

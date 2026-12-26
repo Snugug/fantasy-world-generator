@@ -86,9 +86,9 @@ fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
             ctx.sculpt_pit(c, depth, island_blob_power);
         }
     }
-    if ctx.rng.next() < 0.7 {
+    if ctx.rng.next_unit() < 0.7 {
         let bay_x = ctx.rng.range(0.32, 0.68) * sx;
-        let bay_y = (if ctx.rng.next() < 0.5 {
+        let bay_y = (if ctx.rng.next_unit() < 0.5 {
             ctx.rng.range(0.79, 0.86)
         } else {
             ctx.rng.range(0.14, 0.21)
@@ -99,7 +99,7 @@ fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     }
 
     if let Some((ecx, ecy)) = east_ocean {
-        if ctx.rng.next() < 0.75 {
+        if ctx.rng.next_unit() < 0.75 {
             let iso_x = clamp(ecx + ctx.rng.range(-0.04, 0.04) * sx, 0.66 * sx, 0.84 * sx);
             let iso_y = clamp(ecy + ctx.rng.range(-0.07, 0.07) * sy, 0.36 * sy, 0.64 * sy);
             let c = ctx.find_nearest_cell(iso_x, iso_y, None);

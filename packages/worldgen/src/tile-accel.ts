@@ -121,16 +121,12 @@ export function hitTestWasm(state: WorldState, lon: number, lat: number, zoom: n
   return decodeJsb(handleOf(state).hit_test_jsb(lon, lat, zoom));
 }
 
-/** Attaches `state`'s resident `WorldHandle` directly to the Rust WebGL2 GPU-First engine. */
-export function attachWorldToRendererWasm(
-  state: WorldState,
-  engine: WasmRendererEngine,
-  packedGlyphMetrics: Float32Array,
-  glyphAtlasR8: Uint8Array,
-  atlasW: number,
-  atlasH: number,
-): Float64Array {
-  return handleOf(state).attach_to_renderer(engine, packedGlyphMetrics, glyphAtlasR8, atlasW >>> 0, atlasH >>> 0);
+/**
+ * Attaches `state`'s resident `WorldHandle`, with its glyph atlas, directly to the Rust WebGL2
+ * GPU-First engine.
+ */
+export function attachWorldToRendererWasm(state: WorldState, engine: WasmRendererEngine): Float64Array {
+  return handleOf(state).attach_to_renderer(engine);
 }
 
 /** Returns unique non-ASCII characters across world names for unified glyph atlas construction. */

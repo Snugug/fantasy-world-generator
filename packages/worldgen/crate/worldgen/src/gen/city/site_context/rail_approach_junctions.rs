@@ -99,23 +99,38 @@ fn with_neighbours(curve: &[Pt], before: Option<&Pt>, after: Option<&Pt>) -> Vec
     chk
 }
 
+/// The route converging on a trunk approach: its points, the distance along it at each, and the
+/// point its search starts from.
+#[derive(Clone, Copy)]
+pub(crate) struct EnteringRoute<'p> {
+    pub(crate) ent_pts: &'p [Pt],
+    pub(crate) ent_cum: &'p [f64],
+    pub(crate) raw_start_idx: usize,
+}
+
+/// Where along the trunk a junction is searched for: the fractions tried, and the preferred, least
+/// and greatest distance along it.
+#[derive(Clone, Copy)]
+pub(crate) struct MergeSearch<'p> {
+    pub(crate) fracs: &'p [f64],
+    pub(crate) base_b_s: f64,
+    pub(crate) min_b_s: f64,
+    pub(crate) max_s: f64,
+}
+
 /// Searches tangent merge points along `trunk_app` for a converging route (`ent_pts`), preferring
 /// curves that never cross `trunk_app` before the junction and arrive strictly tangent at `j_prime`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_converging_approach<'a>(
     q: &SiteQueries,
     make_obs: &impl Fn(bool) -> ApproachObstacles<'a>,
-    ent_pts: &[Pt],
-    ent_cum: &[f64],
+    entering: EnteringRoute<'_>,
     trunk_app: &CityRailApproach,
-    fracs: &[f64],
-    base_b_s: f64,
-    min_b_s: f64,
-    max_s: f64,
-    raw_start_idx: usize,
+    search: MergeSearch<'_>,
     sb_comp: Option<u16>,
     min_dry_s: Option<f64>,
 ) -> Option<JunctionMergeChoice> {
+    let MergeSearch { fracs, base_b_s, min_b_s, max_s } = search;
+    let EnteringRoute { ent_pts, ent_cum, raw_start_idx } = entering;
     if trunk_app.pts.len() < 3 {
         return None;
     }

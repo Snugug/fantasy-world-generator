@@ -275,7 +275,7 @@ fn tag_foreign_quarter(
     };
     if let Some(t) = fq_target {
         aw.wards[t].culture_tag = Some(WardCultureTag::ForeignQuarter);
-        aw.wards[t].culture_id = Some(min_cid as u32);
+        aw.wards[t].culture_id = Some(min_cid);
         aw.wards[t].name = format!("{} Quarter", min_cult.name);
     }
 }

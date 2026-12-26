@@ -1,7 +1,7 @@
-//! WebGL2 redundant-call eliminator (`GlStateCache`), 6-mode stencil specs, and non-blocking
-//! 3-query hardware GPU timing ring (`EXT_disjoint_timer_query_webgl2`).
+//! WebGL2 redundant-call eliminator (`GlStateCache`): remembers the pipeline state set during a
+//! frame so that a draw only issues the GL calls that change it.
 
-use web_sys::{WebGl2RenderingContext as GL, WebGlQuery, WebGlTexture, WebGlVertexArrayObject};
+use web_sys::{WebGl2RenderingContext as GL, WebGlTexture, WebGlVertexArrayObject};
 
 use crate::bakeoff_runtime::StencilMode;
 use super::gl_helpers::{
@@ -9,12 +9,8 @@ use super::gl_helpers::{
 };
 
 use super::programs::{ProgramBank, ProgramId};
+use super::render_plan::MAX_CITY_OVERRIDES;
 use super::targets::MrtTargets;
-
-/// `EXT_disjoint_timer_query_webgl2` enum constants.
-pub const TIME_ELAPSED_EXT: u32 = 0x88BF;
-pub const GPU_DISJOINT_EXT: u32 = 0x8FBB;
-const TIMER_RING_LEN: usize = 3;
 
 /// Tracks active GL pipeline state to eliminate redundant driver calls across draw passes.
 #[derive(Default)]
@@ -26,7 +22,9 @@ pub struct GlStateCache {
     scissor_rect: Option<[i32; 4]>,
     aux_write_enabled: Option<bool>,
     tex0_tag: u64,
+    blend: Option<bool>,
     override_count: i32,
+    override_boxes: [f32; MAX_CITY_OVERRIDES * 4],
 }
 
 impl GlStateCache {
@@ -38,6 +36,7 @@ impl GlStateCache {
         self.scissor_rect = None;
         self.aux_write_enabled = None;
         self.tex0_tag = 0;
+        self.blend = None;
         self.override_count = -1;
     }
 
@@ -122,129 +121,35 @@ impl GlStateCache {
     }
 
     #[inline]
-    pub fn set_line_overrides(&mut self, gl: &GL, bank: &ProgramBank, count: i32, boxes: &[f32]) {
-        if self.override_count == count && count == 0 {
+    pub fn set_blend(&mut self, gl: &GL, enabled: bool) {
+        if self.blend == Some(enabled) {
             return;
         }
-        if let Some(ref loc) = bank.line_override_count_loc {
-            gl.uniform1i(Some(loc), count);
+        if enabled {
+            gl.enable(GL::BLEND);
+        } else {
+            gl.disable(GL::BLEND);
+        }
+        self.blend = Some(enabled);
+    }
+
+    /// Sets the `LinePull` program's city override boxes (`[x0, y0, x1, y1]` each, at most
+    /// `MAX_CITY_OVERRIDES`); the program must be the one in use.
+    #[inline]
+    pub fn set_line_overrides(&mut self, gl: &GL, bank: &ProgramBank, boxes: &[f32]) {
+        let boxes = &boxes[..boxes.len().min(self.override_boxes.len())];
+        let count = (boxes.len() / 4) as i32;
+        let same_count = self.override_count == count;
+        if same_count && self.override_boxes[..boxes.len()] == *boxes {
+            return;
+        }
+        if !same_count {
+            gl.uniform1i(bank.line_override_count_loc.as_ref(), count);
+            self.override_count = count;
         }
         if count > 0 {
-            if let Some(ref loc) = bank.line_override_boxes_loc {
-                gl.uniform4fv_with_f32_array(Some(loc), boxes);
-            }
+            gl.uniform4fv_with_f32_array(bank.line_override_boxes_loc.as_ref(), boxes);
+            self.override_boxes[..boxes.len()].copy_from_slice(boxes);
         }
-        self.override_count = count;
-    }
-}
-
-struct QuerySlot {
-    query: WebGlQuery,
-    in_flight: bool,
-}
-
-/// Non-blocking 3-query ring for `EXT_disjoint_timer_query_webgl2` (never stalls waiting for GPU).
-pub struct TimerQueryRing {
-    supported: bool,
-    slots: Vec<QuerySlot>,
-    active_slot: Option<usize>,
-    cursor: usize,
-    last_gpu_ms: Option<f64>,
-}
-
-impl TimerQueryRing {
-    pub fn new(gl: &GL, supported: bool) -> Self {
-        let mut slots = Vec::with_capacity(TIMER_RING_LEN);
-        if supported {
-            for _ in 0..TIMER_RING_LEN {
-                if let Some(q) = gl.create_query() {
-                    slots.push(QuerySlot { query: q, in_flight: false });
-                }
-            }
-        }
-        Self {
-            supported: supported && !slots.is_empty(),
-            slots,
-            active_slot: None,
-            cursor: 0,
-            last_gpu_ms: None,
-        }
-    }
-
-    /// Polls any finished GPU timer queries without blocking.
-    pub fn poll(&mut self, gl: &GL) {
-        if !self.supported {
-            return;
-        }
-        let disjoint = gl
-            .get_parameter(GPU_DISJOINT_EXT)
-            .ok()
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        for slot in &mut self.slots {
-            if !slot.in_flight {
-                continue;
-            }
-            let avail = gl
-                .get_query_parameter(&slot.query, GL::QUERY_RESULT_AVAILABLE)
-                .as_bool()
-                .unwrap_or(false);
-            if !avail {
-                continue;
-            }
-            slot.in_flight = false;
-            if !disjoint {
-                if let Some(ns) = gl.get_query_parameter(&slot.query, GL::QUERY_RESULT).as_f64() {
-                    if ns.is_finite() && ns >= 0.0 {
-                        self.last_gpu_ms = Some(ns * 1e-6);
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn begin_frame(&mut self, gl: &GL) {
-        self.poll(gl);
-        if !self.supported || self.active_slot.is_some() {
-            return;
-        }
-        let n = self.slots.len();
-        for step in 0..n {
-            let idx = (self.cursor + step) % n;
-            if !self.slots[idx].in_flight {
-                gl.begin_query(TIME_ELAPSED_EXT, &self.slots[idx].query);
-                self.active_slot = Some(idx);
-                self.cursor = (idx + 1) % n;
-                return;
-            }
-        }
-    }
-
-    pub fn end_frame(&mut self, gl: &GL) {
-        if let Some(idx) = self.active_slot.take() {
-            gl.end_query(TIME_ELAPSED_EXT);
-            self.slots[idx].in_flight = true;
-        }
-    }
-
-    #[inline]
-    pub fn take_last_gpu_ms(&mut self) -> Option<f64> {
-        self.last_gpu_ms.take()
-    }
-
-    #[inline]
-    pub fn last_gpu_ms(&self) -> Option<f64> {
-        self.last_gpu_ms
-    }
-
-    pub fn dispose(&mut self, gl: &GL) {
-        if self.active_slot.take().is_some() {
-            gl.end_query(TIME_ELAPSED_EXT);
-        }
-        for slot in self.slots.drain(..) {
-            gl.delete_query(Some(&slot.query));
-        }
-        self.supported = false;
-        self.last_gpu_ms = None;
     }
 }

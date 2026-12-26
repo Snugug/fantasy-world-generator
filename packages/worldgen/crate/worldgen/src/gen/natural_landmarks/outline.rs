@@ -165,7 +165,7 @@ pub fn cells_boundary_rings(mesh: &MeshGraph, cell_ids: &[u32], bounds: &GeoBoun
 pub fn rings_bounds(rings: &[Vec<f64>]) -> Option<GeoBounds> {
     let mut b = GeoBounds { min_lon: f64::INFINITY, min_lat: f64::INFINITY, max_lon: f64::NEG_INFINITY, max_lat: f64::NEG_INFINITY };
     let mut has_point = false;
-    for p in rings.iter().flat_map(|r| r.chunks_exact(2)) {
+    for p in rings.iter().flat_map(|r| r.as_chunks::<2>().0) {
         let (x, y) = (p[0], p[1]);
         if x < b.min_lon {
             b.min_lon = x;

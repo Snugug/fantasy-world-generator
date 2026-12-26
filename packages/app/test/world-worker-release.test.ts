@@ -1,11 +1,9 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SdfGlyphAtlas } from '../src/lib/renderer/sdf-glyph-atlas.js';
 
 const mockReleaseWorld = vi.fn();
 const mockAttachWorldToRenderer = vi.fn();
 const mockLoadCachedWorld = vi.fn();
-const mockLoadCachedGlyphAtlas = vi.fn();
 const mockWaitForWasmThreadPool = vi.fn();
 
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-v1' }));
@@ -26,11 +24,13 @@ vi.mock('@fantasy-maps/worldgen', () => ({
   getWorldJsbBytes: vi.fn(),
   hasResidentWorldHandle: vi.fn(() => false),
   hydrateDeferredWorldGeometry: vi.fn(),
+  prewarmDefaultGlyphs: vi.fn(),
   recomputeWorldClimate: vi.fn(),
   releaseWorld: (...args: unknown[]) => mockReleaseWorld(...args),
   rescaleWorldState: vi.fn(),
   synthesizeSettlementGeometry: vi.fn(),
   waitForWasmThreadPool: (...args: unknown[]) => mockWaitForWasmThreadPool(...args),
+  worldGlyphAtlas: vi.fn(() => ({ baseFontSize: 24, buffer: 3, glyphs: {} })),
 }));
 
 vi.mock('../src/worker/world.worker/renderer-host.js', () => ({
@@ -42,18 +42,6 @@ vi.mock('../src/worker/world-cache.js', () => ({
   saveCachedWorld: vi.fn(async () => {}),
 }));
 
-vi.mock('../src/worker/glyph-atlas-cache.js', () => ({
-  loadCachedGlyphAtlas: (...args: unknown[]) => mockLoadCachedGlyphAtlas(...args),
-  saveCachedGlyphAtlas: vi.fn(async () => {}),
-}));
-
-vi.mock('../src/lib/renderer/sdf-glyph-atlas.js', () => ({
-  prewarmDefaultSdfGlyphs: vi.fn(),
-  collectWorldAtlasCharset: vi.fn(() => 'abc'),
-  buildSdfGlyphAtlas: vi.fn(() => ({ glyphs: new Map() })),
-}));
-
-const fakeAtlas = { glyphs: new Map() } as unknown as SdfGlyphAtlas;
 const makeState = (id: number) => ({ meta: { seed: id } }) as unknown as WorldState;
 
 afterEach(() => {
@@ -68,17 +56,17 @@ describe('world worker WASM handle release', () => {
     const first = makeState(1);
     const second = makeState(2);
 
-    mod.installActiveWorld(first, fakeAtlas);
-    expect(mockAttachWorldToRenderer).toHaveBeenCalledWith(first, fakeAtlas);
+    mod.installActiveWorld(first);
+    expect(mockAttachWorldToRenderer).toHaveBeenCalledWith(first);
     expect(mockReleaseWorld).not.toHaveBeenCalled();
 
     // Re-installing the exact same world reference must not release it.
-    mod.installActiveWorld(first, fakeAtlas);
+    mod.installActiveWorld(first);
     expect(mockReleaseWorld).not.toHaveBeenCalled();
 
     // Replacing with a new world releases the previous one after attaching the new one.
-    mod.installActiveWorld(second, fakeAtlas);
-    expect(mockAttachWorldToRenderer).toHaveBeenLastCalledWith(second, fakeAtlas);
+    mod.installActiveWorld(second);
+    expect(mockAttachWorldToRenderer).toHaveBeenLastCalledWith(second);
     expect(mockReleaseWorld).toHaveBeenCalledTimes(1);
     expect(mockReleaseWorld).toHaveBeenCalledWith(first);
   });
@@ -115,7 +103,6 @@ describe('world worker WASM handle release', () => {
     const cachedWorld = makeState(20);
 
     mockLoadCachedWorld.mockResolvedValue(cachedWorld);
-    mockLoadCachedGlyphAtlas.mockResolvedValue(fakeAtlas);
     mockWaitForWasmThreadPool.mockImplementation(async () => {
       stateMod.latestWorldRequestId.now = 99;
     });

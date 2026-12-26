@@ -9,6 +9,7 @@ use super::river_source_cells::{forced_feeder_cells, lake_feeders, RiverCells};
 use crate::core::{River, Waterbody, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::TerrainGround;
+use rayon::prelude::*;
 
 use rustc_hash::FxHashMap;
 
@@ -33,7 +34,7 @@ pub struct HydrologyCellRunoff {
 /// waterbodies, and river source initiation.
 pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins) -> HydrologyCellRunoff {
     let n = mb.n;
-    let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.10)));
+    let flux_threshold = (13.5 * f64::powf(n as f64 / 4000.0, -0.10)).clamp(11.5, 26.0);
     let (downhill, outlets) = {
         let WorldState { mesh, cells, .. } = state;
         find_lake_spill_sills(mesh, cells, mb);
@@ -75,11 +76,19 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
 /// its water surface.
 fn emit_lake_waterbodies(state: &mut WorldState, mb: &mut HydrologyMajorBasins) {
     let tg_lakes = TerrainGround::new();
-    for lake in &mb.lake_records {
-        let wid = lake.wid;
-        let rings = extract_lake_contours(state, &tg_lakes, lake, mb.hydro_seed);
+    if !mb.lake_records.is_empty() {
+        // Built here, before the lakes share it: no lake's worker then waits on another to build it.
+        let _ = tg_lakes.get(state);
+    }
+    let (state_ref, hydro_seed) = (&*state, mb.hydro_seed);
+    let lake_rings: Vec<Vec<Vec<[f64; 2]>>> = mb
+        .lake_records
+        .par_iter()
+        .map(|lake| extract_lake_contours(state_ref, &tg_lakes, lake, hydro_seed))
+        .collect();
+    for (lake, rings) in mb.lake_records.iter().zip(lake_rings) {
         mb.waterbodies.push(Waterbody {
-            id: wid as u32,
+            id: lake.wid as u32,
             kind: lake.kind,
             name: None,
             surface_elevation_meters: lake.surface_elev,

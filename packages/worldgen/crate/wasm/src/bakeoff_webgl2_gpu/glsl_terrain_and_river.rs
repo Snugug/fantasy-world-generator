@@ -1,8 +1,13 @@
 //! GLSL 300 es terrain hillshade shaders (`CleanAtlas` and `FantasyParchment`) and river
 //! water/gravel-bar fragment shaders owned by `bakeoff_webgl2_gpu`.
 
-pub const TERRAIN_VS: &str = r#"
+const TERRAIN_VS: &str = r#"
 out vec2 v_texUv;
+// The two hillshade lights and their response on flat ground: the same for every fragment of
+// a tile, so they are worked out here once per vertex.
+flat out vec3 v_light1;
+flat out vec3 v_light2;
+flat out float v_flatRef;
 
 vec2 unit_quad_pos(int vi) {
   if (vi == 0) return vec2(0.0, 0.0);
@@ -19,7 +24,24 @@ void main() {
   vec2 tex_dim = has_dim ? tile.extra.xy : vec2(260.0);
   v_texUv = (q * max(tex_dim - vec2(4.0), vec2(0.0)) + vec2(2.0)) / max(tex_dim, vec2(4.0));
   gl_Position = tile.tile_matrix * vec4(q * 4096.0, 0.0, 1.0);
+
+  vec2 sun_xy = length(frame.sun_dir) > 0.001 ? frame.sun_dir : SUN_FALLBACK;
+  v_light1 = normalize(vec3(sun_xy, 0.58));
+  v_light2 = normalize(vec3(-sun_xy.y, sun_xy.x, 0.72));
+  v_flatRef = v_light1.z * 0.75 + v_light2.z * 0.25;
 }
+"#;
+
+/// The terrain tile vertex shader; `sun_fallback` is the GLSL `vec2` light direction used when
+/// the frame block carries none.
+pub fn terrain_vs(sun_fallback: &str) -> String {
+    format!("#define SUN_FALLBACK {sun_fallback}\n{TERRAIN_VS}")
+}
+
+const TERRAIN_LIGHT_INPUTS: &str = r#"
+flat in vec3 v_light1;
+flat in vec3 v_light2;
+flat in float v_flatRef;
 "#;
 
 const TERRAIN_SAMPLE_FN: &str = r#"
@@ -87,13 +109,9 @@ void main() {
   vec2 dem_slope = sz.xy * 0.0000115 * sz.z;
 
   vec3 normal = normalize(vec3(dem_slope, 1.0));
-  vec2 sun_xy = length(frame.sun_dir) > 0.001 ? frame.sun_dir : vec2(-0.62, -0.58);
-  vec3 l1 = normalize(vec3(sun_xy, 0.58));
-  vec3 l2 = normalize(vec3(-sun_xy.y, sun_xy.x, 0.72));
 
   float slope = clamp(1.0 - normal.z, 0.0, 1.0);
-  float flat_ref = l1.z * 0.75 + l2.z * 0.25;
-  float illum = dot(normal, l1) * 0.75 + dot(normal, l2) * 0.25 - flat_ref;
+  float illum = dot(normal, v_light1) * 0.75 + dot(normal, v_light2) * 0.25 - v_flatRef;
 
   float cliff_gate = smoothstep(0.08, 0.35, slope);
   float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * max(smoothstep(60.0, 520.0, h), cliff_gate);
@@ -124,13 +142,9 @@ void main() {
   vec2 dem_slope = sz.xy * 0.000012 * sz.z;
 
   vec3 normal = normalize(vec3(dem_slope, 1.0));
-  vec2 sun_xy = length(frame.sun_dir) > 0.001 ? frame.sun_dir : vec2(-0.65, -0.55);
-  vec3 l1 = normalize(vec3(sun_xy, 0.58));
-  vec3 l2 = normalize(vec3(-sun_xy.y, sun_xy.x, 0.72));
 
   float slope = clamp(1.0 - normal.z, 0.0, 1.0);
-  float flat_ref = l1.z * 0.75 + l2.z * 0.25;
-  float illum = dot(normal, l1) * 0.75 + dot(normal, l2) * 0.25 - flat_ref;
+  float illum = dot(normal, v_light1) * 0.75 + dot(normal, v_light2) * 0.25 - v_flatRef;
 
   float cliff_gate = smoothstep(0.08, 0.35, slope);
   float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * max(smoothstep(60.0, 520.0, h), cliff_gate);
@@ -189,12 +203,12 @@ void main() {
 
 pub fn terrain_hillshade_fs(manual_bilinear: bool) -> String {
     let flag = if manual_bilinear { "1" } else { "0" };
-    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_HILLSHADE_BODY}")
+    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_LIGHT_INPUTS}\n{TERRAIN_HILLSHADE_BODY}")
 }
 
 pub fn terrain_parchment_fs(manual_bilinear: bool) -> String {
     let flag = if manual_bilinear { "1" } else { "0" };
-    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_PARCHMENT_BODY}")
+    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_LIGHT_INPUTS}\n{TERRAIN_PARCHMENT_BODY}")
 }
 
 pub fn hypsometric_tint_fs(manual_bilinear: bool) -> String {
@@ -205,7 +219,6 @@ pub fn hypsometric_tint_fs(manual_bilinear: bool) -> String {
 pub const RIVER_WATER_FS: &str = r#"
 in float v_mouthBlend;
 flat in float v_mouthTarget;
-flat in float v_cat;
 in vec2 v_worldWaterPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
@@ -253,7 +266,6 @@ void main() {
 pub const RIVER_BAR_FS: &str = r#"
 in float v_mouthBlend;
 flat in float v_mouthTarget;
-flat in float v_cat;
 in vec2 v_worldWaterPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;

@@ -4,7 +4,7 @@
 use super::depot_branch::DepotApproach;
 use super::layout_context::StationLayoutContext;
 use super::station_calls::DepotTargets;
-use super::station_layout::{diverge_length, ladder_toes, DepotPlan, StationEnd, StationGoodsLayout};
+use super::layout_types::{diverge_length, ladder_toes, DepotPlan, StationEnd, StationGoodsLayout};
 use crate::core::{headshunt_length_for, SeparateReason};
 use crate::gen::city::geom_helpers::Pt;
 
@@ -149,7 +149,7 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
             ext_other: self.extent_on(-side_t),
         };
         for &end in &ends_try {
-            if let Some(plan) = approach.from_end(end) {
+            if let Some(plan) = approach.plan_from_end(end) {
                 return Some(plan);
             }
         }

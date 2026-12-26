@@ -51,7 +51,7 @@ fn tile_units_per_meter(lat: f64, z: u32, radius_m: f64) -> f64 {
 
 fn project_q_ring(ring: &[i16], ox: f64, oy: f64, scale: f64) -> Vec<[f64; 2]> {
     let mut out = Vec::with_capacity(ring.len() / 2);
-    for pair in ring.chunks_exact(2) {
+    for pair in ring.as_chunks::<2>().0 {
         out.push([ox + (pair[0] as f64 / CITY_METER_SCALE) * scale, oy - (pair[1] as f64 / CITY_METER_SCALE) * scale]);
     }
     out
@@ -215,16 +215,24 @@ fn rail_adjust_clip(cities: &[ActiveCityFootprint]) -> ClipBox {
     ClipBox::with_buffer(buf)
 }
 
-fn compile_one_macro_line(
-    line: &PreprojectedMacroLine,
-    frame: &TileFrame,
-    cities: &[ActiveCityFootprint],
+/// What every macro line of one tile is compiled against: the tile, the cities it touches, and
+/// the box lines are clipped to before they are adjusted round those cities.
+#[derive(Clone, Copy)]
+struct MacroLineTile<'a> {
+    frame: &'a TileFrame,
+    cities: &'a [ActiveCityFootprint],
     is_rails: bool,
     adjust_clip: ClipBox,
+}
+
+fn compile_one_macro_line(
+    line: &PreprojectedMacroLine,
+    tile: MacroLineTile<'_>,
     sink: &mut LineSink<'_>,
     scratch: &mut Vec<LinePt>,
     through_runs: &mut Vec<Vec<[f64; 2]>>,
 ) {
+    let MacroLineTile { frame, cities, is_rails, adjust_clip } = tile;
     let style = [line.fid, line.cat];
     let (sa, sb) = (f64::from(line.scalar_a), f64::from(line.scalar_b));
     if cities.is_empty() {
@@ -269,30 +277,29 @@ pub fn compile_macro_line_layer(
     let frame = TileFrame::new(z, x, y);
     let touch_clip = if cities.is_empty() { MACRO_CLIP } else { ClipBox::with_buffer(512.0) };
     let adjust_clip = if is_rails && !cities.is_empty() { rail_adjust_clip(cities) } else { touch_clip };
+    let tile = MacroLineTile { frame: &frame, cities, is_rails, adjust_clip };
     let mut scratch = Vec::with_capacity(256);
     let mut through_runs = Vec::new();
     for line in lines.iter().filter(|l| frame.touches(touch_clip, [l.min_nx, l.min_ny], [l.max_nx, l.max_ny])) {
-        compile_one_macro_line(line, &frame, cities, is_rails, adjust_clip, sink, &mut scratch, &mut through_runs);
+        compile_one_macro_line(line, tile, sink, &mut scratch, &mut through_runs);
     }
 }
 
-/// CSR-grid accelerated macro `Routes` / `Rails` compiler for tile `(z, x, y)`.
+/// CSR-grid accelerated macro `Routes` / `Rails` compiler for the tile `frame`.
 pub fn compile_macro_line_layer_indexed(
     lines: &[PreprojectedMacroLine],
     grid: &MercatorCsrGrid,
     cities: &[ActiveCityFootprint],
     is_rails: bool,
-    z: u32,
-    x: u32,
-    y: u32,
+    frame: TileFrame,
     sink: &mut LineSink<'_>,
 ) {
-    let frame = TileFrame::new(z, x, y);
     let touch_clip = if cities.is_empty() { MACRO_CLIP } else { ClipBox::with_buffer(512.0) };
     let adjust_clip = if is_rails && !cities.is_empty() { rail_adjust_clip(cities) } else { touch_clip };
     let [lo, hi] = frame.normalized(touch_clip);
     let mut cands = Vec::new();
     grid.collect_sorted(lo, hi, &mut cands);
+    let tile = MacroLineTile { frame: &frame, cities, is_rails, adjust_clip };
     let mut scratch = Vec::with_capacity(256);
     let mut through_runs = Vec::new();
     for &idx in &cands {
@@ -300,6 +307,6 @@ pub fn compile_macro_line_layer_indexed(
         if !frame.touches(touch_clip, [line.min_nx, line.min_ny], [line.max_nx, line.max_ny]) {
             continue;
         }
-        compile_one_macro_line(line, &frame, cities, is_rails, adjust_clip, sink, &mut scratch, &mut through_runs);
+        compile_one_macro_line(line, tile, sink, &mut scratch, &mut through_runs);
     }
 }

@@ -143,7 +143,7 @@ impl RiverBuild {
         let Some(outer) = self.clipped_ring(&poly.outer_ring[..]) else { return };
         let (mut min_x, mut min_y, mut max_x, mut max_y) =
             (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for pair in outer.chunks_exact(2) {
+        for pair in outer.as_chunks::<2>().0 {
             min_x = min_x.min(pair[0]); min_y = min_y.min(pair[1]);
             max_x = max_x.max(pair[0]); max_y = max_y.max(pair[1]);
         }
@@ -176,11 +176,11 @@ pub fn build_city_local_river_guard(
         min_x: f64::INFINITY, min_y: f64::INFINITY, max_x: f64::NEG_INFINITY, max_y: f64::NEG_INFINITY,
     };
     for river in &state.rivers {
-        let touches = river.coordinates[..].chunks_exact(2).any(|c| {
+        let touches = river.coordinates[..].as_chunks::<2>().0.iter().any(|c| {
             let (x, y) = (f64::from(c[0]), f64::from(c[1]));
             x >= min_lon_q && x <= max_lon_q && y >= min_lat_q && y <= max_lat_q
         }) || river.water_polygons.as_deref().unwrap_or(&[]).iter().any(|p| {
-            p.outer_ring[..].chunks_exact(2).any(|c| {
+            p.outer_ring[..].as_chunks::<2>().0.iter().any(|c| {
                 let (x, y) = (f64::from(c[0]), f64::from(c[1]));
                 x >= min_lon_q && x <= max_lon_q && y >= min_lat_q && y <= max_lat_q
             })

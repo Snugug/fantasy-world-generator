@@ -149,8 +149,7 @@ fn chord_tunnel_spans(rail_routes: &[&Route], a: &Leg, b: &Leg, ka: usize, kb: u
 }
 
 /// The full chord `Route` from the far end of `a`, round `curve_ll`, to the far end of `b`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_chord_route(rail_routes: &[&Route], station: u32, a: &Leg, b: &Leg, ka: usize, kb: usize, curve_ll: &[[f64; 2]], next_id: u32) -> Route {
+pub(super) fn build_chord_route(rail_routes: &[&Route], station: u32, (a, ka): (&Leg, usize), (b, kb): (&Leg, usize), curve_ll: &[[f64; 2]], next_id: u32) -> Route {
     let pts: Vec<[f64; 2]> = a.ll[ka..].iter().rev().chain(curve_ll).chain(&b.ll[kb..]).copied().collect();
     let coords: Vec<f32> = pts.iter().flat_map(|&[lon, lat]| [lon as f32, lat as f32]).collect();
     let tunnel_spans = chord_tunnel_spans(rail_routes, a, b, ka, kb, curve_ll.len());

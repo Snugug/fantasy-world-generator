@@ -117,15 +117,10 @@ impl<'a> SiteScan<'a> {
         extract_local_rivers_and_polys_at(
             self.state,
             water_idx,
-            self.site.lon,
-            self.site.lat,
-            m_per_deg_lon,
-            m_per_deg_lat,
+            [self.site.lon, self.site.lat],
+            [m_per_deg_lon, m_per_deg_lat],
             self.scan_r + 180.0,
-            self.min_scan_lon,
-            self.max_scan_lon,
-            self.min_scan_lat,
-            self.max_scan_lat,
+            [self.min_scan_lon, self.max_scan_lon, self.min_scan_lat, self.max_scan_lat],
         )
     }
 

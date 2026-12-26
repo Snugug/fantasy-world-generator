@@ -141,7 +141,7 @@ pub(super) fn render_pixel(f: &TileFrame<'_>, w: &mut BandWalk<'_>, lon: f64, la
         ground_elevation(f, &mut w.cand, &w.volcanoes, near, q_lon, q_lat)
     } else {
         let (c, t) = (f.cache, &w.tri);
-        surface_elevation_in_triangle(&c.pts, &c.elev, &c.grad_lon, &c.grad_lat, t.a as u32, t.b as u32, t.c as u32, hwa, hwb, hwc, lon, lat)
+        surface_elevation_in_triangle(&c.pts, &c.elev, &c.grad_lon, &c.grad_lat, [t.a as u32, t.b as u32, t.c as u32], [hwa, hwb, hwc], [lon, lat])
     };
     let (cwa, cwb, cwc) = (hwa.max(0.0), hwb.max(0.0), hwc.max(0.0));
     let inv_w = 1.0 / (cwa + cwb + cwc).max(1e-12);

@@ -85,8 +85,7 @@ pub fn is_style_biomically_plausible(
                 || biome == Biome::MediterraneanScrub
                 || biome == Biome::TemperateRainforest)
                 && elev < 900.0
-                && temp >= 2.0
-                && temp <= 24.0
+                && (2.0..=24.0).contains(&temp)
         }
         S::NagaAmphibious => hood.ocean_neighbors > 0 || hood.lake_neighbors > 0 || biome == Biome::Wetland || flux >= 8.0,
         S::Polynesian => hood.ocean_neighbors > 0 && temp >= 10.0,

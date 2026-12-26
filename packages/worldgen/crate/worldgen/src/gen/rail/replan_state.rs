@@ -6,6 +6,7 @@ use super::generate_args::GenerateRailArgs;
 use super::lay_layers::LaidGround;
 use super::plan::{plan_engineered_rail_routes, RailReports};
 use super::plan_args::RailPlanArgs;
+use super::plan_bans::BanSets;
 use super::plan_memo::{PairProfiles, RailPlanMemo};
 use super::report::BarredLine;
 use super::rules::{SpurStep, DENSITY_KM, DENSITY_LIMIT, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
@@ -50,6 +51,8 @@ pub struct ReplanState<'a> {
     pub run_on_first: BTreeSet<(u32, u32)>,
     /// Ends `(a, b)` (a < b) of main or bulk lines not laid again.
     pub crowding_lines: FxHashSet<(u32, u32)>,
+    /// What the last plan left the next to carry on from.
+    pub resume: super::plan_resume::PlanResume<'a>,
     /// The spurs the last plan dropped.
     pub spur_steps: Vec<SpurStep>,
     pub memo: RailPlanMemo<'a>,
@@ -117,8 +120,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
     let land_of = compute_dry_land_components(state);
     let exporters = bulk_exporter_ids(state, &land_of);
     let borders = bordering_by_land(state, &land_of);
-    let mut memo = RailPlanMemo::default();
-    memo.services_on_ask = Some(true);
+    let memo = RailPlanMemo { services_on_ask: Some(true), ..Default::default() };
     let by_id: FxHashMap<u32, &'a Settlement> = args.ordered_settlements.iter().map(|&x| (x.id, x)).collect();
     let capital_of: FxHashMap<u32, &'a Settlement> = state
         .settlements
@@ -153,6 +155,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
         late_banned: FxHashSet::default(),
         run_on_first: BTreeSet::new(),
         crowding_lines: FxHashSet::default(),
+        resume: Default::default(),
         spur_steps: Vec::new(),
         memo,
         laid_ground: LaidGround::default(),
@@ -216,8 +219,13 @@ impl ReplanState<'_> {
 }
 
 impl<'a> Replan<'a> {
-    /// One plan with what is barred so far.
+    /// One plan with what is barred so far. Where nothing a plan reads has changed since the last
+    /// plan, that plan stands: its routes, dropped spurs and reports are what this one would make.
     pub fn plan(&mut self) -> Vec<Route> {
+        let st = &self.state;
+        if st.resume.same_again(&st.barred, &st.exempt, &BanSets::of_state(st)) {
+            return std::mem::take(&mut self.out);
+        }
         self.state.spur_steps = Vec::new();
         let args = self.plan_args();
         let (emitted, args) = plan_engineered_rail_routes(args, &mut self.reports);
@@ -247,6 +255,8 @@ impl<'a> Replan<'a> {
             late_banned: take(&mut st.late_banned),
             run_on_first: take(&mut st.run_on_first),
             crowding_lines: take(&mut st.crowding_lines),
+            asked: Default::default(),
+            resume: take(&mut st.resume),
             memo: take(&mut st.memo),
             ground: a.ground,
             laid_ground: take(&mut st.laid_ground),
@@ -265,6 +275,7 @@ impl<'a> Replan<'a> {
         st.late_banned = args.late_banned;
         st.run_on_first = args.run_on_first;
         st.crowding_lines = args.crowding_lines;
+        st.resume = args.resume;
         st.memo = args.memo;
         st.laid_ground = args.laid_ground;
     }

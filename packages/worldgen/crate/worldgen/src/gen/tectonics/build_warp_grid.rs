@@ -163,7 +163,7 @@ pub fn generate_plate_name(rng: &mut Prng, crust_kind: TectonicCrustKind, used: 
         let a = *rng.pick(PLATE_PREFIXES);
         let b = *rng.pick(PLATE_SUFFIXES);
         let base = format!("{a}{b}");
-        let label = if crust_kind == TectonicCrustKind::Oceanic && rng.next() < 0.35 {
+        let label = if crust_kind == TectonicCrustKind::Oceanic && rng.next_unit() < 0.35 {
             format!("{base} Basin Plate")
         } else {
             format!("{base} Plate")
@@ -185,28 +185,28 @@ pub fn generate_initial_volcano_name(rng: &mut Prng, kind: VolcanoKind, used: &m
         let core = format!("{a}{b}");
         let label = match kind {
             VolcanoKind::Caldera => {
-                if rng.next() < 0.65 {
+                if rng.next_unit() < 0.65 {
                     format!("{core} Caldera")
                 } else {
                     format!("{core} Crater")
                 }
             }
             VolcanoKind::RiftFissure => {
-                if rng.next() < 0.6 {
+                if rng.next_unit() < 0.6 {
                     format!("{core} Fissure")
                 } else {
                     format!("{core} Rift")
                 }
             }
             VolcanoKind::Shield => {
-                if rng.next() < 0.65 {
+                if rng.next_unit() < 0.65 {
                     format!("Mount {core}")
                 } else {
                     format!("{core} Dome")
                 }
             }
             _ => {
-                if rng.next() < 0.72 {
+                if rng.next_unit() < 0.72 {
                     format!("Mount {core}")
                 } else {
                     format!("{core} Peak")

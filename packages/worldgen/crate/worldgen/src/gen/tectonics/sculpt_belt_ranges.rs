@@ -1,5 +1,6 @@
 //! Sculpt belt ranges (`TectonicTopologySculptBeltRanges`, `tectonic_topology_sculpt_belt_ranges`) for tectonics.
 
+use super::sculpt_tectonic_ridge::VolcanoMarks;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
 use crate::core::MeshGraph;
@@ -99,18 +100,16 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     }
 
     /// `sculptBeltRanges(beltMask, peakRange, maxRanges, minSpan, volcSettingCode, saltOffset)`.
-    #[allow(clippy::too_many_arguments)]
     fn sculpt_belt_ranges(
         &mut self,
         belt_mask: &[u8],
         peak_range: [f64; 2],
         max_ranges: u32,
         min_span: f64,
-        volc_setting_code: u8,
+        volcanoes: VolcanoMarks<'_>,
         salt_offset: f64,
-        volc_score: &mut [f32],
-        volc_setting: &mut [u8],
     ) -> u32 {
+        let VolcanoMarks { setting_code: volc_setting_code, score: volc_score, setting: volc_setting } = volcanoes;
         let orog = self.regime.orogeny_scale;
         let mut clusters = belt_clusters(self.mesh, belt_mask);
 
@@ -134,15 +133,9 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             let spine = self.bent_spine(end_a, end_b, 0.14, comp, Some(belt_mask));
             if spine.len() >= 4 {
                 let peak = self.rng.range(peak_range[0], peak_range[1]) * orog;
-                self.sculpt_tectonic_ridge(
-                    &spine,
-                    peak,
-                    salt_offset + built as f64,
-                    true,
-                    volc_setting_code,
-                    volc_score,
-                    volc_setting,
-                );
+                self.sculpt_tectonic_ridge(&spine, peak, salt_offset + built as f64, true, VolcanoMarks {
+                    setting_code: volc_setting_code, score: volc_score, setting: volc_setting,
+                });
                 used_plates_for_call.insert(dom_plate);
                 built += 1;
             }
@@ -159,7 +152,7 @@ fn subduction_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8
     let mut sub_belt_mask = vec![0u8; n];
     for c in 0..n {
         let d = ctx.fields.sub_cont_field.dist[c] as f64;
-        if ctx.args.gen.h[c] as f64 >= 20.5 && d >= 0.038 && d <= 0.160 {
+        if ctx.args.gen.h[c] as f64 >= 20.5 && (0.038..=0.160).contains(&d) {
             let p = &ctx.plates[ctx.args.cells.plate_id[c] as usize - 1];
             let v_len = crate::math::len2(p.vx, p.vy);
             if v_len > 0.05 && is_cont {
@@ -222,7 +215,7 @@ fn sample_range_ends(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, land_cel
         let a = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
         let b = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
         let d = crate::math::len2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
-        if d >= 0.12 && d <= 0.44 && d > best_d {
+        if (0.12..=0.44).contains(&d) && d > best_d {
             best_a = a as i64;
             best_b = b as i64;
             best_d = d;
@@ -236,7 +229,7 @@ fn sample_range_ends(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, land_cel
 }
 
 /// 3) Ancient craton interior ranges: up to `target` of them, one per continental plate, tall
-/// when fewer than two `belt_ranges` were built.
+///    when fewer than two `belt_ranges` were built.
 fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, target: u32, belt_ranges: u32, volc_score: &mut [f32], volc_setting: &mut [u8]) {
     let orog = ctx.regime.orogeny_scale;
     let mut interior_built = 0;
@@ -256,15 +249,9 @@ fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, tar
             let spine = ctx.bent_spine(ba, bb, 0.26, &land_cells, None);
             let peak_rng: [f64; 2] = if belt_ranges < 2 { [46.0, 62.0] } else { [26.0, 38.0] };
             let peak = ctx.rng.range(peak_rng[0], peak_rng[1]) * orog;
-            ctx.sculpt_tectonic_ridge(
-                &spine,
-                peak,
-                60.0 + interior_built as f64,
-                true,
-                0,
-                volc_score,
-                volc_setting,
-            );
+            ctx.sculpt_tectonic_ridge(&spine, peak, 60.0 + interior_built as f64, true, VolcanoMarks {
+                setting_code: 0, score: volc_score, setting: volc_setting,
+            });
             interior_built += 1;
         }
     }
@@ -279,25 +266,20 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     let mut volcano_candidate_setting = vec![0u8; n];
     let sub_belt_mask = subduction_belt_mask(ctx);
     let sub_ranges_built = ctx.sculpt_belt_ranges(
-        &sub_belt_mask,
-        if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
-        if tpl == T::Pangea { 1 } else { 4 },
-        0.09,
-        1,
+        &sub_belt_mask, if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
+        if tpl == T::Pangea { 1 } else { 4 }, 0.09,
+        VolcanoMarks {
+            setting_code: 1, score: &mut volcano_candidate_score, setting: &mut volcano_candidate_setting,
+        },
         10.0,
-        &mut volcano_candidate_score,
-        &mut volcano_candidate_setting,
     );
     let coll_belt_mask = collision_belt_mask(ctx);
     let coll_ranges_built = ctx.sculpt_belt_ranges(
-        &coll_belt_mask,
-        if tpl == T::Pangea { [52.0, 68.0] } else { [50.0, 66.0] },
-        3,
-        0.08,
-        0,
+        &coll_belt_mask, if tpl == T::Pangea { [52.0, 68.0] } else { [50.0, 66.0] }, 3, 0.08,
+        VolcanoMarks {
+            setting_code: 0, score: &mut volcano_candidate_score, setting: &mut volcano_candidate_setting,
+        },
         30.0,
-        &mut volcano_candidate_score,
-        &mut volcano_candidate_setting,
     );
     let belt_ranges = sub_ranges_built + coll_ranges_built;
     let target_interior_ranges = interior_range_target(tpl, belt_ranges, coll_ranges_built);

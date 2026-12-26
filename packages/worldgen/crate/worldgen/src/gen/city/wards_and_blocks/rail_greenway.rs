@@ -127,7 +127,7 @@ impl RibbonState<'_, '_, '_> {
                 let my = a[1] + uy * pos_along;
                 let near_station = on_station_footprint(ctx.station.as_ref(), mx, my, half_w + 16.0, false);
                 if !near_station {
-                    let side = if side_step % 2 == 0 { 1.0 } else { -1.0 };
+                    let side = if side_step.is_multiple_of(2) { 1.0 } else { -1.0 };
                     side_step += 1;
                     let edge_off = half_w - 6.5 + self.rng.range(-2.5, 2.5);
                     let tx = mx + nx * edge_off * side;

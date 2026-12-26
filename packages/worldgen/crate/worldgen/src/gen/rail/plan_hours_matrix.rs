@@ -76,7 +76,7 @@ pub(crate) fn compute_road_hours(n: usize, idx: &FxHashMap<u32, usize>, base_rou
         let v = speed_of(r);
         let end = |id: i32| if id >= 0 { idx.get(&(id as u32)).copied() } else { None };
         let (Some(a), Some(b)) = (end(r.from_settlement_id), end(r.to_settlement_id)) else { continue };
-        if !(v > 0.0) || a == b {
+        if v <= 0.0 || v.is_nan() || a == b {
             continue;
         }
         let hr = route_km_of(r, r_planet) / v;

@@ -1,6 +1,5 @@
 //! Architectural style specifications for subterranean, burrow, sylvan canopy, and xianxia traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

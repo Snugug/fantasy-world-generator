@@ -1,7 +1,7 @@
 //! Plate layout for the `continents` and `continent` regimes: two or three continental plates
 //! drifting apart, ringed by oceanic plates.
 
-use super::add_plate::{pair_key, RegimePlatesAddPlate};
+use super::add_plate::{pair_key, RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::regime_plate_layouts::hypot_or;
@@ -25,15 +25,12 @@ struct ContinentDrift {
 }
 
 /// `computeOceanicVelocity` of the `continents` branch.
-#[allow(clippy::too_many_arguments)]
 fn compute_oceanic_velocity(
     args: &mut BuildRegimePlatesArgs<'_>,
     cont_specs: &[ContSpec],
     min_sep: f64,
-    mean_cx: f64,
-    mean_cy: f64,
-    px: f64,
-    py: f64,
+    [mean_cx, mean_cy]: [f64; 2],
+    [px, py]: [f64; 2],
     edge_clear: f64,
     reach_mult: f64,
 ) -> [f64; 2] {
@@ -77,19 +74,19 @@ fn continent_centers(args: &mut BuildRegimePlatesArgs<'_>) -> Vec<[f64; 2]> {
     let portrait = sy > sx;
     let (long_span, short_span) = if portrait { (sy, sx) } else { (sx, sy) };
     let to_xy = |along: f64, across: f64| if portrait { [across, along] } else { [along, across] };
-    let target_cont = if args.rng.next() < 0.48 { 2 } else { 3 };
+    let target_cont = if args.rng.next_unit() < 0.48 { 2 } else { 3 };
     let mut cont_centers: Vec<[f64; 2]> = Vec::new();
     if target_cont == 2 {
         let rng = &mut *args.rng;
         let a1 = rng.range(0.28, 0.72);
-        let a2 = clamp(if rng.next() < 0.6 { 1.0 - a1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
+        let a2 = clamp(if rng.next_unit() < 0.6 { 1.0 - a1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
         let l1 = rng.range(0.19, 0.31) * long_span;
         let l2 = rng.range(0.69, 0.81) * long_span;
         cont_centers.push(to_xy(l1, a1 * short_span));
         cont_centers.push(to_xy(l2, a2 * short_span));
     } else {
         let rng = &mut *args.rng;
-        let tri_flip = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+        let tri_flip = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
         let l0 = rng.range(0.15, 0.24) * long_span;
         let a0 = (if tri_flip > 0.0 { rng.range(0.24, 0.44) } else { rng.range(0.56, 0.76) }) * short_span;
         let l1 = rng.range(0.43, 0.57) * long_span;
@@ -134,12 +131,12 @@ fn relax_ocean_points(ocean_pts: &mut [[f64; 2]], cont_centers: &[[f64; 2]], min
             let mut fx = 0.0;
             let mut fy = 0.0;
             let p = ocean_pts[i];
-            for j in 0..ocean_pts.len() {
+            for (j, other) in ocean_pts.iter().enumerate() {
                 if i == j {
                     continue;
                 }
-                let dx = p[0] - ocean_pts[j][0];
-                let dy = p[1] - ocean_pts[j][1];
+                let dx = p[0] - other[0];
+                let dy = p[1] - other[1];
                 let d = hypot_or(dx, dy, 1e-4);
                 if d < min_sep {
                     fx += (dx / d) * (min_sep - d) * 0.35;
@@ -183,7 +180,10 @@ fn add_continental_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
         let tier = if i == 0 { ContinentTier::Primary } else { ContinentTier::Secondary };
         let weight = args.rng.range(1.12, 1.26);
         let hemi = if dx >= 0.0 { 1 } else { -1 };
-        let p = ap.add_plate(args, cc[0], cc[1], Continental, vx, vy, weight, 0.13, tier, hemi);
+        let p = ap.add_plate(args, PlateSpec {
+            cx: cc[0], cy: cc[1], crust_kind: Continental, vx, vy, weight, sub_seed_spread: 0.13, tier,
+            hemisphere: hemi,
+        });
         cont_plates.push(p);
         cont_specs.push(ContSpec { x: cc[0], y: cc[1], vx, vy });
     }
@@ -205,10 +205,13 @@ fn add_oceanic_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlate
         let u = pt[0] / sx;
         let v = pt[1] / sy;
         let edge_clear = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min);
-        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], *pt, edge_clear, 1.95);
         let w = args.rng.range(0.90, 1.06);
         let hemi = if pt[0] >= mean_cx { 1 } else { -1 };
-        ap.add_plate(args, pt[0], pt[1], Oceanic, vx, vy, w, 0.24, ContinentTier::None, hemi);
+        ap.add_plate(args, PlateSpec {
+            cx: pt[0], cy: pt[1], crust_kind: Oceanic, vx, vy, weight: w, sub_seed_spread: 0.24,
+            tier: ContinentTier::None, hemisphere: hemi,
+        });
     }
 }
 
@@ -222,9 +225,12 @@ fn add_rim_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAdd
     let a2 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, 1.14 * sy];
     let a3 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, -0.14 * sy];
     for [ax, ay] in [a0, a1, a2, a3] {
-        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, ax, ay, 0.0, 2.35);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], [ax, ay], 0.0, 2.35);
         let hemi = if ax >= mean_cx { 1 } else { -1 };
-        ap.add_plate(args, ax, ay, Oceanic, vx, vy, 0.78, 0.22, ContinentTier::None, hemi);
+        ap.add_plate(args, PlateSpec {
+            cx: ax, cy: ay, crust_kind: Oceanic, vx, vy, weight: 0.78, sub_seed_spread: 0.22,
+            tier: ContinentTier::None, hemisphere: hemi,
+        });
     }
 }
 

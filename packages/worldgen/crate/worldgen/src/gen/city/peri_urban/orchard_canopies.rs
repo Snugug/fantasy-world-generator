@@ -39,7 +39,7 @@ pub(super) fn nearest_on_seg(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f6
     let dy = by - ay;
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 1e-6 {
-        f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+        crate::math::clamp_nan_hi(((px - ax) * dx + (py - ay) * dy) / l2, 0.0, 1.0)
     } else {
         0.0
     };
@@ -176,7 +176,7 @@ impl PeriUrbanBelt<'_, '_> {
         if span_v < 5.0 {
             return;
         }
-        let row_step = f64::max(6.8, f64::min(9.2, span_v / 16.0));
+        let row_step = crate::math::clamp_nan_hi(span_v / 16.0, 6.8, 9.2);
         let mut v = min_v + row_step * 0.5;
         while v <= max_v - row_step * 0.35 {
             let (u_min, u_max) = row_span_at(&local_pts, v);
@@ -196,8 +196,8 @@ impl PeriUrbanBelt<'_, '_> {
         let cos_a = f64::cos(axis_rad);
         let sin_a = f64::sin(axis_rad);
         // Dense orderly fruit/olive/nut orchard grid filling 100% of the polygon evenly!
-        let step = f64::max(9.0, f64::min(13.5, (c_stats.area / 145.0).sqrt()));
-        let tree_r = f64::max(3.6, f64::min(5.1, step * 0.42));
+        let step = crate::math::clamp_nan_hi((c_stats.area / 145.0).sqrt(), 9.0, 13.5);
+        let tree_r = crate::math::clamp_nan_hi(step * 0.42, 3.6, 5.1);
         let mut min_u = f64::INFINITY;
         let mut max_u = f64::NEG_INFINITY;
         let mut min_v = f64::INFINITY;

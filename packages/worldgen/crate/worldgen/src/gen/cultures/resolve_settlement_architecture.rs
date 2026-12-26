@@ -144,7 +144,7 @@ impl ArchitectureLayers<'_> {
         {
             let ruler_share =
                 s.culture_shares.as_ref().and_then(|o| o.get(&rc.id).copied()).unwrap_or(0.0);
-            if ruler_share >= 0.08 && ruler_share <= 0.48 {
+            if (0.08..=0.48).contains(&ruler_share) {
                 return Some(SettlementArchitecture {
                     primary_style: rs,
                     substrate_style: Some(living_style),
@@ -170,7 +170,7 @@ impl ArchitectureLayers<'_> {
     fn syncretic_substrate(&self) -> Option<SettlementArchitecture> {
         let (sc, ss) = self.substrate?;
         let (sub_str, scale_band, living_style) = (self.sub_str, self.scale_band, self.living_style);
-        if sub_str >= 0.35 && sub_str < 0.5 && scale_band != SettlementScaleBand::Village && ss != living_style {
+        if (0.35..0.5).contains(&sub_str) && scale_band != SettlementScaleBand::Village && ss != living_style {
             return Some(self.layered(ss, sc.id, ArchitectureLayeringMode::Syncretic));
         }
         None

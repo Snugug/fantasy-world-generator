@@ -60,7 +60,7 @@ impl FrontierHeap {
 
 /// `k` seeds: one drawn at random, then each next the cell farthest from all seeds so far.
 fn spread_seeds(ctx: &mut LandmarkContext, comp: &[u32], k: usize) -> Vec<u32> {
-    let mut seeds = vec![comp[(ctx.rng.next() * comp.len() as f64).floor() as usize]];
+    let mut seeds = vec![comp[(ctx.rng.next_unit() * comp.len() as f64).floor() as usize]];
     while seeds.len() < k {
         let mut best: Option<(u32, f64)> = None;
         for &c in comp {
@@ -176,7 +176,7 @@ pub(super) fn split_forest(ctx: &mut LandmarkContext, comp: &[u32]) -> Vec<Vec<u
     }
     let k = f64::max(2.0, (comp.len() as f64 / ctx.target_forest_cells as f64).round()) as usize;
     let seeds = spread_seeds(ctx, comp, k);
-    let weights: Vec<f64> = seeds.iter().map(|_| 0.72 + ctx.rng.next() * 0.65).collect();
+    let weights: Vec<f64> = seeds.iter().map(|_| 0.72 + ctx.rng.next_unit() * 0.65).collect();
     let assigned = grow_from_seeds(ctx, comp, &local, &seeds, &weights);
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); seeds.len()];
     let mut tract_of: Vec<Option<usize>> = vec![None; local.len()];

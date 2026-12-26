@@ -1,6 +1,5 @@
 //! Architectural style specifications for Andean and Polynesian traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

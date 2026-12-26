@@ -30,9 +30,9 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
 
 /// 1 across the temperate range, falling away towards the frozen and the scorching.
 fn temperature_score(temp: f64) -> f64 {
-    if temp >= 2.0 && temp <= 28.0 {
+    if (2.0..=28.0).contains(&temp) {
         1.0
-    } else if temp >= -10.0 && temp < 2.0 {
+    } else if (-10.0..2.0).contains(&temp) {
         0.68 + ((temp + 10.0) / 12.0) * 0.32
     } else if temp > 28.0 && temp <= 30.0 {
         0.9 + ((30.0 - temp) / 2.0) * 0.1
@@ -48,7 +48,7 @@ fn temperature_score(temp: f64) -> f64 {
 fn water_score(precip: f64, flux: f64) -> f64 {
     let alluvial_mm = if flux > 1.0 { f64::min(600.0, flux.sqrt() * 70.0) } else { 0.0 };
     let effective_water_mm = precip + alluvial_mm;
-    if effective_water_mm >= 350.0 && effective_water_mm <= 1800.0 {
+    if (350.0..=1800.0).contains(&effective_water_mm) {
         0.95 + ((effective_water_mm - 350.0) / 1450.0) * 0.1
     } else if effective_water_mm < 350.0 {
         f64::max(0.08, (effective_water_mm / 350.0) * 0.95)

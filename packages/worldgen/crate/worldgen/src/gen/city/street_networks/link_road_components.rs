@@ -1,5 +1,6 @@
 //! Links isolated main-road components to the primary component via straight roads, verified bridges, or station throat bypasses.
 
+use super::street_line_emitter::LineLimits;
 use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use super::river_crossing_plan::{bridge_budget_for_scale, conflicts_with_any_bridge_or_rail, max_bridge_span_for};
 use crate::core::CityStreetTier;
@@ -23,9 +24,7 @@ struct BestBypass {
 
 /// The abutments, middle and perpendicular span of a strictly verified river crossing for a link, if there is one.
 fn verified_link_bridge(ctx: &CitySiteContext, bp: &BestPair, max_span: f64) -> Option<(Pt, Pt, Pt, f64)> {
-    let Some((p_a, p_b, perp_span)) = ctx.queries.resolve_verified_river_crossing(bp.a, bp.b, max_span) else {
-        return None;
-    };
+    let (p_a, p_b, perp_span) = ctx.queries.resolve_verified_river_crossing(bp.a, bp.b, max_span)?;
     let bdx = p_b[0] - p_a[0];
     let bdy = p_b[1] - p_a[1];
     let span = crate::math::len2(bdx, bdy);
@@ -75,7 +74,7 @@ impl StreetNetworkState {
         if l2 < 1e-4 {
             return;
         }
-        let u = f64::max(0.0, f64::min(1.0, ((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2));
+        let u = crate::math::clamp_nan_hi(((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2, 0.0, 1.0);
         let jx = m0[0] + u * sdx;
         let jy = m0[1] + u * sdy;
         let d = crate::math::len2(jx - ps[0], jy - ps[1]);
@@ -141,10 +140,14 @@ impl StreetNetworkState {
         if conflict.is_none() && self.emitted_bridges.len() < budget {
             self.emitted_bridges.push(EmittedBridge { pts: vec![b0, b1], width_m: bw, mid });
             if crate::math::len2(bp.a[0] - b0[0], bp.a[1] - b0[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             if crate::math::len2(bp.b[0] - b1[0], bp.b[1] - b1[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             return true;
         } else if let Some(ci) = conflict.filter(|&c| c < self.emitted_bridges.len()) {
@@ -158,10 +161,14 @@ impl StreetNetworkState {
                 (e1, e0)
             };
             if crate::math::len2(bp.a[0] - na[0], bp.a[1] - na[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, na], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, na], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             if crate::math::len2(bp.b[0] - nb[0], bp.b[1] - nb[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![nb, bp.b], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![nb, bp.b], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             return true;
         }
@@ -174,7 +181,9 @@ impl StreetNetworkState {
         let before = self.raw_lines.len();
         let before_br = self.emitted_bridges.len();
         // End cleanly at both receiving road centerlines
-        self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
+        self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: true,
+        });
         let linked_directly = if bp.crosses_riv {
             self.emitted_bridges.len() > before_br
         } else {
@@ -198,7 +207,7 @@ impl StreetNetworkState {
         if l2 < 1e-4 {
             return;
         }
-        let u = f64::max(0.0, f64::min(1.0, ((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2));
+        let u = crate::math::clamp_nan_hi(((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2, 0.0, 1.0);
         let jx = m0[0] + u * sdx;
         let jy = m0[1] + u * sdy;
         let d2 = crate::math::len2(jx - wp[0], jy - wp[1]);
@@ -258,7 +267,10 @@ impl StreetNetworkState {
         if let Some(bb) = best_bypass {
             let before = self.raw_lines.len();
             let before_br = self.emitted_bridges.len();
-            self.add_line(ctx, CityStreetTier::Arterial, vec![bb.a, bb.wp, bb.b], profile.arterial_width_m * 0.92, true, false, true);
+            self.add_line(
+                ctx, CityStreetTier::Arterial, vec![bb.a, bb.wp, bb.b], profile.arterial_width_m * 0.92,
+                LineLimits { check_dry: true, clip_to_city: false, allow_station: true },
+            );
             if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
                 return true;
             }

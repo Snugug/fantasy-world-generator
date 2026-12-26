@@ -16,7 +16,7 @@ impl SpurRouter<'_> {
         self.dist_arr[sc] = 0.0;
         self.parent_arr[sc] = -1;
         self.hops_arr[sc] = 0;
-        self.heap.push(start_cell as u32, 0.0);
+        self.heap.push(start_cell, 0.0);
 
         while let Some((u, d_u)) = self.heap.pop() {
             let u = u as usize;

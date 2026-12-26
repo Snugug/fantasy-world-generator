@@ -244,12 +244,15 @@ fn has_two_road_junctions(net: &LandNetwork, cells: &[usize]) -> bool {
 
 /// Fix round 2 (see the TS). Returns the number of runs given up.
 pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> u32 {
-    reroute_onto_existing_road_tracked(state, net, None, None).0
+    let mut users = build_edge_users(net);
+    reroute_onto_existing_road_tracked(state, net, &mut users, None, None).0
 }
 
+/// `users` must hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 fn reroute_onto_existing_road_tracked(
     state: &WorldState,
     net: &mut LandNetwork,
+    users: &mut EdgeUsers,
     mut prev_boxes: Option<&mut [([f64; 4], bool)]>,
     dirty: Option<[f64; 4]>,
 ) -> (u32, [f64; 4]) {
@@ -262,14 +265,13 @@ fn reroute_onto_existing_road_tracked(
     };
     let mut moved = 0u32;
     let mut round_dirty = EMPTY_BOX;
-    let mut users: EdgeUsers = build_edge_users(net);
     for li in links_by_id(net) {
         if let (Some(pb), Some(d)) = (prev_boxes.as_deref(), dirty) {
             if pb[li].1 && !boxes_overlap(pb[li].0, d) && !boxes_overlap(pb[li].0, round_dirty) {
                 continue;
             }
         }
-        let (m, tbox) = pass.reroute_link(net, &mut users, li);
+        let (m, tbox) = pass.reroute_link(net, users, li);
         moved += m;
         if m > 0 {
             round_dirty = union_box(round_dirty, tbox);
@@ -283,7 +285,12 @@ fn reroute_onto_existing_road_tracked(
 
 /// Bends lines through towns, gives up redundant stretches and moves links onto existing road, in
 /// turn, until none of them changes anything (at most 8 rounds).
-pub fn tidy_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) {
+///
+/// `users` must hold the links using each edge of `net` (see `build_edge_users`). Every pass moves
+/// links through `move_link` only, which keeps it equal to a fresh `build_edge_users(net)` as a
+/// map from edge to set of link ids, and the passes read it only as such sets (sizes, membership,
+/// lowest id), so one index serves all the rounds.
+pub fn tidy_roads(state: &WorldState, net: &mut LandNetwork, users: &mut EdgeUsers, river_threshold: f64) {
     let n_links = net.links.len();
     let mut bend_cache: Vec<([f64; 4], bool)> = vec![(EMPTY_BOX, false); n_links];
     let mut consol_cache: Vec<([f64; 4], bool)> = vec![(EMPTY_BOX, false); n_links];
@@ -293,12 +300,12 @@ pub fn tidy_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f6
     let mut since_reroute: Option<[f64; 4]> = None;
     for _round in 0..8 {
         let (bent, bend_dirty) =
-            bend_lines_through_towns_tracked(state, net, river_threshold, Some(&mut bend_cache), since_bend);
+            bend_lines_through_towns_tracked(state, net, river_threshold, users, Some(&mut bend_cache), since_bend);
         let consol_in = since_consol.map(|d| union_box(d, bend_dirty));
         let (removed, consol_dirty) =
-            consolidate_redundant_roads_tracked(state, net, river_threshold, Some(&mut consol_cache), consol_in);
+            consolidate_redundant_roads_tracked(state, net, river_threshold, users, Some(&mut consol_cache), consol_in);
         let reroute_in = since_reroute.map(|d| union_box(d, union_box(bend_dirty, consol_dirty)));
-        let (rerouted, round_dirty) = reroute_onto_existing_road_tracked(state, net, Some(&mut reroute_cache), reroute_in);
+        let (rerouted, round_dirty) = reroute_onto_existing_road_tracked(state, net, users, Some(&mut reroute_cache), reroute_in);
         since_bend = Some(union_box(consol_dirty, round_dirty));
         since_consol = Some(round_dirty);
         since_reroute = Some(round_dirty);

@@ -4,19 +4,20 @@ import {
   computeTerritoryGeographySummaries,
   decodeWorldFromJsb,
   extractNaturalLandmarks,
+  type GlyphAtlasMetrics,
   generateWorld,
   generateWorldAsync,
   getCachedWorldJsbBytes,
   getWorldJsbBytes,
   hasResidentWorldHandle,
   hydrateDeferredWorldGeometry,
+  prewarmDefaultGlyphs,
   recomputeWorldClimate,
   releaseWorld,
   rescaleWorldState,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/worldgen';
 import worldVersion from 'virtual:world-cache-version';
-import { prewarmDefaultSdfGlyphs, type SdfGlyphAtlas } from '../../lib/renderer/sdf-glyph-atlas.js';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../protocol.js';
 import { saveCachedWorld } from '../world-cache.js';
 import { WorldStages } from '../world-stages.js';
@@ -36,11 +37,6 @@ export const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
 
 const cityGeometryState: { now: WorldState | null } = { now: null };
 const pendingSave: { now: ReturnType<typeof setTimeout> | undefined } = { now: undefined };
-
-const naturalLandmarksCache = new WeakMap<
-  WorldState,
-  { extracted: ReturnType<typeof extractNaturalLandmarks>; extraChars: string }
->();
 
 const versionNow: Promise<string> = import.meta.env.DEV
   ? fetch('/__world-cache-version', { cache: 'no-store' })
@@ -91,7 +87,8 @@ function generateWithProgressAsync(
   const starts = new Map<LoadStage, number>();
   return generateWorldAsync(options, {
     deferHeavyGeometry: true,
-    onIdleWhilePoolBoots: prewarmDefaultSdfGlyphs,
+    warmRenderer: true,
+    onIdleWhilePoolBoots: prewarmDefaultGlyphs,
     onProgress: (e) => {
       const now = performance.now();
       if (e.phase === 'start') starts.set(e.stage, now);
@@ -126,16 +123,6 @@ export const stages = new WorldStages({
   restore: (bytes) => decodeWorldFromJsb(bytes),
 });
 
-export function getNaturalLandmarksBundle(state: WorldState) {
-  const cached = naturalLandmarksCache.get(state);
-  if (cached) return cached;
-  const extracted = extractNaturalLandmarks(state);
-  const extraChars = extracted.naturalLandmarks.map((lm) => lm.name).join('');
-  const entry = { extracted, extraChars };
-  naturalLandmarksCache.set(state, entry);
-  return entry;
-}
-
 export function resolveSettlementGeometry(
   state: WorldState,
   settlement: Settlement,
@@ -161,14 +148,14 @@ export function resolveSettlementGeometry(
   return synthesized;
 }
 
-export function installActiveWorld(state: WorldState, glyphAtlas: SdfGlyphAtlas): void {
+export function installActiveWorld(state: WorldState): void {
   const prev = currentState.now;
   worldGeneration.now++;
   editRevision.now = 0;
   currentState.now = state;
   cityGeometryState.now = state;
   cityGeometryCache.clear();
-  attachWorldToRenderer(state, glyphAtlas);
+  attachWorldToRenderer(state);
   if (prev && prev !== state) {
     releaseWorld(prev);
   }
@@ -178,11 +165,11 @@ export function postGenerated(
   requestId: number,
   mode: WorkerGenerationMode,
   state: WorldState,
-  glyphAtlas: SdfGlyphAtlas,
+  glyphAtlas: GlyphAtlasMetrics,
 ): void {
   const polityGeo = computePolityGeoSummaries(state);
   const { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds } =
-    getNaturalLandmarksBundle(state).extracted;
+    extractNaturalLandmarks(state);
   const response: WorkerResponse = {
     type: 'generated',
     requestId,

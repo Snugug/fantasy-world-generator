@@ -88,8 +88,8 @@ impl<'r> WetRun<'r> {
         let same_bank = self.w.bank_side(&mid_hit, self.entry_dry()) * self.w.bank_side(&mid_hit, self.exit_dry()) > 0.0;
         let align = compute_wet_run_alignment(self.pts, self.hits, self.start, self.end, self.w.m_per_deg);
         if !follows_river(self.len_m, self.max_w, align, same_bank) {
-            for k in self.start..=self.end {
-                out.push(self.pts[k], false);
+            for &pt in &self.pts[self.start..=self.end] {
+                out.push(pt, false);
             }
             return;
         }
@@ -130,7 +130,7 @@ impl<'r> WetRun<'r> {
         let mut out = Vec::new();
         for k in ks {
             let h = self.hit(k);
-            if let Some(m) = deflect_out_of_water(self.w.state, self.w.rivers, self.pts[k], h.axis_pt, h.tangent, h.width_m, last, self.w.m_per_deg, false) {
+            if let Some(m) = deflect_out_of_water(self.w.state, self.w.rivers, self.pts[k], &h, last, self.w.m_per_deg, false) {
                 out.push(m);
                 last = m;
             }
@@ -147,7 +147,7 @@ impl<'r> WetRun<'r> {
         for pk in (rs..=self.end).rev() {
             let ph = self.hit(pk);
             let app = bank.get(pk - rs).copied().or_else(|| bank.last().copied()).unwrap_or(entry_dry);
-            let Some((b0, b1, sp)) = snap_perpendicular_crossing(self.w.state, self.w.rivers, app, self.pts[pk], exit_dry, ph.tangent, ph.width_m, self.w.m_per_deg) else {
+            let Some((b0, b1, sp)) = snap_perpendicular_crossing(self.w.state, self.w.rivers, [app, self.pts[pk], exit_dry], ph.tangent, ph.width_m, self.w.m_per_deg) else {
                 continue;
             };
             let app_prev = if pk > rs { bank.get(pk - rs - 1).copied().unwrap_or(entry_dry) } else { entry_dry };

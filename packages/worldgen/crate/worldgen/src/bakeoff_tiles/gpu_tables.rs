@@ -7,7 +7,9 @@ use super::line_extrude::LineSink;
 use super::macro_lines::{compile_macro_line_layer_indexed, resolve_active_cities, ActiveCityFootprint};
 use super::static_extract::{
     extract_river_lines_indexed, extract_river_polygons_indexed, extract_static_lines_indexed, extract_static_polygons,
+    StaticLineSinks,
 };
+use crate::tile_clip::TileFrame;
 use super::symbols::compile_symbol_layers;
 use super::types::{GlyphMetricsTable, RawMesh, SliceLayerId, LINE_LAYER_COUNT, SLICE_LAYER_COUNT};
 use crate::core::VolcanoKind;
@@ -273,18 +275,19 @@ pub fn compile_clipped_segments(
         z,
         x,
         y,
-        &mut LineSink::GpuSegments(s_coasts),
-        &mut LineSink::GpuSegments(s_borders),
-        &mut LineSink::GpuSegments(s_frame),
+        StaticLineSinks {
+            coast: &mut LineSink::GpuSegments(s_coasts),
+            border: &mut LineSink::GpuSegments(s_borders),
+            frame: &mut LineSink::GpuSegments(s_frame),
+        },
     );
+    let frame = TileFrame::new(z, x, y);
     compile_macro_line_layer_indexed(
         &cache.routes,
         &cache.grids.routes,
         &active_cities,
         false,
-        z,
-        x,
-        y,
+        frame,
         &mut LineSink::GpuSegments(s_routes),
     );
     compile_macro_line_layer_indexed(
@@ -292,9 +295,7 @@ pub fn compile_clipped_segments(
         &cache.grids.rails,
         &active_cities,
         true,
-        z,
-        x,
-        y,
+        frame,
         &mut LineSink::GpuSegments(s_rails),
     );
 

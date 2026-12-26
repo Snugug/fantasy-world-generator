@@ -1,5 +1,6 @@
 //! The amphibious canal-ring streets.
 
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
@@ -18,8 +19,8 @@ impl StreetNetworkState {
         let outer_fracs: &[f64] = if is_village { &[0.56] } else { &[0.42, 0.58, 0.74] };
         let mut ring_radii: Vec<f64> = vec![inner_ring_r];
         ring_radii.extend(outer_fracs.iter().map(|f| base_radius_m * f));
-        for r in 1..ring_radii.len() {
-            self.add_arc_ring(ctx, ring_radii[r], 30.0, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
+        for &ring_r in ring_radii.iter().skip(1) {
+            self.add_arc_ring(ctx, ring_r, 30.0, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
         }
         let mut spoke_angles: Vec<f64> = self.real_gate_angles.clone();
         let target_spokes: usize = if is_village { 6 } else { 8 };
@@ -32,12 +33,14 @@ impl StreetNetworkState {
                 spoke_angles.push(cand);
                 let (tier, w) =
                     if i % 2 == 0 { (CityStreetTier::Causeway, profile.arterial_width_m) } else { (CityStreetTier::Secondary, profile.secondary_width_m) };
-                self.add_spoke(ctx, cand, inner_ring_r, outer_ring_r, tier, w, 0.0, true);
+                self.add_spoke(
+                    ctx, Spoke { angle: cand, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 }, tier, w,
+                    true,
+                );
             }
             i += 1;
         }
-        for k in 0..self.transit_hub_angles.len() {
-            let ha = self.transit_hub_angles[k];
+        for &ha in &self.transit_hub_angles {
             if !spoke_angles.iter().any(|&a| angular_dist(a, ha) < 0.25) {
                 spoke_angles.push(ha);
             }
@@ -54,7 +57,11 @@ impl StreetNetworkState {
                     gap += PI * 2.0;
                 }
                 if gap > 0.42 {
-                    self.add_spoke(ctx, a0 + gap * 0.5, alley_start_r, alley_end_r, CityStreetTier::Alley, profile.alley_width_m, 0.0, true);
+                    self.add_spoke(
+                        ctx,
+                        Spoke { angle: a0 + gap * 0.5, r_start: alley_start_r, r_end: alley_end_r, curve_amt: 0.0 },
+                        CityStreetTier::Alley, profile.alley_width_m, true,
+                    );
                 }
             }
         }

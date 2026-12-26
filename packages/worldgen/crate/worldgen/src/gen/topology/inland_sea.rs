@@ -58,7 +58,7 @@ pub fn template_script_inland_sea(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] 
     // 5. Carve one crooked, bent FBM-warped natural strait + irregular island chains
     gen.carve_crooked_mediterranean_strait();
     let cell_scale = f64::max(4.0, (6.0 * (meta.params.target_cell_count as f64 / 3200.0).sqrt()).round());
-    let island_count = f64::min(9.0, f64::max(5.0, cell_scale));
+    let island_count = crate::math::clamp_nan_lo(cell_scale, 5.0, 9.0);
     let mut island_sites: Vec<[f64; 2]> = Vec::with_capacity(5);
     for (bx, by) in [(0.33, 0.48), (0.43, 0.44), (0.54, 0.42), (0.66, 0.40), (0.77, 0.43)] {
         let x = bx + gen.rng.range(-0.02, 0.02);

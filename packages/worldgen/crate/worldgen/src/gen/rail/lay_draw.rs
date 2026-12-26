@@ -2,6 +2,7 @@
 //! radius, kept inside the two cells either side of the bend, clear of tunnel portals, and no
 //! higher or steeper on the ground than the corner it replaces.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use crate::core::geo::haversine_meters;
@@ -164,7 +165,7 @@ impl Draw<'_> {
     fn bend_curve(&mut self, i: usize) -> Option<Curve> {
         let (ch, next) = (&self.line.chords[i], &self.line.chords[i + 1]);
         let theta = turn_at(&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
-        if !(theta > (0.5 * PI) / 180.0) {
+        if theta.partial_cmp(&((0.5 * PI) / 180.0)) != Some(Ordering::Greater) {
             return None;
         }
         let half = theta / 2.0;
@@ -215,7 +216,7 @@ impl Draw<'_> {
         buf.push(lerp(a.ll(), b.ll(), cand.fa));
         buf.extend_from_slice(&cand.pts);
         buf.push(lerp(b.ll(), c.ll(), cand.fb));
-        let fits = !(tightest_radius(self.state.meta.planet_radius_meters, &buf) < MIN_RADIUS_METERS) && self.keeps_to_corner(b.ll(), &buf);
+        let fits = tightest_radius(self.state.meta.planet_radius_meters, &buf).partial_cmp(&MIN_RADIUS_METERS) != Some(Ordering::Less) && self.keeps_to_corner(b.ll(), &buf);
         self.curve_buf = buf;
         fits
     }
@@ -261,7 +262,7 @@ impl Draw<'_> {
         }
         let f0 = f64::max(start_frac, ch.tunnel_from);
         let f1 = f64::min(end_frac, ch.tunnel_to);
-        if !(f1 > f0) {
+        if f1.partial_cmp(&f0) != Some(Ordering::Greater) {
             return;
         }
         let (a, b) = (self.line.pts[i].ll(), self.line.pts[i + 1].ll());

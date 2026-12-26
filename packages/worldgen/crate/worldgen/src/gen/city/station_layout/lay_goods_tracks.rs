@@ -3,7 +3,7 @@
 use super::exchange_choice::ExchangeChoice;
 use super::lay_yard::{YardFrame, YardOpts};
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{diverge_pts, StationEnd, StationTrack, StationTrackRole};
+use super::layout_types::{diverge_pts, StationEnd, StationTrack, StationTrackRole};
 use super::yard_choice::YardChoice;
 use crate::gen::city::geom_helpers::Pt;
 
@@ -50,7 +50,7 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
         let depot_from = self.tracks_out.len() as i64;
         let depot_yard_len = self.goods_sizes.depot_yard_len;
         self.lay_yard(
-            YardFrame::Depot { j: depot.J, hd: depot.hd, n: depot.n },
+            YardFrame::Depot { j: depot.j, hd: depot.hd, n: depot.n },
             depot.hs_len,
             YardOpts { sidings, len_m: depot_yard_len, handling: true },
         );

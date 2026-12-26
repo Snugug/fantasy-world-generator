@@ -28,7 +28,7 @@ impl CellSpatialGrid {
         let n = mesh.cell_count as usize;
         let span = |v: &[f32]| v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| (lo.min(x as f64), hi.max(x as f64)));
         let ((min_lon, max_lon), (min_lat, max_lat)) = (span(&mesh.cell_lon[..n]), span(&mesh.cell_lat[..n]));
-        let side = f64::max(16.0, f64::min(512.0, (f64::max(1.0, n as f64) * 2.0).sqrt().ceil())) as i64;
+        let side = (f64::max(1.0, n as f64) * 2.0).sqrt().ceil().clamp(16.0, 512.0) as i64;
         let mut grid = CellSpatialGrid {
             min_lon,
             min_lat,

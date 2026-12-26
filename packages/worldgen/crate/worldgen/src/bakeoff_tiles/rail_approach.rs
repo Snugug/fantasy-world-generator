@@ -31,17 +31,24 @@ fn closest_on_polyline(run: &[[f64; 2]], px: f64, py: f64) -> (usize, [f64; 2], 
     (best_seg, best_pt, best_d2)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A solved approach in the city's space: its points, the hub point beyond it, whether it reaches
+/// the throat, and what is drawn between throat and hub.
+#[derive(Clone, Copy)]
+struct ApproachIntoHub<'p> {
+    app_pts: &'p [[f64; 2]],
+    hub_pt: [f64; 2],
+    reaches_throat: bool,
+    between: ThroatBetween,
+}
+
 fn build_spliced(
     start_is_station: bool,
     prefix: &[[f64; 2]],
     suffix: &[[f64; 2]],
-    app_pts: &[[f64; 2]],
-    hub_pt: [f64; 2],
-    reaches_throat: bool,
-    between: ThroatBetween,
+    into_hub: ApproachIntoHub<'_>,
     through: &mut Vec<Vec<[f64; 2]>>,
 ) -> Vec<[f64; 2]> {
+    let ApproachIntoHub { app_pts, hub_pt, reaches_throat, between } = into_hub;
     let mut out = Vec::with_capacity(prefix.len() + app_pts.len() + suffix.len());
     if start_is_station {
         if reaches_throat && between == ThroatBetween::Keep {
@@ -63,21 +70,26 @@ fn build_spliced(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where an approach leaves the open line and where it ends at the station, with the tolerance a run
+/// must come within.
+#[derive(Clone, Copy)]
+struct SpliceTarget {
+    splice_pt: [f64; 2],
+    end_pt: [f64; 2],
+    tol: f64,
+}
+
 fn approach_for_run_short_of_splice(
     run: &[[f64; 2]],
     approach: &CityRailApproach,
     city: &CityHubAdjustCtx,
-    splice_pt: [f64; 2],
-    end_pt: [f64; 2],
-    hub_pt: [f64; 2],
-    app_pts: &[[f64; 2]],
-    reaches_throat: bool,
-    tol: f64,
-    between: ThroatBetween,
+    target: SpliceTarget,
+    into_hub: ApproachIntoHub<'_>,
     is_service: bool,
     through: &mut Vec<Vec<[f64; 2]>>,
 ) -> Option<Vec<[f64; 2]>> {
+    let SpliceTarget { splice_pt, end_pt, tol } = target;
+    let ApproachIntoHub { app_pts, hub_pt, reaches_throat, between } = into_hub;
     if !is_service {
         let sp_dist = len2(splice_pt[0] - city.origin_x, splice_pt[1] - city.origin_y);
         let d0 = len2(run[0][0] - city.origin_x, run[0][1] - city.origin_y);
@@ -151,7 +163,8 @@ pub fn apply_solved_approach(
     let (sp_seg, sp_pt, sp_d2) = closest_on_polyline(run, splice_pt[0], splice_pt[1]);
     if sp_d2 > tol_sq {
         return approach_for_run_short_of_splice(
-            run, approach, city, splice_pt, end_pt, hub_pt, &app_pts, !is_branch, tol, between, is_service, through,
+            run, approach, city, SpliceTarget { splice_pt, end_pt, tol },
+            ApproachIntoHub { app_pts: &app_pts, hub_pt, reaches_throat: !is_branch, between }, is_service, through,
         );
     }
     let mut prefix = Vec::with_capacity(sp_seg + 2);
@@ -169,5 +182,8 @@ pub fn apply_solved_approach(
         let (a, b) = (run[sp_seg], run[sp_seg + 1]);
         (b[0] - a[0]) * (app_pts[1][0] - app_pts[0][0]) + (b[1] - a[1]) * (app_pts[1][1] - app_pts[0][1]) < 0.0
     };
-    Some(build_spliced(start_is_station, &prefix, &suffix, &app_pts, hub_pt, !is_branch, between, through))
+    Some(build_spliced(
+        start_is_station, &prefix, &suffix,
+        ApproachIntoHub { app_pts: &app_pts, hub_pt, reaches_throat: !is_branch, between }, through,
+    ))
 }

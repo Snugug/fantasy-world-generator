@@ -1,7 +1,8 @@
 //! Idiomatic WebGL2 Dynamic UBO Ring (`UboRing`): stages all per-draw 192-byte `TileDrawUniforms`
 //! aligned to `UNIFORM_BUFFER_OFFSET_ALIGNMENT`, uploads the entire frame in ONE `STREAM_DRAW`
 //! `bufferData` call (zero mid-frame `bufferSubData` stalls!), and binds slices via
-//! `bindBufferRange`.
+//! `bindBufferRange`. The `FrameBlock` buffer stays bound to its binding point for the life of
+//! the context and is uploaded only when its contents change.
 
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer};
 
@@ -27,7 +28,7 @@ pub struct UboRing {
     tile_ring_ubo: WebGlBuffer,
     slot_stride: usize,
     staging: Vec<u8>,
-    last_uploaded_bytes: u64,
+    uploaded_frame: Option<FrameUniforms>,
 }
 
 impl UboRing {
@@ -62,13 +63,8 @@ impl UboRing {
             tile_ring_ubo,
             slot_stride,
             staging: Vec::with_capacity(slot_stride * 256),
-            last_uploaded_bytes: init_cap as u64,
+            uploaded_frame: None,
         })
-    }
-
-    #[inline]
-    pub const fn slot_stride(&self) -> usize {
-        self.slot_stride
     }
 
     /// Resets CPU staging for a new frame (retaining heap capacity — zero allocations).
@@ -87,17 +83,19 @@ impl UboRing {
         offset as i32
     }
 
-    /// Uploads `FrameBlock` and the entire frame's `TileDrawBlock` ring in ONE `STREAM_DRAW`
-    /// call each (orphaning previous storage so the GPU never stalls on in-flight draws).
+    /// Uploads `FrameBlock` if it differs from the one on the GPU, and the entire frame's
+    /// `TileDrawBlock` ring, in ONE `STREAM_DRAW` call each (orphaning previous storage so the
+    /// GPU never stalls on in-flight draws).
     pub fn upload_frame_and_ring(&mut self, gl: &GL, frame: &FrameUniforms) {
-        gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.frame_ubo));
-        gl.buffer_data_with_u8_array(GL::UNIFORM_BUFFER, frame.as_bytes(), GL::STREAM_DRAW);
-        gl.bind_buffer_base(GL::UNIFORM_BUFFER, FRAME_UBO_BINDING, Some(&self.frame_ubo));
+        if self.uploaded_frame.as_ref().map(FrameUniforms::as_bytes) != Some(frame.as_bytes()) {
+            gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.frame_ubo));
+            gl.buffer_data_with_u8_array(GL::UNIFORM_BUFFER, frame.as_bytes(), GL::STREAM_DRAW);
+            self.uploaded_frame = Some(*frame);
+        }
 
         if !self.staging.is_empty() {
             gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.tile_ring_ubo));
             gl.buffer_data_with_u8_array(GL::UNIFORM_BUFFER, &self.staging, GL::STREAM_DRAW);
-            self.last_uploaded_bytes = self.staging.len() as u64;
         }
     }
 
@@ -111,11 +109,6 @@ impl UboRing {
             byte_offset,
             TILE_UBO_BYTES,
         );
-    }
-
-    #[inline]
-    pub fn gpu_bytes(&self) -> u64 {
-        FRAME_UBO_BYTES as u64 + self.last_uploaded_bytes
     }
 
     pub fn dispose(&self, gl: &GL) {

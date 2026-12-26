@@ -84,7 +84,7 @@ impl HarborWorks<'_, '_> {
                 _ => 105.0,
             }
         } else {
-            f64::min(26.0, f64::max(12.0, river_half_w * 0.55))
+            crate::math::clamp_nan_lo(river_half_w * 0.55, 12.0, 26.0)
         }
     }
 
@@ -170,9 +170,9 @@ fn emit_port(part: &mut WallsAndWaterState, ctx: &CitySiteContext, hw: &HarborWa
         push_quay_line(part, &hw.shore_arc, if is_ocean { 12.0 } else { 8.5 }, 8);
     }
     let quay_len = if is_ocean {
-        f64::min(440.0, f64::max(150.0, base_radius_m * 0.36))
+        crate::math::clamp_nan_lo(base_radius_m * 0.36, 150.0, 440.0)
     } else {
-        f64::min(160.0, f64::max(65.0, base_radius_m * 0.18))
+        crate::math::clamp_nan_lo(base_radius_m * 0.18, 65.0, 160.0)
     };
     let quay_w = if is_ocean { 22.0 } else { 11.0 };
     let works = HarborWorks { ctx, is_ocean, anchor_point: hw.anchor_point, tangent_angle_rad: hw.tangent_angle_rad, nx, ny, quay_len, quay_w };
@@ -191,9 +191,10 @@ pub(super) fn emit_harbor_works(part: &mut WallsAndWaterState, ctx: &CitySiteCon
         || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::Harbor || inst.kind == InstitutionKind::NavalYard);
     if let (Some(hw), true) = (ctx.harbor_waterfront.as_ref(), has_port_feature) {
         emit_port(part, ctx, hw);
-    } else if settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing)
-        && ctx.harbor_waterfront.is_some()
-    {
-        push_quay_line(part, &ctx.harbor_waterfront.as_ref().unwrap().shore_arc, 8.0, 11);
+    } else if let (true, Some(hw)) = (
+        settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing),
+        ctx.harbor_waterfront.as_ref(),
+    ) {
+        push_quay_line(part, &hw.shore_arc, 8.0, 11);
     }
 }

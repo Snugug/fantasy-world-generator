@@ -80,14 +80,14 @@ fn distinctive_footprint(profile: &CityStyleProfile, plot: Plot, height_class: u
     if arch == A::HiveHex {
         let r = f64::max(5.5, f64::min(w, d) * 0.52);
         let outer = regular_poly(6.0, r, angle_rad, cx, cy);
-        let hole = if rng.next() < profile.courtyard_prob { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
+        let hole = if rng.next_unit() < profile.courtyard_prob { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
         return Some(fg(outer, hole, K::HiveCell, height_class));
     }
     if arch == A::FloraPod {
         return Some(fg(teardrop_poly(w * 1.1, d * 0.9, angle_rad, cx, cy), None, K::FloraPod, height_class));
     }
     if arch == A::ClockworkGear {
-        let roll = rng.next();
+        let roll = rng.next_unit();
         if roll < 0.28 {
             return Some(fg(regular_poly(8.0, f64::min(w, d) * 0.5, angle_rad, cx, cy), None, K::ClockworkModule, 2));
         }
@@ -95,8 +95,8 @@ fn distinctive_footprint(profile: &CityStyleProfile, plot: Plot, height_class: u
     }
     if arch == A::CyclopeanMonolith {
         let outer =
-            if rng.next() < 0.35 { regular_poly(8.0, w * 0.52, angle_rad, cx, cy) } else { rect_poly(w, d, angle_rad, cx, cy) };
-        let hole = if rng.next() < 0.3 { Some(inset_poly(&outer, 0.4, Some([cx, cy]))) } else { None };
+            if rng.next_unit() < 0.35 { regular_poly(8.0, w * 0.52, angle_rad, cx, cy) } else { rect_poly(w, d, angle_rad, cx, cy) };
+        let hole = if rng.next_unit() < 0.3 { Some(inset_poly(&outer, 0.4, Some([cx, cy]))) } else { None };
         return Some(fg(outer, hole, K::Residential, 3));
     }
     if arch == A::LotusCourt {
@@ -112,10 +112,10 @@ fn distinctive_footprint(profile: &CityStyleProfile, plot: Plot, height_class: u
 fn lotus_court_footprint(plot: Plot, height_class: u8, rng: &mut Prng) -> FootprintGeometry {
     use CityBuildingKind as K;
     let Plot { cx, cy, w, d, angle_rad } = plot;
-    let roll = rng.next();
+    let roll = rng.next_unit();
     if roll < 0.38 {
         let outer = regular_poly(8.0, f64::max(w, d) * 0.52, angle_rad, cx, cy);
-        let hole = if rng.next() < 0.45 { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
+        let hole = if rng.next_unit() < 0.45 { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
         return fg(outer, hole, K::Dock, 2);
     }
     if roll < 0.72 {
@@ -128,10 +128,10 @@ fn lotus_court_footprint(plot: Plot, height_class: u8, rng: &mut Prng) -> Footpr
 fn terraced_roomblock_footprint(plot: Plot, height_class: u8, rng: &mut Prng) -> FootprintGeometry {
     use CityBuildingKind as K;
     let Plot { cx, cy, w, d, angle_rad } = plot;
-    if rng.next() < 0.14 {
+    if rng.next_unit() < 0.14 {
         return fg(regular_poly(10.0, f64::min(w, d) * 0.44, angle_rad, cx, cy), None, K::Shrine, 1);
     }
-    let ring = if rng.next() < 0.4 {
+    let ring = if rng.next_unit() < 0.4 {
         u_shape_poly(w, d, 0.32, 0.36, angle_rad, cx, cy)
     } else {
         l_shape_poly(w, d, 0.55, 0.55, angle_rad, cx, cy)
@@ -139,7 +139,6 @@ fn terraced_roomblock_footprint(plot: Plot, height_class: u8, rng: &mut Prng) ->
     fg(ring, None, K::Residential, height_class)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_footprint_geometry(
     profile: &CityStyleProfile,
     cx: f64,
@@ -153,9 +152,9 @@ pub fn build_footprint_geometry(
     use CityBuildingKind as K;
     let arch = profile.archetype;
     let mut kind = profile.building_kind;
-    let height_class: u8 = if rng.next() < 0.18 {
+    let height_class: u8 = if rng.next_unit() < 0.18 {
         3
-    } else if rng.next() < 0.55 {
+    } else if rng.next_unit() < 0.55 {
         2
     } else {
         1
@@ -166,7 +165,7 @@ pub fn build_footprint_geometry(
     }
 
     // Courtyard, burgage, longhouse, patio, compound styles
-    let roll = rng.next();
+    let roll = rng.next_unit();
     if roll < profile.courtyard_prob {
         let outer = rect_poly(w, d, angle_rad, cx, cy);
         let hole = inset_poly(&outer, 0.42, Some([cx, cy]));
@@ -178,9 +177,9 @@ pub fn build_footprint_geometry(
     if (arch == A::SiheyuanWard || arch == A::KanchaCompound) && roll < 0.88 {
         return fg(u_shape_poly(w, d, 0.28, 0.32, angle_rad, cx, cy), None, kind, height_class);
     }
-    if rng.next() < 0.1 {
+    if rng.next_unit() < 0.1 {
         kind = K::Commercial;
-    } else if rng.next() < 0.08 {
+    } else if rng.next_unit() < 0.08 {
         kind = K::Workshop;
     }
     fg(rect_poly(w, d, angle_rad, cx, cy), None, kind, height_class)
@@ -204,7 +203,7 @@ pub fn resolve_ward_building_kind(
     let has_timber = prod.get_or0(G::Timber) > 15.0 || sectors.get_or0(Sec::Forestry) >= 0.08;
     let has_livestock =
         prod.get_or0(G::Livestock) > 5.0 || prod.get_or0(G::Leatherwork) > 1.0 || sectors.get_or0(Sec::Livestock) >= 0.08;
-    let r = rng.next();
+    let r = rng.next_unit();
 
     match land_use {
         WardLandUse::Artisanal => artisanal_kind(r),

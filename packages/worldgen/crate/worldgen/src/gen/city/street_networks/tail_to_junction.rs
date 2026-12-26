@@ -48,7 +48,7 @@ impl CutLineState<'_, '_> {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
                 let l2 = dx * dx + dy * dy;
-                let t = if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
+                let t = if l2 > 1e-9 { crate::math::clamp_nan_hi(((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2, 0.0, 1.0) } else { 0.0 };
                 let q: Pt = [a[0] + dx * t, a[1] + dy * t];
                 let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
                 if d <= max_d {
@@ -125,7 +125,7 @@ impl CutLineState<'_, '_> {
             for k in 0..other.pts.len().saturating_sub(1) {
                 let c = other.pts[k];
                 let d = other.pts[k + 1];
-                let hit = segment_intersection(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
+                let hit = segment_intersection(a, b, c, d);
                 let mut hits: Vec<Pt> = Vec::with_capacity(3);
                 if let Some(h) = hit {
                     hits.push([h.x, h.y]);
@@ -234,7 +234,7 @@ impl CutLineState<'_, '_> {
             for i in 0..t.len().saturating_sub(1) {
                 let p = t[i];
                 let q = t[i + 1];
-                if segment_intersection(a[0], a[1], b[0], b[1], p[0], p[1], q[0], q[1]).is_none() {
+                if segment_intersection(a, b, p, q).is_none() {
                     continue;
                 }
                 if !across_main {

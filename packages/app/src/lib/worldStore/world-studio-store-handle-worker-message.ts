@@ -96,6 +96,11 @@ function onFrameRendered(self: WorldStudioStore, msg: Reply<'frameRendered'>): v
   if (effectivePending === 0 && self.firstTilesTimer !== null) {
     self.finishFirstTiles(false);
   }
+  if (effectivePending === 0 && self.hoverAfterFirstTiles) {
+    const at = self.hoverAfterFirstTiles;
+    self.hoverAfterFirstTiles = null;
+    self.inspectAt(at.lon, at.lat);
+  }
 }
 
 function onCapturedRgba(self: WorldStudioStore, msg: Reply<'capturedRgba'>): void {

@@ -1,5 +1,6 @@
 //! Steps of a plan that, as drawn, run too long underground or too steep in the open air.
 
+use std::cmp::Ordering;
 use super::dry_land::is_dry_land_cell;
 use super::plan_memo::{PairProfiles, EARTHWORKS_METERS};
 use super::rules::RAILWAY_ENGINEERING_RULES;
@@ -106,7 +107,7 @@ impl TunnelCheck<'_> {
                 continue;
             }
             let piece = ground_profile_of_cell_pair(self.tg, self.state, pair_profiles, u as u32, next as u32);
-            if !(piece.sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient) || !(piece.tunnel_meters > 0.0) {
+            if piece.sustained_grade.partial_cmp(&RAILWAY_ENGINEERING_RULES.ruling_gradient) != Some(Ordering::Greater) || piece.tunnel_meters <= 0.0 || piece.tunnel_meters.is_nan() {
                 continue;
             }
             let at = (along[k - 1] + along[k]) / 2.0;
@@ -257,7 +258,7 @@ fn steepest_open_run(sm: &Samples) -> Option<(usize, usize)> {
     let mut worst = 0.0;
     let mut run_at = None;
     for i in (0..sm.h.len()).filter(|&i| sm.open[i]) {
-        for j in (i + 1..sm.h.len()).take_while(|&j| sm.open[j] && !(sm.at[j] - sm.at[i] > 30_000.0)) {
+        for j in (i + 1..sm.h.len()).take_while(|&j| sm.open[j] && (sm.at[j] - sm.at[i]).partial_cmp(&30_000.0) != Some(Ordering::Greater)) {
             let run = sm.at[j] - sm.at[i];
             if run >= 2000.0 {
                 let g = f64::max(0.0, (sm.h[j] - sm.h[i]).abs() - 2.0 * EARTHWORKS_METERS) / run;

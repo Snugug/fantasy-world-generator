@@ -103,7 +103,8 @@ pub struct TrunkJunction {
 }
 
 impl TrunkJunction {
-    pub fn len(&self) -> usize {
+    /// How many of its lines the junction orders.
+    pub fn line_count(&self) -> usize {
         self.order.len()
     }
 }
@@ -224,6 +225,9 @@ impl Emit<'_, '_> {
     }
 }
 
+/// Junction points by index, each with the cosine of the turn a branch makes there.
+type Scored = Vec<(usize, f64)>;
+
 /// Candidate junction points in order: the point the branch (towards `off`) turns least from (a
 /// sharp turn off the track is a hook, owner 2026-11-22), nearer the station first among points
 /// within a few degrees of it.
@@ -238,7 +242,7 @@ fn junction_order(run: &TrunkRun, samples: &[Sample], off: [f64; 2]) -> Vec<usiz
         })
         .collect();
     let best_cos = scored.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
-    let (first, mut rest): (Vec<(usize, f64)>, Vec<(usize, f64)>) = scored.into_iter().partition(|x| x.1 >= best_cos - 0.02);
+    let (first, mut rest): (Scored, Scored) = scored.into_iter().partition(|x| x.1 >= best_cos - 0.02);
     rest.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     first.into_iter().chain(rest).map(|x| x.0).collect()
 }

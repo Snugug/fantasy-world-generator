@@ -37,6 +37,36 @@ fn lowest_user(users: &EdgeUsers, key: &RoadEdgeKey) -> f64 {
     low
 }
 
+/// A link's line as the pass walks it: its cells, its edges, and what has been looked up of each
+/// edge so far (its surface and the lowest id among the links using it). The network does not
+/// change while a line is walked (the walk ends with the first stretch given up), so each edge is
+/// looked up once however many stretch ends are tested against it.
+struct LineWalk<'a> {
+    cells: &'a [usize],
+    keys: &'a [RoadEdgeKey],
+    marks: Vec<Option<(RoadSurface, f64)>>,
+}
+
+impl LineWalk<'_> {
+    /// The surface of the line's edge `k` and the lowest id among the links using it.
+    fn mark(&mut self, net: &LandNetwork, users: &EdgeUsers, k: usize) -> (RoadSurface, f64) {
+        if let Some(mark) = self.marks[k] {
+            return mark;
+        }
+        let key = &self.keys[k];
+        let mark = (net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail), lowest_user(users, key));
+        self.marks[k] = Some(mark);
+        mark
+    }
+}
+
+/// A road surface with its tier code (its rank plus one).
+#[derive(Clone, Copy)]
+struct TierSurface {
+    surface: RoadSurface,
+    code: u8,
+}
+
 /// What the pass reads from the world for every stretch of road.
 struct Consolidation<'a> {
     state: &'a WorldState,
@@ -54,17 +84,11 @@ impl Consolidation<'_> {
 
     /// True when a line's stretch ends at its cell `k`: at the line's end, at a settlement, or
     /// where the surface or the lowest-numbered link using the road changes.
-    fn is_stretch_end(&self, net: &LandNetwork, users: &EdgeUsers, cells: &[usize], cell_keys: &[RoadEdgeKey], k: usize) -> bool {
+    fn is_stretch_end(&self, net: &LandNetwork, users: &EdgeUsers, line: &mut LineWalk<'_>, k: usize) -> bool {
         k == 0
-            || k == cells.len() - 1
-            || self.settlement_cells.contains(&cells[k])
-            || {
-                let before = &cell_keys[k - 1];
-                let after = &cell_keys[k];
-                net.surface_of_edge.surface(before).unwrap_or(RoadSurface::Trail)
-                    != net.surface_of_edge.surface(after).unwrap_or(RoadSurface::Trail)
-                    || lowest_user(users, before) != lowest_user(users, after)
-            }
+            || k == line.cells.len() - 1
+            || self.is_settlement[line.cells[k]] == 1
+            || line.mark(net, users, k - 1) != line.mark(net, users, k)
     }
 
     /// Walks link `li` stretch by stretch and gives up the first redundant one. Returns the
@@ -73,10 +97,11 @@ impl Consolidation<'_> {
         let cells = net.links[li].cells.clone();
         let cell_keys = edge_keys_of(&cells);
         let mut visited_box = bbox_of_cells(self.state, &cells);
+        let mut line = LineWalk { cells: &cells, keys: &cell_keys, marks: vec![None; cell_keys.len()] };
         let mut start = 0usize;
         let mut k = 1usize;
         while k < cells.len() {
-            if !self.is_stretch_end(net, users, &cells, &cell_keys, k) {
+            if !self.is_stretch_end(net, users, &mut line, k) {
                 k += 1;
                 continue;
             }
@@ -156,7 +181,8 @@ impl Consolidation<'_> {
     }
 
     #[inline]
-    fn can_carry_he(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, surface: RoadSurface, surf_code: u8, c: usize, nb: usize, he: usize) -> bool {
+    fn can_carry_he(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, tier: TierSurface, c: usize, nb: usize, he: usize) -> bool {
+        let TierSurface { surface, code: surf_code } = tier;
         let code = net.surface_of_edge.code_of_he(he);
         if code < 2 {
             return false;
@@ -214,7 +240,7 @@ impl Consolidation<'_> {
                             continue;
                         }
                         let nb = mesh.cell_neighbor_ids[he] as usize;
-                        if !self.can_carry_he(net, own, surface, surf_code, c, nb, he) {
+                        if !self.can_carry_he(net, own, TierSurface { surface, code: surf_code }, c, nb, he) {
                             continue;
                         }
                         let d = g_c + dist_m[he] as f64 / 1000.0;
@@ -248,14 +274,17 @@ impl Consolidation<'_> {
 
 /// Fix round 1, rule 1 after the fact (see the TS). Returns the number of stretches given up.
 pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
-    consolidate_redundant_roads_tracked(state, net, river_threshold, None, None).0
+    let mut users = build_edge_users(net);
+    consolidate_redundant_roads_tracked(state, net, river_threshold, &mut users, None, None).0
 }
 
+/// `users` must hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub(crate) fn consolidate_redundant_roads_tracked(
     state: &WorldState,
     net: &mut LandNetwork,
     river_threshold: f64,
-    mut prev_boxes: Option<&mut [([f64; 4], bool)]>,
+    users: &mut EdgeUsers,
+    prev_boxes: Option<&mut [([f64; 4], bool)]>,
     external_dirty: Option<[f64; 4]>,
 ) -> (u32, [f64; 4]) {
     let mut is_settlement = vec![0u8; state.mesh.cell_count as usize];
@@ -271,7 +300,6 @@ pub(crate) fn consolidate_redundant_roads_tracked(
         heap: std::cell::RefCell::new(MinHeap::new()),
     };
     let links = links_by_id(net);
-    let mut users: EdgeUsers = build_edge_users(net);
     let (mut removed, mut total_dirty, mut dirty_boxes) = (0u32, EMPTY_BOX, Vec::<[f64; 4]>::new());
     let (mut checked_ver, mut link_box) = (vec![0u32; net.links.len()], vec![EMPTY_BOX; net.links.len()]);
     if let (Some(pb), Some(ed)) = (prev_boxes.as_deref(), external_dirty) {
@@ -290,7 +318,7 @@ pub(crate) fn consolidate_redundant_roads_tracked(
                 checked_ver[li] = cur_ver + 1;
                 continue;
             }
-            match pass.consolidate_link(net, &mut users, li) {
+            match pass.consolidate_link(net, users, li) {
                 Ok(dirty) => {
                     dirty_boxes.push(dirty);
                     total_dirty = union_box(total_dirty, dirty);
@@ -306,7 +334,7 @@ pub(crate) fn consolidate_redundant_roads_tracked(
             break;
         }
     }
-    if let Some(pb) = prev_boxes.as_deref_mut() {
+    if let Some(pb) = prev_boxes {
         for li in 0..net.links.len() {
             pb[li] = if checked_ver[li] > 0 { (link_box[li], true) } else { (EMPTY_BOX, false) };
         }

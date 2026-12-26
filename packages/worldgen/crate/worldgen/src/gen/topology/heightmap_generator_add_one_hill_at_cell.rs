@@ -105,8 +105,8 @@ impl<'m> HeightmapGenerator<'m> {
 
     /// `HeightmapGenerator.invert(prob, axes = 'xy')`.
     pub fn invert(&mut self, prob: f64, axes: InvertAxes) {
-        let do_x = (axes == InvertAxes::X || axes == InvertAxes::XY) && self.rng.next() < prob;
-        let do_y = (axes == InvertAxes::Y || axes == InvertAxes::XY) && self.rng.next() < prob;
+        let do_x = (axes == InvertAxes::X || axes == InvertAxes::XY) && self.rng.next_unit() < prob;
+        let do_y = (axes == InvertAxes::Y || axes == InvertAxes::XY) && self.rng.next_unit() < prob;
         if !do_x && !do_y {
             return;
         }
@@ -138,23 +138,23 @@ impl<'m> HeightmapGenerator<'m> {
     pub fn modify(&mut self, target: ModifyTarget, add: f64, mult: f64) {
         self.has_data = true;
         let n = self.mesh.cell_count as usize;
-        for c in 0..n {
-            let cur = self.h[c] as f64;
+        for h in self.h.iter_mut().take(n) {
+            let cur = *h as f64;
             match target {
                 ModifyTarget::Land => {
                     if cur < 20.0 {
                         continue;
                     }
-                    self.h[c] = clamp(20.0 + (cur - 20.0) * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(20.0 + (cur - 20.0) * mult + add, 0.0, 100.0) as f32;
                 }
                 ModifyTarget::Ocean => {
                     if cur >= 20.0 {
                         continue;
                     }
-                    self.h[c] = clamp(cur * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(cur * mult + add, 0.0, 100.0) as f32;
                 }
                 ModifyTarget::All => {
-                    self.h[c] = clamp(cur * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(cur * mult + add, 0.0, 100.0) as f32;
                 }
             }
         }
@@ -194,7 +194,7 @@ impl<'m> HeightmapGenerator<'m> {
                             self.raw_ny[nb] as f64 * 4.8 - salt * 1.13,
                             3,
                         );
-                let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next_unit() * 0.2) * fbm_bias;
                 self.change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -254,7 +254,7 @@ impl<'m> HeightmapGenerator<'m> {
                                 self.raw_ny[nb] as f64 * 5.2 + salt * 1.43,
                                 3,
                             );
-                    let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                    let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next_unit() * 0.2) * fbm_bias;
                     self.change[nb] = val as f32;
                     touched.push(nb);
                     if val > 1.0 {
@@ -302,7 +302,7 @@ impl<'m> HeightmapGenerator<'m> {
                 let d = crate::math::len2(tx - self.cell_nx(nb), ty - self.cell_ny(nb));
                 let progress_penalty = if d > cur_dist * 0.98 { 0.03 } else { 0.0 };
                 let water_penalty = if prefer_land && (self.h[nb] as f64) < 20.0 { 0.045 } else { 0.0 };
-                let jitter = (self.rng.next() - 0.5) * 0.026;
+                let jitter = (self.rng.next_unit() - 0.5) * 0.026;
                 let score = d * 0.85 + progress_penalty + water_penalty + jitter;
                 if score < best_score {
                     best_score = score;

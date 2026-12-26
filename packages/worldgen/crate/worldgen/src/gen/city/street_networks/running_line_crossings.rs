@@ -3,6 +3,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::generate_street_network::{RailHit, StreetNetworkState};
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::raw_street_line::RawStreetLine;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{segment_intersection, Pt};
@@ -68,9 +69,7 @@ fn double_track_at(station: Option<&StationLayout>, p: Pt) -> bool {
 /// The crossing of street segment p–q over rail segment `s`, if they cross clear of the station.
 fn crossing_of(ctx: &CitySiteContext, item: &RawStreetLine, p: Pt, q: Pt, s: [f64; 5], min_sin: f64) -> Option<PendingCrossing> {
     let station = ctx.station.as_ref();
-    let Some(hit) = segment_intersection(p[0], p[1], q[0], q[1], s[0], s[1], s[2], s[3]) else {
-        return None;
-    };
+    let hit = segment_intersection(p, q, [s[0], s[1]], [s[2], s[3]])?;
     let at: Pt = [hit.x, hit.y];
     // The station's own crossings were laid above.
     if station.is_some() && on_station_footprint(station, at[0], at[1], 1.0, true) {
@@ -153,7 +152,7 @@ impl StreetNetworkState {
             let pending = self.pending_rail_crossings(ctx, &grid);
             // `addCrossing` only appends to `crossings`, which this loop does not read: applied in order.
             for (from, to, tier, w, double, rail) in pending {
-                self.add_crossing(ctx, from, to, tier, w, double, &[rail]);
+                self.add_crossing(ctx, from, to, CarriedStreet { tier, width_m: w }, double, &[rail]);
             }
         }
     }

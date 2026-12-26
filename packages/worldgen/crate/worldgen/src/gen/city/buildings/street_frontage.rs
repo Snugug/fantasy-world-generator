@@ -2,7 +2,7 @@
 //! and places buildings on alternating sides of each street.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::BuildingPlacer;
+use super::try_place_building::{BuildingPlacer, BuildingPlot};
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::BuildingArchetype;
@@ -98,7 +98,7 @@ impl BuildingPlacer<'_, '_> {
                 self.max_clamped_d,
                 rng.range(probe_style.profile.bldg_min_d, probe_style.profile.bldg_max_d) * band_size_mult * core_size_boost,
             );
-            let side = if side_toggle % 2 == 0 { 1.0 } else { -1.0 };
+            let side = if side_toggle.is_multiple_of(2) { 1.0 } else { -1.0 };
             side_toggle += 1;
             let plot = FrontagePlot { base_x, base_y, nx, ny, seg_ang, seg_half_line_w, ward_setback, w, d };
             self.front_both_sides(rng, occupancy, &plot, side, cap, &mut placed_here);
@@ -128,17 +128,9 @@ impl BuildingPlacer<'_, '_> {
             let final_style = self.resolve_plot_style(&final_ward_id, px, py, self.bldg_id as f64);
             let ang = seg_ang + rng.range(-0.14, 0.14) * final_style.profile.jitter;
             if self.try_place_building(
-                rng,
-                occupancy,
-                px,
-                py,
-                w,
-                d,
-                ang,
-                self.frontage_gap,
-                0.55,
-                Some(final_style),
-                Some(final_ward_id),
+                rng, occupancy,
+                BuildingPlot { px, py, w, d, angle_rad: ang, gap: self.frontage_gap, street_scale: 0.55 },
+                Some(final_style), Some(final_ward_id),
             ) {
                 *placed_here += 1.0;
             }

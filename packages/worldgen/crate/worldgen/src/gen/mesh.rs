@@ -134,7 +134,6 @@ impl<'a> VertexProjector<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_mesh_graph(
     pts: &[f64],
     span_x: f64,
@@ -177,8 +176,8 @@ fn project_mesh_graph(
         cell_vertex_offsets[c] = start as u32;
         if cells.cell_into(c, &mut poly, &mut scratch) {
             for p in &poly {
-                let u = f64::max(0.0, f64::min(1.0, p[0] * inv_x));
-                let v = f64::max(0.0, f64::min(1.0, p[1] * inv_y));
+                let u = crate::math::clamp_nan_hi(p[0] * inv_x, 0.0, 1.0);
+                let v = crate::math::clamp_nan_hi(p[1] * inv_y, 0.0, 1.0);
                 if u <= 1e-5 || u >= 1.0 - 1e-5 || v <= 1e-5 || v >= 1.0 - 1e-5 {
                     cell_boundary_flags[c] = 1;
                 }
@@ -230,9 +229,9 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let mut write_idx = 0;
     for iy in 0..ny_count {
         for ix in 0..nx_count {
-            pts[write_idx] = (ix as f64 + 0.12 + rng.next() * 0.76) * step_x;
+            pts[write_idx] = (ix as f64 + 0.12 + rng.next_unit() * 0.76) * step_x;
             write_idx += 1;
-            pts[write_idx] = (iy as f64 + 0.12 + rng.next() * 0.76) * step_y;
+            pts[write_idx] = (iy as f64 + 0.12 + rng.next_unit() * 0.76) * step_y;
             write_idx += 1;
         }
     }

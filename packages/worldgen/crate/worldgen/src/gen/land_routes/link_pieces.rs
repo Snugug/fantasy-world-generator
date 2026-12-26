@@ -78,7 +78,7 @@ pub(super) fn link_pieces(
             settlement_id_at_cell.get(&cells[k]).copied()
         }
     };
-    let (prev_settlement, next_settlement) = settlements_around(n, &settlement_at);
+    let (prev_settlement, next_settlement) = settlements_around(n, settlement_at);
     let mut start: Option<usize> = None;
     let mut surface = RoadSurface::Trail;
     let flush = |end: usize, start: &mut Option<usize>, surface: RoadSurface, pieces: &mut Vec<Piece>| {

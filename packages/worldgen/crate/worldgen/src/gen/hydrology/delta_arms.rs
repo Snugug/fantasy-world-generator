@@ -4,10 +4,10 @@
 
 use super::delta_clearance::{arm_retouches_existing, ExistingDeltaArm};
 use super::delta_emit::BuiltDeltaArm;
-use super::delta_fan::angle_diff;
+use super::delta_fan::{angle_diff, DeltaSetting};
 use super::delta_fork::fork_headings;
 use super::delta_profile::{compute_delta_arm_profile, compute_delta_opening_span};
-use super::delta_sectors::{split_midfan_sectors, ChildSplitPair};
+use super::delta_sectors::{split_midfan_sectors, ChildSplitPair, FanSplit, ArmCourse};
 use super::delta_trace::trace_sinuous_distributary;
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
@@ -96,7 +96,7 @@ fn plan_arm(site: &DeltaSite<'_>, arm: &ArmSpec, room_for_two: bool, rng: &mut P
     let should_split =
         arm.depth < 3 && arm.flux >= 18.0 && sector_span >= 0.28 && ray_dist_m >= min_split_dist && room_for_two;
     let expected_len = if should_split {
-        (ray_dist_m * (0.36 + 0.14 * rng.next())).clamp(4_200.0, (ray_dist_m - 4_200.0).max(4_200.0))
+        (ray_dist_m * (0.36 + 0.14 * rng.next_unit())).clamp(4_200.0, (ray_dist_m - 4_200.0).max(4_200.0))
     } else {
         ray_dist_m
     };
@@ -116,27 +116,19 @@ fn trace_arm(
     let seek_shore = !plan.should_split;
     let trace = |target: f64, calm: f64, salt: f64| {
         let (pts, reached_water, shore, end_heading) = trace_sinuous_distributary(
-            site.surf,
-            site.world_grid,
-            site.self_river_idx,
-            arm.start,
-            arm.start_heading,
-            target,
-            arm.ang_min,
-            arm.ang_max,
-            plan.expected_len,
-            plan.w_base,
-            site.mouth_wid,
-            seek_shore,
-            calm,
-            existing,
-            salt,
+            DeltaSetting { surf: site.surf, world_grid: site.world_grid, self_river_idx: site.self_river_idx },
+            ArmCourse {
+                start: arm.start, start_heading: arm.start_heading, target_angle: target, ang_min: arm.ang_min,
+                ang_max: arm.ang_max, expected_len_m: plan.expected_len, arm_w_m: plan.w_base, seek_shore,
+                calm_factor: calm,
+            },
+            site.mouth_wid, existing, salt,
         );
         TracedArm { pts, reached_water, shore, end_heading }
     };
-    let mut traced = trace(arm.target_angle, 1.0, rng.next() * 83.0);
+    let mut traced = trace(arm.target_angle, 1.0, rng.next_unit() * 83.0);
     if seek_shore && !traced.reached_water {
-        let retry = trace(retry_target(site, arm), 0.94, rng.next() * 97.0 + 5.0);
+        let retry = trace(retry_target(site, arm), 0.94, rng.next_unit() * 97.0 + 5.0);
         if retry.reached_water && retry.pts.len() >= 4 {
             traced = retry;
         }
@@ -220,7 +212,10 @@ fn fork_children(
     let collar = if m >= 3 { vec![(parent.pts[m - 3], parent.widths[m - 3]), (parent.pts[m - 2], parent.widths[m - 2])] } else { Vec::new() };
     let rem = (plan.ray_dist_m - plan.expected_len).max(4_200.0);
     let s: ChildSplitPair =
-        split_midfan_sectors(site.surf, end_pt, end_heading, arm.ang_min, arm.ang_max, rem, site.fan_len * 2.1, site.mouth_wid, arm.is_primary, rng);
+        split_midfan_sectors(
+            site.surf, FanSplit { end_pt, end_heading, ang_min: arm.ang_min, ang_max: arm.ang_max }, rem,
+            site.fan_len * 2.1, site.mouth_wid, arm.is_primary, rng,
+        );
     let heads = fork_headings(end_heading, &[(s.sec_ang, 1.0 - s.dom_share), (s.dom_ang, s.dom_share)]);
     let child = |head: f64, (lo, hi, ang, dist): (f64, f64, f64, f64), share: f64, w: f64, dominant: bool| ArmSpec {
         start: end_pt,

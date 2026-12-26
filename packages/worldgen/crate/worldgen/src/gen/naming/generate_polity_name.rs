@@ -254,7 +254,7 @@ pub fn generate_polity_name(
         }
     }
 
-    if let Some(u) = used_names.as_deref_mut() {
+    if let Some(u) = used_names {
         u.insert(polity_name.clone());
     }
 
@@ -288,7 +288,7 @@ pub fn generate_river_name(base: &Namebase, rng: &mut Prng, mut used_names: Opti
     }
 
     let final_name = format!("{fallback_stem} River");
-    if let Some(u) = used_names.as_deref_mut() {
+    if let Some(u) = used_names {
         u.insert(final_name.clone());
     }
     final_name

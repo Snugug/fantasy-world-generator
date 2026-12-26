@@ -7,8 +7,8 @@
 
 use super::world_scene::{ChunkedLineLayer, WorldChunkGrid, WORLD_CHUNK_COUNT};
 use super::world_scene_lines::{
-    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment_with_flags,
-    SEG_FLAG_INTERP_SCALARS,
+    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment_with_flags, SEG_FLAG_INTERP_SCALARS,
+    LineSegment,
 };
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{River, Waterfall, WaterfallKind, WorldState};
@@ -78,18 +78,31 @@ fn project_crest_onto_river(river: &River, wf: &Waterfall, n: usize, m_per_deg_l
     (best_seg, crest_pt, crest_w)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A waterfall's crest: the point on the river and the river's width there.
+#[derive(Clone, Copy)]
+struct Crest {
+    crest_pt: [f64; 2],
+    crest_w: f64,
+}
+
+/// Where a walk along the river starts and which way it steps.
+#[derive(Clone, Copy)]
+struct WalkFrom {
+    start_idx: isize,
+    step: isize,
+}
+
 fn walk_river(
     river: &River,
     wf: &Waterfall,
     n: usize,
-    crest_pt: [f64; 2],
-    crest_w: f64,
-    start_idx: isize,
-    step: isize,
+    crest: Crest,
+    walk: WalkFrom,
     max_len_m: f64,
     m_per_deg_lat: f64,
 ) -> (Vec<[f64; 2]>, f64, f64) {
+    let WalkFrom { start_idx, step } = walk;
+    let Crest { crest_pt, crest_w } = crest;
     let coords = &river.coordinates[..];
     let (mut pts, mut actual_m, mut end_w) = (Vec::new(), 0.0, crest_w);
     let (mut cur_pt, mut cur_w, mut idx) = (crest_pt, crest_w, start_idx);
@@ -126,9 +139,15 @@ fn slice_river_waterfall(river: &River, wf: &Waterfall, up_m: f64, down_m: f64, 
         return None;
     }
     let (best_seg, crest_pt, crest_w) = project_crest_onto_river(river, wf, n, m_per_deg_lat);
-    let (mut up_pts, up_len, up_w) = walk_river(river, wf, n, crest_pt, crest_w, best_seg as isize, -1, up_m, m_per_deg_lat);
+    let (mut up_pts, up_len, up_w) = walk_river(
+        river, wf, n, Crest { crest_pt, crest_w }, WalkFrom { start_idx: best_seg as isize, step: -1 }, up_m,
+        m_per_deg_lat,
+    );
     up_pts.reverse();
-    let (down_pts, down_len, down_w) = walk_river(river, wf, n, crest_pt, crest_w, best_seg as isize + 1, 1, down_m, m_per_deg_lat);
+    let (down_pts, down_len, down_w) = walk_river(
+        river, wf, n, Crest { crest_pt, crest_w }, WalkFrom { start_idx: best_seg as isize + 1, step: 1 }, down_m,
+        m_per_deg_lat,
+    );
     let mut coords = Vec::with_capacity(up_pts.len() + 1 + down_pts.len());
     coords.extend(up_pts);
     coords.push(crest_pt);
@@ -235,17 +254,11 @@ pub(super) fn build_waterfall_line_layer(grid: &mut WorldChunkGrid, state: &Worl
             let prev = (i > 0).then(|| pts[i - 1]);
             let next = (i < last).then(|| pts[i + 2]);
             push_segment_with_flags(
-                grid,
-                &mut buckets,
-                pts[i],
-                pts[i + 1],
-                prev,
-                next,
-                dists[i],
-                dists[i + 1],
-                [fid, cat, sa, sb],
-                SEG_FLAG_INTERP_SCALARS,
-                WATERFALL_MAX_MITER,
+                grid, &mut buckets,
+                LineSegment {
+                    p0: pts[i], p1: pts[i + 1], prev, next, dist0_merc: dists[i], dist1_merc: dists[i + 1],
+                },
+                [fid, cat, sa, sb], SEG_FLAG_INTERP_SCALARS, WATERFALL_MAX_MITER,
             );
         }
     }

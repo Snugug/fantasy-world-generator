@@ -100,7 +100,7 @@ impl<'s, 'f, 'a, 'b> SiteSearch<'s, 'f, 'a, 'b> {
         let chosen = self.tier0.or(self.tier1).or(self.tier2).or(self.fallback)?;
         Some(match chosen {
             Site::First => FoundSite::First,
-            Site::At(i) => FoundSite::At(self.laid.swap_remove(i)),
+            Site::At(i) => FoundSite::At(Box::new(self.laid.swap_remove(i))),
         })
     }
 

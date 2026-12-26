@@ -162,12 +162,14 @@ fn dry_land_and_demographics_hit_schema() {
     assert!(expect_num(&hit, "elevationMeters") >= 0.0);
 }
 
+type LonLat = [f64; 2];
+
 fn probe_settlement_targets(
     world: &mut LoadedWorld,
     s_idx: usize,
     s_lon: f64,
     s_lat: f64,
-) -> (Option<(String, [f64; 2])>, Option<[f64; 2]>, Option<[f64; 2]>) {
+) -> (Option<(String, LonLat)>, Option<LonLat>, Option<LonLat>) {
     let radius_m = world.state.meta.planet_radius_meters;
     let geom = world
         .synthesize_settlement_geometry_cached(s_idx)
@@ -181,7 +183,7 @@ fn probe_settlement_targets(
     let bldg_pt = geom
         .buildings
         .iter()
-        .find(|b| b.holes.as_ref().and_then(|h| h.as_ref()).map_or(true, |h| h.is_empty()))
+        .find(|b| b.holes.as_ref().and_then(|h| h.as_ref()).is_none_or(|h| h.is_empty()))
         .or_else(|| geom.buildings.first())
         .map(|b| {
             let c = ring_centroid_meters(b.ring.as_slice());
@@ -361,8 +363,9 @@ fn rail_palette_hex_matches_ts_reference() {
         "#d91c1c", "#f5850a", "#d9b800", "#219633", "#9ed91a",
         "#e3219e", "#944ad6", "#141414", "#fc99b8", "#00cccc",
     ];
-    for i in 0..RAIL_SERVICE_PALETTE.len() {
-        assert_eq!(palette_hex(i), expected[i], "palette index {i} mismatch");
+    assert_eq!(RAIL_SERVICE_PALETTE.len(), expected.len());
+    for (i, hex) in expected.iter().enumerate() {
+        assert_eq!(palette_hex(i), *hex, "palette index {i} mismatch");
     }
 }
 

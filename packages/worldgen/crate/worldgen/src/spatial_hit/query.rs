@@ -9,8 +9,8 @@ use super::query_assemble::{
     resolve_terrain_extras,
 };
 use super::query_features::{
-    find_best_route, find_best_rural_site, find_closest_marker, find_hit_river,
-    find_nearest_cell_mercator, find_settlement_hit, resolve_hit_elevation, LineTolerances,
+    MarkerTolerance, find_best_route, find_best_rural_site, find_closest_marker, find_hit_river,
+    find_nearest_cell_mercator, find_settlement_hit, resolve_hit_elevation, LineTolerances, HitPoint,
 };
 use super::settlement_details::SettlementDetailHits;
 use super::surface::reconcile_cell_with_surface_masks;
@@ -27,12 +27,10 @@ struct PointFeatureHits<'a> {
     rural_site: Option<&'a RuralSite>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_point_features<'a>(
     index: &'a SpatialHitIndex,
     world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
+    [lon, lat]: [f64; 2],
     zoom: f64,
     tol: &LineTolerances,
     has_settlement: bool,
@@ -42,21 +40,22 @@ fn resolve_point_features<'a>(
     let marker_tol_lat = (tol.px_deg_lat * 10.0).max(1e-5);
     let marker_tol_lon = marker_tol_lat / tol.cos_lat;
     let marker_tol_sq = marker_tol_lat * marker_tol_lat;
+    let marker_tol = MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq };
     let volcano = find_closest_marker(
-        &index.volcano_tree, lon, lat, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
+        &index.volcano_tree, lon, lat, tol, marker_tol,
         |i| (state.volcanoes[i].lon, state.volcanoes[i].lat),
     )
     .map(|i| &state.volcanoes[i]);
     let waterfall = state.waterfalls.as_deref().and_then(|wfs| {
         find_closest_marker(
-            &index.waterfall_tree, lon, lat, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
+            &index.waterfall_tree, lon, lat, tol, marker_tol,
             |i| (wfs[i].lon, wfs[i].lat),
         )
         .map(|i| &wfs[i])
     });
     let rural_site = find_best_rural_site(
-        index, world, lon, lat, zoom, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
-        has_settlement, details,
+        index, world, HitPoint { lon, lat, zoom }, tol,
+        MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq }, has_settlement, details,
     );
     PointFeatureHits { volcano, waterfall, rural_site }
 }
@@ -107,26 +106,38 @@ pub fn query_features_at<'a>(
     };
     let best_route = find_best_route(index, state, lon, lat, &tol, &deflected);
     assemble_in_bounds_result(
-        index, world, lon, lat, zoom, cell_id, surface_override, best_settlement, best_river, best_route,
-        &tol, &mut details,
+        index, world, HitPoint { lon, lat, zoom }, HitCell { cell_id, surface_override },
+        BestFeatures { best_settlement, best_river, best_route }, &tol, &mut details,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn assemble_in_bounds_result<'a>(
-    index: &'a SpatialHitIndex,
-    world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
-    zoom: f64,
-    cell_id: usize,
-    surface_override: Option<Biome>,
+/// The settlement, river and route nearest the hit, where one is within reach.
+#[derive(Clone, Copy)]
+struct BestFeatures<'a> {
     best_settlement: Option<&'a Settlement>,
     best_river: Option<&'a River>,
     best_route: Option<&'a Route>,
+}
+
+/// The cell under the hit, and the surface drawn there when it differs from the cell's own.
+#[derive(Clone, Copy)]
+struct HitCell {
+    cell_id: usize,
+    surface_override: Option<Biome>,
+}
+
+fn assemble_in_bounds_result<'a>(
+    index: &'a SpatialHitIndex,
+    world: &'a LoadedWorld,
+    at: HitPoint,
+    cell: HitCell,
+    best: BestFeatures<'a>,
     tol: &LineTolerances,
     details: &mut SettlementDetailHits,
 ) -> HitTestResult<'a> {
+    let HitCell { cell_id, surface_override } = cell;
+    let BestFeatures { best_settlement, best_river, best_route } = best;
+    let HitPoint { lon, lat, zoom } = at;
     let state = &world.state;
     let cells = &state.cells;
     let water = classify_water(index, state, cell_id, surface_override);
@@ -138,7 +149,7 @@ fn assemble_in_bounds_result<'a>(
     let (religion, secondary_religion, religions) =
         resolve_religion_shares(index, state, cell_id, best_settlement, water.biome);
     let languages = resolve_language_shares(index, state, cell_id, best_settlement, water.biome);
-    let pts = resolve_point_features(index, world, lon, lat, zoom, tol, best_settlement.is_some(), details);
+    let pts = resolve_point_features(index, world, [lon, lat], zoom, tol, best_settlement.is_some(), details);
     let (route_service_kinds, route_has_express, rail_services) = resolve_rail_extras(index, state, best_route);
 
     HitTestResult {

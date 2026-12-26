@@ -1,13 +1,16 @@
 //! Emit sea route (`RoutesEmitSeaRoute`, `pair_key_for`, `new_route`) for routes.
 
-use super::build_safe_sea_coordinates::build_safe_sea_coordinates;
+use super::build_safe_sea_coordinates::{sea_lane_coordinates, SeaLaneEnd};
 use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPathResult};
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
-use super::sea_network_builder::build_sea_network_routes;
+use super::sea_network_builder::{add_regional_sea_routes, span_ocean_basins};
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::land_network::{build_trail_web, LandNetwork};
-use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch};
+use crate::gen::road_graph::{
+    create_route_search_scratch, get_river_crossing_index, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch,
+};
 use crate::jsb::{Float32Array, Uint32Array};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -25,7 +28,6 @@ fn add_adj(adj: &mut NetworkAdj, id_a: i64, id_b: i64, dist: f64) {
 
 /// A new (unpinned) route as the generator creates it: keys in declaration order, no
 /// `lengthMeters` yet.
-#[allow(clippy::too_many_arguments)]
 pub fn new_route(id: u32, medium: RouteMedium, cell_path: Uint32Array, coordinates: crate::jsb::Float32Array, from: i32, to: i32, traffic: RouteTraffic) -> Route {
     Route {
         id,
@@ -52,14 +54,24 @@ pub fn set_route_length(r: &mut Route, meters: f64) {
     r.length_meters = Some(meters);
 }
 
+/// A sea route whose lane is still to be drawn: its place in `routes`, the ocean cells it
+/// crosses and the settlements it joins.
+pub struct PendingSeaLane<'s> {
+    route_idx: usize,
+    ocean_path: Vec<usize>,
+    from: &'s Settlement,
+    to: &'s Settlement,
+}
+
 pub struct RoutesEmitSeaRoute<'s> {
     pub connected_pairs: FxHashSet<PairKey>,
+    /// Sea routes emitted with no coordinates yet; `draw_pending_sea_lanes` fills them in.
+    pub pending_sea_lanes: Vec<PendingSeaLane<'s>>,
     pub existing_sea_edges: SeaEdgeSet,
     pub harbor_cache: HarborCache,
     pub harbor_id_set: FxHashSet<u32>,
     pub harbors: Vec<&'s Settlement>,
     pub harbors_by_basin: BTreeMap<i32, Vec<&'s Settlement>>,
-    pub land_network: LandNetwork,
     /// `nextRouteId.now`.
     pub next_route_id: u32,
     pub ordered_settlements: Vec<&'s Settlement>,
@@ -71,7 +83,10 @@ pub struct RoutesEmitSeaRoute<'s> {
 }
 
 impl<'s> RoutesEmitSeaRoute<'s> {
-    pub fn emit_sea_route(&mut self, state: &'s WorldState, a: &'s Settlement, b: &'s Settlement, sea_result: &SeaPathResult) {
+    /// Records the sea route between `a` and `b` along `sea_result`'s ocean cells. Its lane is
+    /// drawn later, by `draw_pending_sea_lanes`: the lane depends only on the cells and the two
+    /// harbors, and nothing reads a sea route's coordinates before then.
+    pub fn emit_sea_route(&mut self, a: &'s Settlement, b: &'s Settlement, sea_result: &SeaPathResult) {
         let sea_key = pair_key_for(RouteMedium::Sea, a.id as i64, b.id as i64);
         if self.connected_pairs.contains(&sea_key) {
             return;
@@ -89,20 +104,46 @@ impl<'s> RoutesEmitSeaRoute<'s> {
         let last = sea_cell_path.len() - 1;
         sea_cell_path[last] = b.cell_id;
 
-        let coords = build_safe_sea_coordinates(state, &sea_result.ocean_path, a, b, None, None, Some(&mut self.harbor_cache));
+        self.pending_sea_lanes.push(PendingSeaLane {
+            route_idx: self.routes.len(),
+            ocean_path: sea_result.ocean_path.clone(),
+            from: a,
+            to: b,
+        });
         let id = self.next_route_id;
         self.next_route_id += 1;
         self.routes.push(new_route(
             id,
             RouteMedium::Sea,
             Uint32Array::from(sea_cell_path),
-            coords,
+            Float32Array::from(Vec::new()),
             a.id as i32,
             b.id as i32,
             RouteTraffic { trade: 0.85, administrative: 0.25, pilgrimage: 0.2, military: 0.25 },
         ));
         self.connected_pairs.insert(sea_key);
         add_adj(&mut self.sea_network_adj, a.id as i64, b.id as i64, sea_result.length_meters);
+    }
+
+    /// Draws the lane of every sea route emitted so far, in parallel. Each lane reads only the
+    /// world and its two harbors, so the threads it is drawn on change nothing.
+    pub fn draw_pending_sea_lanes(&mut self, state: &WorldState) {
+        let pending = std::mem::take(&mut self.pending_sea_lanes);
+        for lane in &pending {
+            resolve_settlement_harbor(state, lane.from, Some(&mut self.harbor_cache));
+            resolve_settlement_harbor(state, lane.to, Some(&mut self.harbor_cache));
+        }
+        let harbor_cache = &self.harbor_cache;
+        let end_at = |s: &'s Settlement| SeaLaneEnd::at_harbor(s, harbor_cache.get(&s.id).and_then(|h| h.as_deref()));
+        let jobs: Vec<(&PendingSeaLane, SeaLaneEnd, SeaLaneEnd)> =
+            pending.iter().map(|lane| (lane, end_at(lane.from), end_at(lane.to))).collect();
+        let drawn: Vec<Float32Array> = jobs
+            .par_iter()
+            .map_init(crate::memo::MemoScope::enter, |_memo, (lane, from, to)| sea_lane_coordinates(state, &lane.ocean_path, from, to))
+            .collect();
+        for (lane, coordinates) in pending.iter().zip(drawn) {
+            self.routes[lane.route_idx].coordinates = coordinates;
+        }
     }
 
     /// Appends a new river route between two settlements and marks the pair as connected.
@@ -181,47 +222,66 @@ fn add_trail_web_links(state: &WorldState, land_network: &LandNetwork, land_netw
     }
 }
 
-/// Initializes pinned routes, builds the land trail web, resolves coastal harbors, and seeds
-/// the primary sea-lane network.
-pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> RoutesEmitSeaRoute<'s> {
-    let meta = &state.meta;
-    let mesh = &state.mesh;
-    let settlements = &state.settlements;
+/// The pinned routes kept from the previous run, each with its length, and what they connect.
+fn pinned_routes_of(state: &WorldState) -> (Vec<Route>, PinnedRouteIndex) {
     let mut routes: Vec<Route> = state.routes.iter().filter(|r| r.pinned).cloned().collect();
+    let mut pinned = PinnedRouteIndex::default();
+    pinned.index_routes(&mut routes, state.meta.planet_radius_meters);
+    (routes, pinned)
+}
+
+/// The settlements by administrative tier (capitals first), then id.
+fn settlements_by_tier(state: &WorldState) -> Vec<&Settlement> {
+    let mut ordered: Vec<&Settlement> = state.settlements.iter().collect();
+    ordered.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
+    ordered
+}
+
+/// Initializes pinned routes, builds the land trail web, resolves coastal harbors, and seeds
+/// the primary sea-lane network. Returns the stage's state and the trail web.
+///
+/// The trail web reads nothing the harbors and the ocean-basin spanning trees write (and the
+/// other way round), so it is built on a pool thread while those run here; the regional sea
+/// links, which compare against the trail web's distances, follow once both are done.
+pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> (RoutesEmitSeaRoute<'s>, LandNetwork) {
+    let (routes, pinned) = pinned_routes_of(state);
     let next_route_id = routes.iter().fold(0u32, |m, r| m.max(r.id)) + 1;
     let river_threshold = river_threshold_for(state);
-    let route_scratch = create_route_search_scratch(mesh.cell_count as usize);
-    let mut pinned = PinnedRouteIndex::default();
-    pinned.index_routes(&mut routes, meta.planet_radius_meters);
-    let PinnedRouteIndex { existing_sea_edges, connected_pairs, mut land_network_adj } = pinned;
-    let mut ordered_settlements: Vec<&'s Settlement> = settlements.iter().collect();
-    ordered_settlements.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
-    // 1. Trail web (§6.4).
-    let land_network = build_trail_web(state, river_threshold);
-    add_trail_web_links(state, &land_network, &mut land_network_adj);
-    // 2. Maritime sea network + navigable river-estuary shipping.
-    let mut harbor_cache: HarborCache = HarborCache::default();
-    let harbors: Vec<&'s Settlement> =
-        ordered_settlements.iter().copied().filter(|s| resolve_settlement_harbor(state, s, Some(&mut harbor_cache)).is_some()).collect();
-    let harbor_id_set: FxHashSet<u32> = harbors.iter().map(|h| h.id).collect();
-
+    let PinnedRouteIndex { existing_sea_edges, connected_pairs, land_network_adj } = pinned;
+    // Both sides read these world caches: build them before the work splits.
+    let _ = (get_route_spatial_cache(state), get_river_crossing_index(state));
     let mut part = RoutesEmitSeaRoute {
         connected_pairs,
+        pending_sea_lanes: Vec::new(),
         existing_sea_edges,
-        harbor_cache,
-        harbor_id_set,
-        harbors,
+        harbor_cache: HarborCache::default(),
+        harbor_id_set: FxHashSet::default(),
+        harbors: Vec::new(),
         harbors_by_basin: BTreeMap::new(),
-        land_network,
         next_route_id,
-        ordered_settlements,
+        ordered_settlements: settlements_by_tier(state),
         river_threshold,
-        route_scratch,
-        routes: std::mem::take(&mut routes),
+        route_scratch: create_route_search_scratch(state.mesh.cell_count as usize),
+        routes,
         sea_network_adj: NetworkAdj::default(),
         land_network_adj,
     };
-
-    build_sea_network_routes(state, &mut part);
-    part
+    let mut trail_web: Option<LandNetwork> = None;
+    rayon::in_place_scope(|scope| {
+        // 1. Trail web (§6.4).
+        scope.spawn(|_| {
+            let _memo = crate::memo::MemoScope::enter();
+            trail_web = Some(build_trail_web(state, river_threshold));
+        });
+        // 2. Maritime sea network + navigable river-estuary shipping.
+        let harbor_cache = &mut part.harbor_cache;
+        part.harbors =
+            part.ordered_settlements.iter().copied().filter(|s| resolve_settlement_harbor(state, s, Some(&mut *harbor_cache)).is_some()).collect();
+        part.harbor_id_set = part.harbors.iter().map(|h| h.id).collect();
+        span_ocean_basins(state, &mut part);
+    });
+    let land_network = trail_web.expect("the trail web task ran");
+    add_trail_web_links(state, &land_network, &mut part.land_network_adj);
+    add_regional_sea_routes(state, &mut part);
+    (part, land_network)
 }

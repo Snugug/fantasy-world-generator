@@ -88,16 +88,16 @@ fn three_way_apex_sectors(fan: &CoastalFanArc, prim_anchor: f64, fan_len: f64, r
     let l_lo = (b_l + h_gap).min(fan_max - 0.08);
     let l_hi = fan_max;
 
-    let prim_share = 0.46 + 0.08 * rng.next();
+    let prim_share = 0.46 + 0.08 * rng.next_unit();
     let rem_share = 1.0 - prim_share;
     let r_span = (r_hi - r_lo).max(0.08);
     let l_span = (l_hi - l_lo).max(0.08);
     let r_share = rem_share * (r_span / (r_span + l_span));
     let l_share = rem_share - r_share;
 
-    let (r_ang, r_dist) = fan.best_target_in_sector(r_lo, r_hi, rng.next() - 0.5, fan_len);
-    let (c_ang, c_dist) = fan.best_target_in_sector(c_lo, c_hi, rng.next() - 0.5, fan_len);
-    let (l_ang, l_dist) = fan.best_target_in_sector(l_lo, l_hi, rng.next() - 0.5, fan_len);
+    let (r_ang, r_dist) = fan.best_target_in_sector(r_lo, r_hi, rng.next_unit() - 0.5, fan_len);
+    let (c_ang, c_dist) = fan.best_target_in_sector(c_lo, c_hi, rng.next_unit() - 0.5, fan_len);
+    let (l_ang, l_dist) = fan.best_target_in_sector(l_lo, l_hi, rng.next_unit() - 0.5, fan_len);
 
     vec![
         ApexSector { ang_min: r_lo, ang_max: r_hi, target_angle: r_ang, ray_dist_m: r_dist, flux_share: r_share, is_primary: false },
@@ -114,7 +114,7 @@ fn two_way_apex_sectors(fan: &CoastalFanArc, left_room: f64, right_room: f64, fa
     let fan_span = (fan_max - fan_min).max(0.30);
     let prim_is_right = left_room >= right_room;
     let oblique = right_room.min(left_room) < fan_span * 0.30;
-    let prim_frac = if oblique { 0.33 + 0.07 * rng.next() } else { 0.44 + 0.08 * rng.next() };
+    let prim_frac = if oblique { 0.33 + 0.07 * rng.next_unit() } else { 0.44 + 0.08 * rng.next_unit() };
     let h_gap = (fan_span * 0.07).clamp(0.05, 0.12);
 
     let (p_lo, p_hi, f_lo, f_hi) = if prim_is_right {
@@ -125,12 +125,12 @@ fn two_way_apex_sectors(fan: &CoastalFanArc, left_room: f64, right_room: f64, fa
         ((split + h_gap).min(fan_max - 0.08), fan_max, fan_min, (split - h_gap).max(fan_min + 0.08))
     };
     let prim_share = if (f_hi - f_lo) > 0.85 {
-        0.50 + 0.06 * rng.next()
+        0.50 + 0.06 * rng.next_unit()
     } else {
-        0.55 + 0.09 * rng.next()
+        0.55 + 0.09 * rng.next_unit()
     };
-    let (f_ang, f_dist) = fan.best_target_in_sector(f_lo, f_hi, rng.next() - 0.5, fan_len);
-    let (p_ang, p_dist) = fan.best_target_in_sector(p_lo, p_hi, rng.next() - 0.5, fan_len);
+    let (f_ang, f_dist) = fan.best_target_in_sector(f_lo, f_hi, rng.next_unit() - 0.5, fan_len);
+    let (p_ang, p_dist) = fan.best_target_in_sector(p_lo, p_hi, rng.next_unit() - 0.5, fan_len);
 
     vec![
         ApexSector { ang_min: f_lo, ang_max: f_hi, target_angle: f_ang, ray_dist_m: f_dist, flux_share: 1.0 - prim_share, is_primary: false },
@@ -138,23 +138,29 @@ fn two_way_apex_sectors(fan: &CoastalFanArc, left_room: f64, right_room: f64, fa
     ]
 }
 
+/// Where a distributary splits mid-fan: the point, its heading there, and the sector it may spread over.
+#[derive(Clone, Copy)]
+pub struct FanSplit {
+    pub end_pt: Point2D,
+    pub end_heading: f64,
+    pub ang_min: f64,
+    pub ang_max: f64,
+}
+
 /// Partitions a mid-fan arm sector `[ang_min, ang_max]` into two well-separated child sectors
 /// (`>= 12°..24°` gap) validated against real rendered coastlines via `raycast_sector_from`.
-#[allow(clippy::too_many_arguments)]
 pub fn split_midfan_sectors(
     surf: &HydroSurface<'_>,
-    end_pt: Point2D,
-    end_heading: f64,
-    ang_min: f64,
-    ang_max: f64,
+    split: FanSplit,
     rem_fallback: f64,
     max_ray: f64,
     mouth_wid: i32,
     is_primary: bool,
     rng: &mut Prng,
 ) -> ChildSplitPair {
+    let FanSplit { end_pt, end_heading, ang_min, ang_max } = split;
     let sector_span = (ang_max - ang_min).abs();
-    let mid_ang = 0.5 * (ang_min + ang_max) + (rng.next() - 0.5) * sector_span * 0.14;
+    let mid_ang = 0.5 * (ang_min + ang_max) + (rng.next_unit() - 0.5) * sector_span * 0.14;
     let h_gap = (sector_span * 0.15).clamp(0.10, 0.21);
     let left_lo = ang_min;
     let left_hi = (mid_ang - h_gap).max(left_lo + 0.08);
@@ -166,11 +172,11 @@ pub fn split_midfan_sectors(
     let (right_ang, right_d) = raycast_sector_from(surf, end_pt, right_lo, right_hi, max_ray, mouth_wid)
         .unwrap_or((0.5 * (right_lo + right_hi), rem_fallback));
 
-    let dom_share = 0.55 + 0.10 * rng.next();
+    let dom_share = 0.55 + 0.10 * rng.next_unit();
     let dom_is_left = if is_primary {
         angle_diff(left_ang, end_heading).abs() <= angle_diff(right_ang, end_heading).abs()
     } else {
-        rng.next() < 0.5
+        rng.next_unit() < 0.5
     };
     if dom_is_left {
         ChildSplitPair {
@@ -197,4 +203,19 @@ pub fn split_midfan_sectors(
             sec_dist: left_d,
         }
     }
+}
+
+/// The course asked of one distributary: where and which way it starts, the bearing it makes for and
+/// the sector it must keep to, its expected length and width, and how it wanders.
+#[derive(Clone, Copy)]
+pub struct ArmCourse {
+    pub start: Point2D,
+    pub start_heading: f64,
+    pub target_angle: f64,
+    pub ang_min: f64,
+    pub ang_max: f64,
+    pub expected_len_m: f64,
+    pub arm_w_m: f64,
+    pub seek_shore: bool,
+    pub calm_factor: f64,
 }

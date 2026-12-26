@@ -101,10 +101,10 @@ fn spawn_schisms(
 /// How many settlements each religion holds the largest share of.
 fn plurality_counts(settlements: &[Settlement], pass1_shares: &[BTreeMap<u32, f64>]) -> BTreeMap<u32, usize> {
     let mut plurality_counts: BTreeMap<u32, usize> = BTreeMap::new();
-    for i in 0..settlements.len() {
+    for shares in pass1_shares.iter().take(settlements.len()) {
         let mut best_rid: Option<u32> = None;
         let mut best_share = 0.0;
-        for (&rid, &v) in &pass1_shares[i] {
+        for (&rid, &v) in shares {
             if v > best_share {
                 best_share = v;
                 best_rid = Some(rid);

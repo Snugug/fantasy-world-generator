@@ -19,7 +19,7 @@ use std::f64::consts::PI;
 /// The site the search keeps (`stationLayout.now`): the first layout itself, or one laid out elsewhere.
 pub(crate) enum FoundSite {
     First,
-    At(StationLayout),
+    At(Box<StationLayout>),
 }
 
 impl StationSitingState<'_, '_> {
@@ -100,7 +100,7 @@ impl StationSitingState<'_, '_> {
             Some(site) => {
                 let mut lay = match site {
                     FoundSite::First => first,
-                    FoundSite::At(lay) => lay,
+                    FoundSite::At(lay) => *lay,
                 };
                 lay.on_dry_land = Some(true);
                 lay

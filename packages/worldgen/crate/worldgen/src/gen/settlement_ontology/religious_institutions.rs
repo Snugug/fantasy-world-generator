@@ -124,7 +124,7 @@ pub(super) fn add_education_institutions(state: &WorldState, s: &Settlement, wt:
     let pop = s.population;
     let regime = wt.regime(state);
     let magocracy = regime == Some(PolityRegime::Magocracy);
-    let is_scholarly_hub = magocracy || (pop >= 5_000.0 && wt.rng.next() < 0.28);
+    let is_scholarly_hub = magocracy || (pop >= 5_000.0 && wt.rng.next_unit() < 0.28);
     if is_scholarly_hub {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
@@ -137,7 +137,7 @@ pub(super) fn add_education_institutions(state: &WorldState, s: &Settlement, wt:
             None,
         ));
         let id = wt.next_inst_id();
-        let fortified = wt.rng.next() < 0.2;
+        let fortified = wt.rng.next_unit() < 0.2;
         wt.institutions.push(institution(id, Dom::Education, K::Library, Sc::Major, D::Landmark, fortified, None));
     } else if pop >= 3_500.0 {
         let id = wt.next_inst_id();

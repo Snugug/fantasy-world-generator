@@ -38,7 +38,8 @@ impl<'a> Plan<'a> {
             })
             .collect();
         // Dearest estimate first (the lower index among equals); each estimated once.
-        let mut cands: Vec<(usize, f64)> = cands.into_iter().map(|ci| (ci, self.estimate(&self.trunks.candidates[ci]))).collect();
+        let scores = self.estimates(&cands);
+        let mut cands: Vec<(usize, f64)> = cands.into_iter().zip(scores).collect();
         cands.sort_unstable_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
         let tries: Vec<Attempt<'a>> = cands.into_iter().map(|(ci, _)| Attempt::Route(ci)).chain(starts.iter().map(|&a| Attempt::LineTo(a))).collect();
         let joined = tries.iter().any(|at| self.last_resort_join(p, q, at, piece_q));

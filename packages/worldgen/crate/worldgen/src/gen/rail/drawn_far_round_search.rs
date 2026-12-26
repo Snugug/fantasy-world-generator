@@ -1,6 +1,7 @@
 //! The search of [`super::drawn_far_round`]: from each station, the runs a train makes without
 //! reversing, and the pairs of stations far round by them (per station in parallel when it can).
 
+use std::cmp::Ordering;
 use rayon::prelude::*;
 use super::drawn_readings::{DrawnFault, DrawnFaults, FarRoundLimits, Track};
 use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
@@ -124,7 +125,7 @@ impl FarRoundSearch<'_> {
             let turn = turns && self.turns_at[at_i];
             for &ti in self.tracks_of(at_i) {
                 let t = &self.all[ti];
-                if !std::ptr::eq(self.rail[t.route], via) && (turn || !(-dot(arrived.in_tangent, t.tangent) < self.carry_cos)) {
+                if !std::ptr::eq(self.rail[t.route], via) && (turn || (-dot(arrived.in_tangent, t.tangent)).partial_cmp(&self.carry_cos) != Some(Ordering::Less)) {
                     work.reach(self.all, ti, k + t.km);
                 }
             }

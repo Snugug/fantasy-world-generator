@@ -38,7 +38,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
     let (link_order, owner_of) = link_edge_owners(net);
     let mut pieces: Vec<Piece> = Vec::new();
     for &li in &link_order {
-        link_pieces(&net.links[li], &owner_of, &settlement_id_at_cell, &surface_of, &mut pieces);
+        link_pieces(&net.links[li], &owner_of, &settlement_id_at_cell, surface_of, &mut pieces);
     }
     // `new Map(settlements.map(s => [s.id, s]))`: the last settlement with an id wins.
     let mut by_id: FxHashMap<u32, &Settlement> = FxHashMap::default();
@@ -59,7 +59,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
         owned_nodes.insert(v);
     }
     let nearest_other = |id: u32| nearest_other_settlement(state, &by_id, id);
-    pieces.extend(orphan_pieces(net, &owned, &existing_pairs, &owned_nodes, &settlement_id_at_cell, &surface_of, &nearest_other));
+    pieces.extend(orphan_pieces(net, &owned, &existing_pairs, &owned_nodes, &settlement_id_at_cell, surface_of, nearest_other));
 
     let class_of_edge = |key: &RoadEdgeKey| -> EdgeClass {
         let s = surface_of(key);
@@ -71,7 +71,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
             EdgeClass::Orphan(s)
         }
     };
-    let chain_by_edge = build_road_chains(state, net, &settlement_by_cell, &class_of_edge);
+    let chain_by_edge = build_road_chains(state, net, &settlement_by_cell, class_of_edge);
     let tonnage = piece_tonnage(state, result, &pieces);
     let mut max_tonnes = busiest_lane_tonnes(result);
     for t in &tonnage {
@@ -128,7 +128,7 @@ fn bridged_piece_lines(
     let raw_per_piece: Vec<(Float32Array, bool)> = pieces
         .iter()
         .map(|piece| {
-            let raw_coords = assemble_road_coords(state, chain_by_edge, settlement_by_cell, &piece.cells, &road_degree).unwrap_or_else(|| {
+            let raw_coords = assemble_road_coords(state, chain_by_edge, settlement_by_cell, &piece.cells, road_degree).unwrap_or_else(|| {
                 let pts = smooth_single_road_chain_coords(state, &piece.cells, settlement_by_cell);
                 let mut flat: Vec<f32> = Vec::with_capacity(pts.len() * 2);
                 for p in pts {

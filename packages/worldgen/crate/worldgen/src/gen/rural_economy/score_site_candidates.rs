@@ -96,7 +96,7 @@ fn cell_prospect(state: &WorldState, b_part: &mut RuralCellState, c: usize, hops
     let coast = b_part.touches_coast[c] == 1;
     let salt_lake = b_part.touches_salt_lake[c] == 1;
     let seismic = if b_part.has_seismic { cells.seismic_hazard[c] as f64 } else { 0.0 };
-    let jitter = rng.next() * 0.35;
+    let jitter = rng.next_unit() * 0.35;
     let near_road_network = r_hops <= 1 && hops <= 4;
     let prox_bonus = (if r_hops == 0 {
         0.55
@@ -151,7 +151,7 @@ fn push_orchard_candidates(p: &CellProspect, buckets: &mut [Vec<SiteCandidate>],
     if p.near_road_network {
         p.push(buckets, K::OrchardEstate, 1.0 + p.on_road_f(0.35) + prox_bonus + jitter);
     }
-    if p.r_hops <= 1 && p.hops <= 3 && (p.flux >= 3.0 || p.on_road) && rng.next() < 0.34 {
+    if p.r_hops <= 1 && p.hops <= 3 && (p.flux >= 3.0 || p.on_road) && rng.next_unit() < 0.34 {
         p.push(buckets, K::BreweryWinery, 0.95 + p.on_road_f(0.4) + prox_bonus + jitter);
     }
 }
@@ -209,13 +209,13 @@ fn push_arable_candidates(p: &CellProspect, buckets: &mut [Vec<SiteCandidate>], 
             0.95 + (if coast { 0.3 } else { 0.0 }) + p.on_road_f(0.25) + prox_bonus + jitter,
         );
     }
-    if r_hops <= 1 && hops <= 3 && on_road && rng.next() < 0.28 {
+    if r_hops <= 1 && hops <= 3 && on_road && rng.next_unit() < 0.28 {
         p.push(buckets, K::BreweryWinery, 0.85 + prox_bonus + jitter);
     }
-    if r_hops <= 1 && hops <= 3 && flux >= 4.0 && rng.next() < 0.28 {
+    if r_hops <= 1 && hops <= 3 && flux >= 4.0 && rng.next_unit() < 0.28 {
         p.push(buckets, K::TanneryDyeworks, 0.88 + prox_bonus + jitter);
     }
-    if r_hops <= 1 && hops <= 3 && on_road && rng.next() < 0.22 {
+    if r_hops <= 1 && hops <= 3 && on_road && rng.next_unit() < 0.22 {
         p.push(buckets, K::KilnWorks, 0.82 + prox_bonus + jitter);
     }
 }

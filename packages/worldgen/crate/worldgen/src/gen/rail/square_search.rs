@@ -163,7 +163,7 @@ impl<'a> Plan<'a> {
             for h2 in mesh.half_edges(v) {
                 let w = mesh.cell_neighbor_ids[h2 as usize];
                 match goals.sq_goal.get(&w) {
-                    Some(jgs) if w != b => self.sq_join_goals(cx, search, g, &mut sq_chosen, (he, gc, din), h2, jgs),
+                    Some(jgs) if w != b => self.sq_join_goals(cx, search, g, &mut sq_chosen, (he, gc, din), (h2, jgs)),
                     _ => self.sq_step_on(cx, search, g, (he, gc, din), u, h2),
                 }
             }
@@ -173,7 +173,6 @@ impl<'a> Plan<'a> {
 
     /// From the head `(he, gc, din)` of the search at cell v, joins the track at goal cell `w` (by
     /// half-edge `h2`) for each of its goals the way may merge into.
-    #[allow(clippy::too_many_arguments)]
     fn sq_join_goals(
         &mut self,
         cx: &SquareCtx<'_, 'a>,
@@ -181,8 +180,7 @@ impl<'a> Plan<'a> {
         g: &mut PlanarRailGraphState<'a>,
         sq_chosen: &mut FxHashMap<u32, Vec<u32>>,
         (he, gc, din): (u32, f64, [f64; 2]),
-        h2: u32,
-        jgs: &[SqGoal],
+        (h2, jgs): (u32, &[SqGoal]),
     ) {
         let mesh = &{ self.args.state }.mesh;
         let (v, w) = (mesh.cell_neighbor_ids[he as usize], mesh.cell_neighbor_ids[h2 as usize]);

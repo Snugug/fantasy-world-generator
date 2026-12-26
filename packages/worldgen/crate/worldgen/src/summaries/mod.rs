@@ -61,7 +61,7 @@ pub fn municipality_label_anchors(state: &WorldState) -> Vec<(u32, [f64; 2])> {
 
 impl LoadedWorld {
     /// The natural landmarks of the resident world, extracted once.
-    fn natural_landmarks(&self) -> &NaturalLandmarks {
+    pub(crate) fn natural_landmarks(&self) -> &NaturalLandmarks {
         self.natural_landmarks.get_or_init(|| extract_natural_landmarks(&self.state))
     }
 

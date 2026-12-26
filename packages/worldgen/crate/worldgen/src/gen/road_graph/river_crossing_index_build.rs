@@ -112,12 +112,9 @@ impl HydroGridBuilder {
         collect_covered_grid_cells_f32(
             &wp.outer_ring[..],
             &outer,
-            self.min_lon,
-            self.min_lat,
-            self.inv_dx,
-            self.inv_dy,
-            GRID_RES,
-            GRID_RES,
+            [self.min_lon, self.min_lat],
+            [self.inv_dx, self.inv_dy],
+            [GRID_RES, GRID_RES],
             &mut self.covered_scratch,
         );
         for &ci in &self.covered_scratch {

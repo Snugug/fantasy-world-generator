@@ -152,8 +152,7 @@ pub fn split_poly_across_segments(initial: Vec<Pt>, segs: &[CorridorSeg], boxes:
 }
 
 /// Whether segments AB and CD properly cross (each strictly straddles the other's line).
-#[allow(clippy::too_many_arguments)]
-pub fn segs_intersect(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
+pub fn segs_intersect([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> bool {
     let d1 = (cy - ay) * (bx - ax) - (by - ay) * (cx - ax);
     let d2 = (dy - ay) * (bx - ax) - (by - ay) * (dx - ax);
     if !((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) {

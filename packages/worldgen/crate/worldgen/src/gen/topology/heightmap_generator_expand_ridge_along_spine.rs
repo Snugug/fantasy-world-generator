@@ -70,7 +70,7 @@ impl<'m> HeightmapGenerator<'m> {
         let mid_y = (sy + ey) * 0.5;
         let dx = ex - sx;
         let dy = ey - sy;
-        let bend = (self.rng.next() - 0.5) * 0.32;
+        let bend = (self.rng.next_unit() - 0.5) * 0.32;
         let wp_x = clamp(mid_x - dy * bend, 0.04, 0.96);
         let wp_y = clamp(mid_y + dx * bend, 0.04, 0.96);
         let waypoint = self.find_cell_at_norm(wp_x, wp_y);
@@ -95,8 +95,7 @@ impl<'m> HeightmapGenerator<'m> {
                     self.raw_ny[c] as f64 * 11.0 - ridge_salt * 2.3,
                     3,
                 );
-        let prominence = (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
-        prominence
+        (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod
     }
 
     /// Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`): up to two random steps
@@ -114,7 +113,7 @@ impl<'m> HeightmapGenerator<'m> {
                 break;
             }
             self.stamp[nb] = id;
-            self.change[nb] = (self.change[spur_cur] as f64 * (0.72 + self.rng.next() * 0.14)) as f32;
+            self.change[nb] = (self.change[spur_cur] as f64 * (0.72 + self.rng.next_unit() * 0.14)) as f32;
             queue.push(nb);
             touched.push(nb);
             spur_cur = nb;
@@ -139,7 +138,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if self.stamp[nb] == id {
                     continue;
                 }
-                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.88 + self.rng.next() * 0.24);
+                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.88 + self.rng.next_unit() * 0.24);
                 if next_val > 1.6 {
                     self.stamp[nb] = id;
                     self.change[nb] = next_val as f32;
@@ -217,12 +216,11 @@ impl<'m> HeightmapGenerator<'m> {
     }
 
     /// Adds an oblique curved peninsular mountain/hill spine between `(tx0, ty0)` and `(tx1, ty1)`.
-    #[allow(clippy::too_many_arguments)]
     pub fn add_peninsula_spine(&mut self, tx0: f64, ty0: f64, tx1: f64, ty1: f64, peak_h: f64, salt: f64) {
         self.has_data = true;
         let dx = tx1 - tx0;
         let dy = ty1 - ty0;
-        let bend = (self.rng.next() - 0.5) * 0.36;
+        let bend = (self.rng.next_unit() - 0.5) * 0.36;
         let wp_x = clamp((tx0 + tx1) * 0.5 - dy * bend, 0.05, 0.95);
         let wp_y = clamp((ty0 + ty1) * 0.5 + dx * bend, 0.05, 0.95);
         let c_start = self.find_cell_at_norm(tx0, ty0);
@@ -258,7 +256,7 @@ impl<'m> HeightmapGenerator<'m> {
                 let u = i as f64 / f64::max(1.0, (len - 1) as f64);
                 let taper = 0.52 + 0.48 * f64::sin(PI * u);
                 self.stamp[c] = id;
-                self.change[c] = (depth_base * taper * (0.86 + self.rng.next() * 0.28)) as f32;
+                self.change[c] = (depth_base * taper * (0.86 + self.rng.next_unit() * 0.28)) as f32;
                 queue.push(c);
                 touched.push(c);
             }
@@ -279,7 +277,7 @@ impl<'m> HeightmapGenerator<'m> {
                     if self.stamp[nb] == id {
                         continue;
                     }
-                    let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.82 + self.rng.next() * 0.24);
+                    let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.82 + self.rng.next_unit() * 0.24);
                     if next_val > 1.5 {
                         self.stamp[nb] = id;
                         self.change[nb] = next_val as f32;

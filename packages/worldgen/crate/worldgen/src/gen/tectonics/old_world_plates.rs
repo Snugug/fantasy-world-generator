@@ -12,7 +12,7 @@
 //! eastern border (`u → 1`) with zero oceanic intrusion onto the anchored edge, while
 //! leaving ~50–60% open western sea for offshore islands and Greek-style island chains.
 
-use super::add_plate::{pair_key, RegimePlatesAddPlate};
+use super::add_plate::{pair_key, RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier, PlateSeed};
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
@@ -94,7 +94,10 @@ fn add_continental_plates(
     let (n_reach, m_reach, s_reach, bay_v, bay_u) = style_profile(args, style);
 
     let (vx, vy) = (args.rng.range(-0.14, 0.14), -args.rng.range(0.38, 0.58));
-    let p_n = ap.add_plate(args, (n_reach + 0.22).min(0.88) * sx, 0.80 * sy, Continental, vx, vy, 1.06, 0.17, ContinentTier::Primary, 0);
+    let p_n = ap.add_plate(args, PlateSpec {
+        cx: (n_reach + 0.22).min(0.88) * sx, cy: 0.80 * sy, crust_kind: Continental, vx, vy, weight: 1.06,
+        sub_seed_spread: 0.17, tier: ContinentTier::Primary, hemisphere: 0,
+    });
     ap.plates[p_n].seeds.extend_from_slice(&[
         PlateSeed { x: 1.03 * sx, y: 0.92 * sy, weight: 1.24 },
         PlateSeed { x: 1.03 * sx, y: 0.72 * sy, weight: 1.18 },
@@ -103,7 +106,10 @@ fn add_continental_plates(
     ]);
 
     let (vx, vy) = (args.rng.range(-0.14, 0.14), args.rng.range(0.42, 0.62));
-    let p_s = ap.add_plate(args, (s_reach + 0.22).min(0.88) * sx, 0.20 * sy, Continental, vx, vy, 1.04, 0.17, ContinentTier::Secondary, 0);
+    let p_s = ap.add_plate(args, PlateSpec {
+        cx: (s_reach + 0.22).min(0.88) * sx, cy: 0.20 * sy, crust_kind: Continental, vx, vy, weight: 1.04,
+        sub_seed_spread: 0.17, tier: ContinentTier::Secondary, hemisphere: 0,
+    });
     ap.plates[p_s].seeds.extend_from_slice(&[
         PlateSeed { x: 1.03 * sx, y: 0.08 * sy, weight: 1.24 },
         PlateSeed { x: 1.03 * sx, y: 0.28 * sy, weight: 1.18 },
@@ -118,7 +124,10 @@ fn add_continental_plates(
     };
     let mid_u = if style == OldWorldCoastStyle::InnerSea { 0.95 } else { (m_reach + 0.24).min(0.90) };
     let (vx, vy) = (-args.rng.range(0.24, 0.42), args.rng.range(0.16, 0.34));
-    let p_m = ap.add_plate(args, mid_u * sx, mid_v * sy, Continental, vx, vy, 1.10, 0.16, ContinentTier::Secondary, 0);
+    let p_m = ap.add_plate(args, PlateSpec {
+        cx: mid_u * sx, cy: mid_v * sy, crust_kind: Continental, vx, vy, weight: 1.10, sub_seed_spread: 0.16,
+        tier: ContinentTier::Secondary, hemisphere: 0,
+    });
     ap.plates[p_m].seeds.extend_from_slice(&[
         PlateSeed { x: 1.06 * sx, y: 0.50 * sy, weight: 1.26 },
         PlateSeed { x: 1.04 * sx, y: 0.64 * sy, weight: 1.16 },
@@ -144,28 +153,46 @@ fn add_oceanic_plates(
     // Passive northern Atlantic margin + active central/southern oceanic plates driving coastal
     // subduction volcanism & Aegean/Hellenic-style volcanic arcs.
     let (vx, vy) = (-args.rng.range(0.50, 0.76), args.rng.range(-0.14, 0.14));
-    let p_wn = ap.add_plate(args, 0.10 * sx, 0.80 * sy, Oceanic, vx, vy, 1.12, 0.18, ContinentTier::None, 0);
+    let p_wn = ap.add_plate(args, PlateSpec {
+        cx: 0.10 * sx, cy: 0.80 * sy, crust_kind: Oceanic, vx, vy, weight: 1.12, sub_seed_spread: 0.18,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (args.rng.range(0.42, 0.66), args.rng.range(-0.16, 0.16));
-    let p_wm = ap.add_plate(args, 0.12 * sx, 0.50 * sy, Oceanic, vx, vy, 1.12, 0.17, ContinentTier::None, 0);
+    let p_wm = ap.add_plate(args, PlateSpec {
+        cx: 0.12 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx, vy, weight: 1.12, sub_seed_spread: 0.17,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     ap.plates[p_wm].seeds.extend_from_slice(&[
         PlateSeed { x: 0.24 * sx, y: 0.62 * sy, weight: 0.92 },
         PlateSeed { x: 0.24 * sx, y: 0.38 * sy, weight: 0.92 },
     ]);
     let (vx, vy) = (args.rng.range(0.32, 0.56), args.rng.range(0.10, 0.24));
-    let _p_ws = ap.add_plate(args, 0.10 * sx, 0.20 * sy, Oceanic, vx, vy, 1.12, 0.18, ContinentTier::None, 0);
+    let _p_ws = ap.add_plate(args, PlateSpec {
+        cx: 0.10 * sx, cy: 0.20 * sy, crust_kind: Oceanic, vx, vy, weight: 1.12, sub_seed_spread: 0.18,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
 
     // NW and SW corner ocean basins (wider on `Cape` so the peninsula projects into two coastal seas)
     let corner_u = if style == OldWorldCoastStyle::Cape { 0.30 } else { 0.26 };
     let corner_w = if style == OldWorldCoastStyle::Cape { 0.90 } else { 0.86 };
     let (vx, vy) = (-args.rng.range(0.26, 0.44), args.rng.range(0.16, 0.32));
-    let p_nw = ap.add_plate(args, corner_u * sx, 1.08 * sy, Oceanic, vx, vy, corner_w, 0.16, ContinentTier::None, 0);
+    let p_nw = ap.add_plate(args, PlateSpec {
+        cx: corner_u * sx, cy: 1.08 * sy, crust_kind: Oceanic, vx, vy, weight: corner_w, sub_seed_spread: 0.16,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (-args.rng.range(0.26, 0.44), -args.rng.range(0.16, 0.32));
-    let p_sw = ap.add_plate(args, corner_u * sx, -0.08 * sy, Oceanic, vx, vy, corner_w, 0.16, ContinentTier::None, 0);
+    let p_sw = ap.add_plate(args, PlateSpec {
+        cx: corner_u * sx, cy: -0.08 * sy, crust_kind: Oceanic, vx, vy, weight: corner_w, sub_seed_spread: 0.16,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
 
     // Optional inner-sea / asymmetric bight oceanic plate (only for `InnerSea` and `OffsetBight`)
     if let Some(bv) = cont.bay_v {
         let (vx, vy) = (args.rng.range(0.32, 0.54), args.rng.range(0.14, 0.30));
-        let p_bay = ap.add_plate(args, (cont.bay_u - 0.22).max(0.30) * sx, bv * sy, Oceanic, vx, vy, 0.88, 0.13, ContinentTier::None, 0);
+        let p_bay = ap.add_plate(args, PlateSpec {
+            cx: (cont.bay_u - 0.22).max(0.30) * sx, cy: bv * sy, crust_kind: Oceanic, vx, vy, weight: 0.88,
+            sub_seed_spread: 0.13, tier: ContinentTier::None, hemisphere: 0,
+        });
         ap.plates[p_bay].seeds.push(PlateSeed {
             x: cont.bay_u * sx,
             y: clamp(bv + args.rng.range(-0.04, 0.04), 0.18, 0.82) * sy,
@@ -181,7 +208,7 @@ fn add_oceanic_plates(
 
 /// Builds the full `old-world` tectonic plate system.
 pub fn add_old_world_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let style = pick_coast_style(args.rng.next());
+    let style = pick_coast_style(args.rng.next_unit());
     let cont = add_continental_plates(args, ap, style);
     add_oceanic_plates(args, ap, style, &cont);
 }

@@ -94,24 +94,28 @@ function afterWorldShown(self: WorldStudioStore, msg: Generated): void {
   self.pendingHitCoords = null;
   self.cursorLon = hoverTarget.lon;
   self.cursorLat = hoverTarget.lat;
-  self.inspectAt(hoverTarget.lon, hoverTarget.lat);
+
+  // The frame is asked for before anything else is asked of the worker: a question put first
+  // (what lies under the cursor, a town's accessible outline) would be answered first, and the
+  // map would wait behind it.
+  if (self.renderer) {
+    self.pendingTileCount = 1;
+    self.awaitingFirstPaint = true;
+    self.startFirstTiles();
+    self.renderer.renderFirstFrameOfWorld();
+    if (self.renderScheduler) {
+      self.renderScheduler();
+    }
+    self.ensureVisibleCityA11y();
+    self.hoverAfterFirstTiles = hoverTarget;
+  } else {
+    self.startFirstTiles();
+    self.inspectAt(hoverTarget.lon, hoverTarget.lat);
+  }
 
   self.renderedFingerprint = renderedWorldFingerprint(
     msg.summary.meta,
     self.builtSettings ?? worldSettingsOf(self),
   );
   self.saveCamera();
-
-  if (self.renderer) {
-    self.ensureVisibleCityA11y();
-    self.pendingTileCount = 1;
-    self.awaitingFirstPaint = true;
-    self.startFirstTiles();
-    self.renderer.renderFrame(performance.now());
-    if (self.renderScheduler) {
-      self.renderScheduler();
-    }
-  } else {
-    self.startFirstTiles();
-  }
 }

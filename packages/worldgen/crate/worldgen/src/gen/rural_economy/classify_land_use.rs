@@ -38,7 +38,7 @@ pub(super) fn classify_rural_land_use(
     let classifier = LandUseClassifier {
         state,
         seed,
-        cluster_freq: f64::max(0.75, f64::min(6.5, 36.0 / f64::max(1.0, b.max_lon - b.min_lon))),
+        cluster_freq: crate::math::clamp_nan_hi(36.0 / f64::max(1.0, b.max_lon - b.min_lon), 0.75, 6.5),
         has_seismic,
         culture_by_id,
         settlement_by_id: state.settlements.iter().enumerate().map(|(i, s)| (s.id, i)).collect(),
@@ -169,7 +169,7 @@ fn is_extractive(land: &CellLand, cluster: f64) -> bool {
         && ((elev >= 720.0 && slope >= 0.042)
             || (elev >= 480.0 && seismic >= 115.0 && slope >= 0.025)
             || (elev >= 1200.0 && biome == Biome::Alpine && hops <= 6));
-    let is_quarry_hillside = hops <= 5 && elev >= 200.0 && elev < 640.0 && slope >= 0.010 && cluster > 0.56;
+    let is_quarry_hillside = hops <= 5 && (200.0..640.0).contains(&elev) && slope >= 0.010 && cluster > 0.56;
     is_salt_coast || (is_mineral_upland && cluster > 0.34) || is_quarry_hillside
 }
 
@@ -190,8 +190,7 @@ fn orchard_favored(land: &CellLand, cluster: f64) -> bool {
     let CellLand { hops, biome, elev, temp, precip, style, .. } = *land;
     (biome == Biome::MediterraneanScrub && hops <= 5 && cluster < 0.34)
         || ((biome == Biome::TemperateDeciduousForest || biome == Biome::TemperateRainforest)
-            && hops >= 1
-            && hops <= 3
+            && (1..=3).contains(&hops)
             && temp >= 10.5
             && cluster < 0.17)
         || ((biome == Biome::TropicalSeasonalForest || biome == Biome::TropicalRainforest)
@@ -200,8 +199,7 @@ fn orchard_favored(land: &CellLand, cluster: f64) -> bool {
         || ((style == ArchitecturalStyle::EastAsian
             || style == ArchitecturalStyle::SouthAsian
             || style == ArchitecturalStyle::XianxiaCelestial)
-            && elev >= 240.0
-            && elev <= 1150.0
+            && (240.0..=1150.0).contains(&elev)
             && precip >= 850.0
             && hops <= 5
             && cluster < 0.30)

@@ -1,6 +1,6 @@
 //! Sanitize river polyline (`SanitizedRiver`, `is_dry_land_at_float32`, `clean_river_cell_chain`) for hydrology.
 
-use super::fractal_displace_chain::clamp;
+use super::polyline_self_intersection::first_self_intersection;
 use crate::core::{MeshGraph, WorldCells};
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 
@@ -23,9 +23,8 @@ pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_co
     let mut index_by_cell: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
     for &cid in raw_chain {
         if let Some(&prev_idx) = index_by_cell.get(&cid) {
-            for k in prev_idx + 1..chain.len() {
-                let dropped = chain[k];
-                index_by_cell.remove(&dropped);
+            for dropped in chain.iter().skip(prev_idx + 1) {
+                index_by_cell.remove(dropped);
             }
             chain.truncate(prev_idx + 1);
         } else {
@@ -66,26 +65,6 @@ pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_co
     }
 
     chain
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compute_segment_intersection_param(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> Option<f64> {
-    let r_x = bx - ax;
-    let r_y = by - ay;
-    let s_x = dx - cx;
-    let s_y = dy - cy;
-    let denom = r_x * s_y - r_y * s_x;
-    if denom.abs() <= 1e-12 {
-        return None;
-    }
-    let qp_x = cx - ax;
-    let qp_y = cy - ay;
-    let t = (qp_x * s_y - qp_y * s_x) / denom;
-    let u = (qp_x * r_y - qp_y * r_x) / denom;
-    if t > -1e-7 && t < 1.0 + 1e-7 && u > -1e-7 && u < 1.0 + 1e-7 {
-        return Some(clamp(t, 0.0, 1.0));
-    }
-    None
 }
 
 /// `{ coords, discharges }`.
@@ -158,38 +137,18 @@ fn excise_first_self_intersection(
     flux: &mut Vec<f64>,
     hint_cell: usize,
 ) -> bool {
-    let mut i = 0usize;
-    while (i as i64) < pts.len() as i64 - 3 {
-        let mut j = i + 2;
-        while (j as i64) < pts.len() as i64 - 1 {
-            let t = compute_segment_intersection_param(
-                pts[i][0],
-                pts[i][1],
-                pts[i + 1][0],
-                pts[i + 1][1],
-                pts[j][0],
-                pts[j][1],
-                pts[j + 1][0],
-                pts[j + 1][1],
-            );
-            if let Some(t) = t {
-                let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
-                let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
-                if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
-                    let fj = flux[j];
-                    pts.splice(i + 1..j + 1, [[ix, iy]]);
-                    flux.splice(i + 1..j + 1, [fj]);
-                } else {
-                    pts.drain(i + 1..j + 1);
-                    flux.drain(i + 1..j + 1);
-                }
-                return true;
-            }
-            j += 1;
-        }
-        i += 1;
+    let Some((i, j, t)) = first_self_intersection(pts) else { return false };
+    let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
+    let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
+    if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
+        let fj = flux[j];
+        pts.splice(i + 1..j + 1, [[ix, iy]]);
+        flux.splice(i + 1..j + 1, [fj]);
+    } else {
+        pts.drain(i + 1..j + 1);
+        flux.drain(i + 1..j + 1);
     }
-    false
+    true
 }
 
 /// 2. Remove sharp backward reversal folds (dot <= -0.82)

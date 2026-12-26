@@ -1,7 +1,7 @@
 //! Post roads between bordering capitals (rework E) and scalar clamp helper.
 
-use super::{link_current_cost, surface_of, WaterLane};
-use super::find_upgrade_line::{apply_upgrade_line, find_upgrade_line};
+use super::{link_current_cost, surface_of, StepCosts, WaterLane};
+use super::find_upgrade_line::{apply_upgrade_line_with_users, find_upgrade_line, EdgeUsers};
 use super::run_paved_step::{bordering_capital_pairs, links_by_id};
 use super::through_towns_on_the_way::{ends_joined_by_road, link_is_at_least, pop_cell};
 use crate::core::{Settlement, WorldState};
@@ -81,11 +81,12 @@ fn settlements_joined_by_lanes(lanes: &[WaterLane]) -> FxHashMap<i32, i32> {
 /// `cb`, or `None` when no links join them.
 fn cheapest_link_path(state: &WorldState, net: &LandNetwork, links: &[usize], river_threshold: f64, ca: usize, cb: usize) -> Option<Vec<usize>> {
     let mut adj: FxHashMap<usize, Vec<(usize, usize, f64)>> = FxHashMap::default();
+    let costs = StepCosts::new(state, net, river_threshold);
     for &li in links {
         let link = &net.links[li];
         let u = link.cells[0];
         let v = link.cells[link.cells.len() - 1];
-        let cost = link_current_cost(state, net, link, river_threshold).1;
+        let cost = link_current_cost(&costs, link).1;
         adj.entry(u).or_default().push((v, li, cost));
         adj.entry(v).or_default().push((u, li, cost));
     }
@@ -131,7 +132,7 @@ fn cheapest_link_path(state: &WorldState, net: &LandNetwork, links: &[usize], ri
 /// which links were built and which could not be.
 fn build_cart_road_along(
     state: &WorldState,
-    net: &mut LandNetwork,
+    (net, users): (&mut LandNetwork, &mut EdgeUsers),
     path: Vec<usize>,
     weight_by_link: &FxHashMap<u32, f64>,
     river_threshold: f64,
@@ -149,15 +150,17 @@ fn build_cart_road_along(
             entry.blocked_link_ids.push(id);
             continue;
         };
-        apply_upgrade_line(state, net, li, &line, UpgradeTier::UnpavedRoad);
+        apply_upgrade_line_with_users(state, net, li, &line, UpgradeTier::UnpavedRoad, users);
         entry.built_link_ids.push(id);
     }
 }
 
-/// Rework E, the post road (see the TS).
+/// Rework E, the post road (see the TS). `users` must hold the links using each edge of `net`
+/// (see `build_edge_users`); it is kept in step.
 pub fn build_post_roads(
     state: &WorldState,
     net: &mut LandNetwork,
+    users: &mut EdgeUsers,
     lanes: &[WaterLane],
     weight_by_link: &FxHashMap<u32, f64>,
     river_threshold: f64,
@@ -201,7 +204,7 @@ pub fn build_post_roads(
             out.push(entry);
             continue;
         };
-        build_cart_road_along(state, net, path, weight_by_link, river_threshold, &mut entry);
+        build_cart_road_along(state, (&mut *net, &mut *users), path, weight_by_link, river_threshold, &mut entry);
         entry.status = if !entry.blocked_link_ids.is_empty() { PostRoadStatus::Blocked } else { PostRoadStatus::Built };
         out.push(entry);
     }

@@ -9,9 +9,10 @@ pub fn pick_weighted_rule<'a>(rules: &[&'a StateSuffixRule], rng: &mut Prng) -> 
         total += f64::max(0.0, r.weight.unwrap_or(1.0));
     }
     if total <= 0.0 {
-        return *rng.pick(rules);
+        let &rule = rng.pick(rules);
+        return rule;
     }
-    let mut roll = rng.next() * total;
+    let mut roll = rng.next_unit() * total;
     for r in rules {
         roll -= f64::max(0.0, r.weight.unwrap_or(1.0));
         if roll <= 0.0 {

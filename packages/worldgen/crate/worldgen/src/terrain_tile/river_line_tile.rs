@@ -57,17 +57,23 @@ fn mark_polygon_backed_segments(coords: &[f32], poly_rings: &[YStripRing], seg_p
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A river's per-vertex attributes: discharge, and width and mouth blend where it has them.
+#[derive(Clone, Copy)]
+struct RiverVertexAttrs<'p> {
+    discharges: &'p [f32],
+    raw_widths: Option<&'p [f32]>,
+    raw_blends: Option<&'p [f32]>,
+}
+
 fn preproject_polyline(
     id: u32,
     coords: &[f32],
-    discharges: &[f32],
-    raw_widths: Option<&[f32]>,
-    raw_blends: Option<&[f32]>,
+    attrs: RiverVertexAttrs<'_>,
     mouth_kind: u8,
     poly_rings: &[YStripRing],
     map_width_km: f64,
 ) -> Option<PreprojectedRiverLine> {
+    let RiverVertexAttrs { discharges, raw_widths, raw_blends } = attrs;
     let n = coords.len() >> 1;
     if n < 2 {
         return None;
@@ -153,14 +159,13 @@ pub fn preproject_river_lines(state: &WorldState) -> Vec<PreprojectedRiverLine> 
             .collect();
         let mut items = Vec::with_capacity(1 + r.channels.as_deref().map_or(0, |c| c.len()));
         if let Some(main) = preproject_polyline(
-            r.id,
-            &r.coordinates[..],
-            &r.discharge_at_vertex[..],
-            r.width_meters_at_vertex.as_deref().map(|a| &a[..]),
-            r.mouth_blend_at_vertex.as_deref().map(|a| &a[..]),
-            mouth_kind_for(r.mouth_waterbody_id),
-            &poly_rings,
-            map_width_km,
+            r.id, &r.coordinates[..],
+            RiverVertexAttrs {
+                discharges: &r.discharge_at_vertex[..],
+                raw_widths: r.width_meters_at_vertex.as_deref().map(|a| &a[..]),
+                raw_blends: r.mouth_blend_at_vertex.as_deref().map(|a| &a[..]),
+            },
+            mouth_kind_for(r.mouth_waterbody_id), &poly_rings, map_width_km,
         ) {
             items.push(main);
         }
@@ -169,14 +174,12 @@ pub fn preproject_river_lines(state: &WorldState) -> Vec<PreprojectedRiverLine> 
                 continue;
             }
             if let Some(sub) = preproject_polyline(
-                r.id * 1000 + ci as u32 + 1,
-                &ch.coordinates[..],
-                &ch.discharge_at_vertex[..],
-                Some(&ch.width_meters_at_vertex[..]),
-                ch.mouth_blend_at_vertex.as_deref().map(|a| &a[..]),
-                mouth_kind_for(ch.mouth_waterbody_id),
-                &poly_rings,
-                map_width_km,
+                r.id * 1000 + ci as u32 + 1, &ch.coordinates[..],
+                RiverVertexAttrs {
+                    discharges: &ch.discharge_at_vertex[..], raw_widths: Some(&ch.width_meters_at_vertex[..]),
+                    raw_blends: ch.mouth_blend_at_vertex.as_deref().map(|a| &a[..]),
+                },
+                mouth_kind_for(ch.mouth_waterbody_id), &poly_rings, map_width_km,
             ) {
                 items.push(sub);
             }

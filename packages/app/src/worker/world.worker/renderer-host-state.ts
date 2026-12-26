@@ -1,24 +1,11 @@
 import type { WorldState } from '@fantasy-maps/core';
 import type { getWasm } from '@fantasy-maps/worldgen';
 import { STUDIO_LAYER_INDEX } from '../../lib/renderer/layer-mask.js';
-import type { SdfGlyphAtlas } from '../../lib/renderer/sdf-glyph-atlas.js';
 
-type BaseWebGl2GpuEngine = ReturnType<
+/** The renderer engine, exactly as the generated WASM bindings declare it. */
+export type StudioWebGl2GpuEngine = ReturnType<
   ReturnType<typeof getWasm>['BakeoffWebGl2GpuEngine']['new_context']
 >;
-
-export interface StudioWebGl2GpuEngine extends BaseWebGl2GpuEngine {
-  set_layer_visibility(layer_id: string, visible: boolean): void;
-  set_visibility_mask(lo: number, hi: number): void;
-  set_layer_opacity(layer_id: string, opacity: number): void;
-  set_planet_radius_meters(radius_m: number): void;
-  set_highlight_ring(lon_lat_flat: Float64Array | number[]): void;
-  invalidate_region(min_lon: number, min_lat: number, max_lon: number, max_lat: number): void;
-  invalidate_settlement(settlement_idx: number): void;
-  resize(width_px: number, height_px: number, dpr: number): void;
-  poll_gpu_fence(): boolean;
-  visible_symbols_snapshot(): Float32Array;
-}
 
 export interface InFlightGpuFrame {
   frameSeq: number;
@@ -43,7 +30,7 @@ export interface ViewportSnapshot {
 export interface RendererHostState {
   engine: StudioWebGl2GpuEngine | null;
   attachedState: WorldState | null;
-  pendingWorld: { state: WorldState; glyphAtlas: SdfGlyphAtlas } | null;
+  pendingWorld: { state: WorldState } | null;
   currentStyleId: string;
   currentMaskLo: number | null;
   currentMaskHi: number | null;
@@ -59,6 +46,12 @@ export interface RendererHostState {
   rafId: number | null;
   continueTimer: ReturnType<typeof setTimeout> | null;
   lastRenderMs: number;
+  /**
+   * Set while a newly attached world has not yet been drawn whole: `'stale-camera'` until the
+   * page frames it, then `'page-camera'`, when every missing terrain tile is drawn in one frame
+   * (the loading screen still covers the map, so there is no interaction to keep smooth).
+   */
+  firstPaint: 'stale-camera' | 'page-camera' | null;
   attachNonce: number;
   wasmReady: boolean;
 }
@@ -83,6 +76,7 @@ export function createRendererHostState(): RendererHostState {
     rafId: null,
     continueTimer: null,
     lastRenderMs: 0,
+    firstPaint: null,
     attachNonce: 0,
     wasmReady: false,
   };

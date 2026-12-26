@@ -1,7 +1,7 @@
 //! Goods yard site selection, exchange siding coordination, and throat length sizing.
 
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{diverge_length, StationEnd, StationGoodsLayout, TRACK_HALF_WIDTH_M};
+use super::layout_types::{diverge_length, StationEnd, StationGoodsLayout, TRACK_HALF_WIDTH_M};
 use super::throat_fan::EndFan;
 use crate::core::{goods_train_length_for, SeparateReason};
 

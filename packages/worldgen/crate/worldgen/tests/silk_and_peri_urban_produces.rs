@@ -10,7 +10,7 @@ use fmg_worldgen::core::{
     TRADE_GOOD_COUNT, TRADE_GOOD_SPECS,
 };
 use fmg_worldgen::gen::city::cadastral_fields::{
-    resolve_parcel_output_for_label, resolve_parcel_produce, ParcelProduceContext, ParcelProduceInfo,
+    resolve_parcel_output_for_label, resolve_parcel_produce, ParcelClimate, ParcelProduceContext, ParcelProduceInfo,
 };
 use fmg_worldgen::gen::economy_trade::{compute_hinterland_scores, compute_production_and_demand, HinterlandScores};
 use fmg_worldgen::gen::rural_economy::describe_rural_site::DescribeRuralSiteArgs;
@@ -210,27 +210,32 @@ fn silk_production_and_luxury_demand_scale_with_culture_climate_sites_and_wealth
 #[test]
 fn peri_urban_silk_textiles_and_fallow_outputs_are_accurate() {
     let mulberry = resolve_parcel_produce(
-        GK::Orchard, AgrarianRegime::RicePaddy, S::EastAsian, B::TemperateDeciduousForest, 17.0, 1000.0, 0.50, None,
+        GK::Orchard, AgrarianRegime::RicePaddy, S::EastAsian, B::TemperateDeciduousForest,
+        ParcelClimate { temp_c: 17.0, precip_mm: 1000.0 }, 0.50, None,
     );
     assert_eq!((mulberry.label, mulberry.trade_good, mulberry.produces), ("Mulberry Grove", Some(G::RawSilk), Some("Raw Silk")));
 
     let flax = resolve_parcel_produce(
-        GK::Field, AgrarianRegime::OpenFieldStrips, S::MedievalEuropean, B::TemperateDeciduousForest, 12.0, 750.0, 0.85, None,
+        GK::Field, AgrarianRegime::OpenFieldStrips, S::MedievalEuropean, B::TemperateDeciduousForest,
+        ParcelClimate { temp_c: 12.0, precip_mm: 750.0 }, 0.85, None,
     );
     assert_eq!((flax.label, flax.trade_good, flax.produces), ("Flax", Some(G::Textiles), Some("Linen Fiber")));
 
     let cotton = resolve_parcel_produce(
-        GK::Field, AgrarianRegime::IrrigatedBasin, S::IslamicPersianate, B::Desert, 24.0, 180.0, 0.95, None,
+        GK::Field, AgrarianRegime::IrrigatedBasin, S::IslamicPersianate, B::Desert,
+        ParcelClimate { temp_c: 24.0, precip_mm: 180.0 }, 0.95, None,
     );
     assert_eq!((cotton.label, cotton.trade_good, cotton.produces), ("Cotton", Some(G::Textiles), Some("Cotton Fiber")));
 
     let fallow_field = resolve_parcel_produce(
-        GK::Field, AgrarianRegime::OpenFieldStrips, S::MedievalEuropean, B::TemperateDeciduousForest, 12.0, 750.0, 0.96, None,
+        GK::Field, AgrarianRegime::OpenFieldStrips, S::MedievalEuropean, B::TemperateDeciduousForest,
+        ParcelClimate { temp_c: 12.0, precip_mm: 750.0 }, 0.96, None,
     );
     assert_eq!((fallow_field.label, fallow_field.trade_good, fallow_field.produces), ("Fallow", None, None));
 
     let fallow_terrace = resolve_parcel_produce(
-        GK::Terrace, AgrarianRegime::HillsideTerrace, S::MedievalEuropean, B::TemperateDeciduousForest, 10.0, 750.0, 0.96, None,
+        GK::Terrace, AgrarianRegime::HillsideTerrace, S::MedievalEuropean, B::TemperateDeciduousForest,
+        ParcelClimate { temp_c: 10.0, precip_mm: 750.0 }, 0.96, None,
     );
     assert_eq!((fallow_terrace.label, fallow_terrace.trade_good, fallow_terrace.produces), ("Fallow", None, None));
 }
@@ -318,7 +323,10 @@ fn exhaustive_sweep_over_all_parcel_produce_combinations_upholds_invariants() {
                     let precip = if biome == B::Desert { 140.0 } else { 850.0 };
                     for ctx in &ctxs {
                         for roll in [0.05, 0.25, 0.45, 0.58, 0.72, 0.85, 0.96] {
-                            let info = resolve_parcel_produce(kind, regime, style, biome, temp, precip, roll, ctx.as_ref());
+                            let info = resolve_parcel_produce(
+                                kind, regime, style, biome, ParcelClimate { temp_c: temp, precip_mm: precip }, roll,
+                                ctx.as_ref(),
+                            );
                             assert_parcel_invariants(kind, info);
                         }
                     }

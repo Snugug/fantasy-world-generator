@@ -293,12 +293,13 @@ impl PeriUrbanBelt<'_, '_> {
         self.rail_lines = cs.rail_lines;
         self.read_site_climate();
         // 3. Generate concentric jittered Voronoi seeds filling the entire organic apron
-        self.cell_spacing = f64::max(105.0, f64::min(230.0, base_depth / 3.15));
-        self.ring_count = f64::max(2.0, f64::min(4.0, (base_depth / self.cell_spacing).round()));
+        self.cell_spacing = crate::math::clamp_nan_hi(base_depth / 3.15, 105.0, 230.0);
+        self.ring_count = crate::math::clamp_nan_hi((base_depth / self.cell_spacing).round(), 2.0, 4.0);
         // Inner guard ring (inside the urban core) so inner field cells meet the town organically
-        self.inner_guard_count = f64::max(
+        self.inner_guard_count = crate::math::clamp_nan_hi(
+            ((2.0 * PI * mean_urban_r) / (self.cell_spacing * 0.85)).round(),
             16.0,
-            f64::min(40.0, ((2.0 * PI * mean_urban_r) / (self.cell_spacing * 0.85)).round()),
+            40.0,
         );
     }
 

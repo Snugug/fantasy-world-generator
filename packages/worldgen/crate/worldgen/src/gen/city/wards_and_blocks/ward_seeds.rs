@@ -76,8 +76,7 @@ pub(crate) fn partition_wards_from_seeds(ctx: &CitySiteContext, rng: &mut Prng) 
     // Reserve id 1 for the realized urban-pad prepended after buildings are placed
     let mut ground = WardGround { ctx, rng, ground_areas: Vec::new(), ground_id: 2 };
 
-    for i in 0..source_wards.len() {
-        let w = &source_wards[i];
+    for (i, w) in source_wards.iter().enumerate() {
         let valid = ward_cell_ring(&base_poly, &seeds, i, ctx.base_radius_m);
         let centroid = polygon_centroid(&valid);
         let ward_style = ctx.palimpsest.ward_style(w, i);
@@ -139,11 +138,11 @@ fn separated_ward_seeds(ctx: &CitySiteContext, rng: &mut Prng) -> Vec<Pt> {
 fn ward_cell_ring(base_poly: &[Pt], seeds: &[Pt], i: usize, base_radius_m: f64) -> Vec<Pt> {
     let seed_a = seeds[i];
     let mut poly: Vec<Pt> = base_poly.to_vec();
-    for j in 0..seeds.len() {
+    for (j, &seed_b) in seeds.iter().enumerate() {
         if i == j {
             continue;
         }
-        poly = clip_polygon_by_bisector(&poly, seed_a, seeds[j]);
+        poly = clip_polygon_by_bisector(&poly, seed_a, seed_b);
         if poly.len() < 3 {
             break;
         }
@@ -167,7 +166,7 @@ fn min_edge_distance(ring: &[Pt], p: Pt) -> f64 {
         let edy = eb[1] - ea[1];
         let el2 = edx * edx + edy * edy;
         let u = if el2 > 1e-6 {
-            f64::max(0.0, f64::min(1.0, ((p[0] - ea[0]) * edx + (p[1] - ea[1]) * edy) / el2))
+            crate::math::clamp_nan_hi(((p[0] - ea[0]) * edx + (p[1] - ea[1]) * edy) / el2, 0.0, 1.0)
         } else {
             0.0
         };
@@ -206,7 +205,7 @@ impl WardGround<'_, '_> {
         let cluster_max_r = f64::min(self.ctx.base_radius_m * 0.82, 1100.0);
         for c in 0..crown_count {
             let ang = (c as f64 / crown_count as f64) * PI * 2.0 + ward.i as f64 * 0.7;
-            let dist = (0.12 + self.rng.next() * 0.80) * cluster_max_r;
+            let dist = (0.12 + self.rng.next_unit() * 0.80) * cluster_max_r;
             let anchor = if c % 2 == 0 { ward.centroid } else { self.ctx.center };
             let radius_scale = if c % 2 == 0 { 0.45 } else { 1.0 };
             let cx = anchor[0] + f64::cos(ang) * dist * radius_scale;
@@ -245,7 +244,7 @@ impl WardGround<'_, '_> {
         let n_verts = 12;
         for vi in 0..n_verts {
             let a = (vi as f64 / n_verts as f64) * PI * 2.0;
-            let jitter = 0.86 + self.rng.next() * 0.24;
+            let jitter = 0.86 + self.rng.next_unit() * 0.24;
             let lx = f64::cos(a) * rx * jitter;
             let ly = f64::sin(a) * ry * jitter;
             let cos_a = f64::cos(p_ang);

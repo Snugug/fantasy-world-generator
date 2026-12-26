@@ -1,5 +1,6 @@
 //! Cutting one street where it meets the station.
 
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::station_street_cut::{CutLineState, Piece};
 use super::street_line_emitter::raw_line;
 use crate::core::CityStreetTier;
@@ -192,7 +193,7 @@ impl CutLineState<'_, '_> {
             let mid: Pt = [(g.from[0] + p[0]) / 2.0, (g.from[1] + p[1]) / 2.0];
             let bridge = g.platform || self.double_track_toward(mid);
             let rails = self.rails_between(g.from, p);
-            self.net.add_crossing(self.ctx, g.from, p, lc.tier, lc.width_m, bridge, &rails);
+            self.net.add_crossing(self.ctx, g.from, p, CarriedStreet { tier: lc.tier, width_m: lc.width_m }, bridge, &rails);
         } else {
             self.cl_finish(&mut side.run, &mut side.run_cut_start, true, lc.tier, lc.width_m);
             side.run_cut_start = true;

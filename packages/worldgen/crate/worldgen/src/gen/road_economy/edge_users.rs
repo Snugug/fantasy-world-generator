@@ -5,7 +5,7 @@ use crate::gen::road_economy::EdgeSurfacesExt;
 use super::surface_rank;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_graph::{road_edge_key, RoadEdgeKey};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// Inline small set of link ids (zero heap allocations for the common `<= 4` users per edge).
 #[derive(Clone, Debug, Default)]
@@ -126,56 +126,38 @@ pub fn move_link(users: &mut EdgeUsers, net: &mut LandNetwork, link_idx: usize, 
 
 const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, RoadSurface::PavedRoad];
 
-/// Road keeps its surface only while a link that needs it uses it (see the TS).
-pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: Vec<(RoadEdgeKey, u8)> = Vec::new();
+/// The lowest surface rank among the edges of link `li`.
+fn lowest_rank_of_link(net: &LandNetwork, li: usize) -> u8 {
+    let cells = &net.links[li].cells;
+    let mut lowest = 2u8;
+    for k in 0..cells.len().saturating_sub(1) {
+        let key = road_edge_key(cells[k], cells[k + 1]);
+        lowest = lowest.min(surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)));
+    }
+    lowest
+}
+
+/// Road keeps its surface only while a link that needs it uses it (see the TS): each unpinned
+/// edge of `keys` falls to the highest of the lowest surfaces of the links using it.
+///
+/// `users` (in step with `net.links`) says which links those are, so each such link's line is
+/// walked once for its lowest surface and no other line is read. All the ranks are worked out
+/// before any surface is changed.
+pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: &EdgeUsers) {
+    let mut lowest_of: FxHashMap<u32, u8> = FxHashMap::default();
+    let mut wanted: Vec<(RoadEdgeKey, u8)> = Vec::with_capacity(keys.len());
     for &key in keys {
-        if !net.pinned_edges.contains(&key) && !wanted.iter().any(|(k, _)| *k == key) {
-            wanted.push((key, 0));
-        }
-    }
-    if wanted.is_empty() {
-        return;
-    }
-    let touching: Vec<usize> = match users {
-        Some(users) => {
-            let mut ids: Vec<u32> = Vec::new();
-            let mut seen: FxHashSet<u32> = FxHashSet::default();
-            for (key, _) in &wanted {
-                if let Some(set) = users.users_of.get(key) {
-                    for &id in set.iter() {
-                        if seen.insert(id) {
-                            ids.push(id);
-                        }
-                    }
-                }
-            }
-            ids.iter().map(|id| users.link_by_id[id]).collect()
-        }
-        None => (0..net.links.len()).collect(),
-    };
-    for li in touching {
-        let cells = &net.links[li].cells;
-        let mut lowest = 2u8;
-        let mut touches = false;
-        for k in 0..cells.len().saturating_sub(1) {
-            let key = road_edge_key(cells[k], cells[k + 1]);
-            lowest = lowest.min(surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)));
-            if wanted.iter().any(|(wk, _)| *wk == key) {
-                touches = true;
-            }
-        }
-        if !touches {
+        if net.pinned_edges.contains(&key) {
             continue;
         }
-        for k in 0..cells.len().saturating_sub(1) {
-            let key = road_edge_key(cells[k], cells[k + 1]);
-            if let Some((_, w)) = wanted.iter_mut().find(|(wk, _)| *wk == key) {
-                if lowest > *w {
-                    *w = lowest;
-                }
+        let mut rank = 0u8;
+        if let Some(set) = users.users_of.get(&key) {
+            for &id in set.iter() {
+                let lowest = *lowest_of.entry(id).or_insert_with(|| lowest_rank_of_link(net, users.link_by_id[&id]));
+                rank = rank.max(lowest);
             }
         }
+        wanted.push((key, rank));
     }
     for &(key, rank) in &wanted {
         if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) > rank {
@@ -222,44 +204,24 @@ fn remove_unused_edge(state: &WorldState, net: &mut LandNetwork, key: RoadEdgeKe
         return;
     }
     let (u, v) = key;
-    let cc = net.road_graph.cell_count;
-    net.road_graph.edge_numbers.remove(&(u * cc + v));
     detach_directed_edge(state, net, u, v);
     detach_directed_edge(state, net, v, u);
     net.surface_of_edge.set(key, RoadSurface::Trail);
 }
 
-/// Prunes unpinned edges in `keys` that are no longer used by any active link in `net.links`.
-pub fn prune_unused_edges(state: &WorldState, net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
+/// Prunes the unpinned edges of `keys` that no link uses any more (`users` in step with `net.links`).
+pub fn prune_unused_edges(state: &WorldState, net: &mut LandNetwork, keys: &[RoadEdgeKey], users: &EdgeUsers) {
     let mut candidates: Vec<RoadEdgeKey> = Vec::new();
     for &key in keys {
-        if !net.pinned_edges.contains(&key) && net.road_graph.edges.contains(&key) {
-            if let Some(u) = users {
-                if u.users_of.get(&key).is_some_and(|s| !s.is_empty()) {
-                    continue;
-                }
-            }
+        if !net.pinned_edges.contains(&key)
+            && net.road_graph.edges.contains(&key)
+            && users.users_of.get(&key).is_none_or(LinkIdSet::is_empty)
+        {
             candidates.push(key);
         }
     }
-    if candidates.is_empty() {
-        return;
-    }
     candidates.sort_unstable();
     candidates.dedup();
-    if users.is_none() {
-        for link in &net.links {
-            for k in 0..link.cells.len().saturating_sub(1) {
-                let key = road_edge_key(link.cells[k], link.cells[k + 1]);
-                if let Ok(pos) = candidates.binary_search(&key) {
-                    candidates.remove(pos);
-                    if candidates.is_empty() {
-                        return;
-                    }
-                }
-            }
-        }
-    }
     for key in candidates {
         remove_unused_edge(state, net, key);
     }

@@ -90,8 +90,8 @@ fn spatial_indices_match_brute_force_across_all_templates() {
         let mut rng = create_prng(9001 + ti as u32);
 
         for _ in 0..500 {
-            let lon = b.min_lon + (b.max_lon - b.min_lon) * rng.next();
-            let lat = b.min_lat + (b.max_lat - b.min_lat) * rng.next();
+            let lon = b.min_lon + (b.max_lon - b.min_lon) * rng.next_unit();
+            let lat = b.min_lat + (b.max_lat - b.min_lat) * rng.next_unit();
 
             let fast_dry = is_on_rendered_dry_land(&state, lon, lat);
             let slow_dry = brute_force_is_on_rendered_dry_land(&state, lon, lat);
@@ -121,7 +121,7 @@ fn sweep_line_matches_brute_force_exact_earliest_intersection() {
         let n = 40 + case * 3;
         let mut pts: Vec<Point2D> = Vec::with_capacity(n);
         for _ in 0..n {
-            pts.push([(rng.next() * 10.0) as f32 as f64, (rng.next() * 10.0) as f32 as f64]);
+            pts.push([(rng.next_unit() * 10.0) as f32 as f64, (rng.next_unit() * 10.0) as f32 as f64]);
         }
 
         // Brute-force open polyline earliest intersection.

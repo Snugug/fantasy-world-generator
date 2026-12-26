@@ -10,7 +10,7 @@ use super::symbol_layout::{
     compute_icon_box, emit_glyph_run, measure_text, settlement_zoom_scale, try_emit_centered, BoxCollisionIndex,
     CenteredSpec, SymbolAcc, PX_TO_TILE,
 };
-use super::types::{GlyphMetricsTable, RawMesh, RANK_MARKER_CHARS};
+use super::types::{GlyphMetricsTable, GlyphRun, RawMesh, RANK_MARKER_CHARS};
 use crate::tile_clip::{ClipBox, TileFrame, TILE_EXTENT};
 
 const SYMBOL_BUF: f64 = 1024.0;
@@ -145,12 +145,8 @@ fn place_city_icons<'a>(
             if let Some(g) = atlas.get(s.marker_char) {
                 let h = s.half_icon as f32;
                 acc.push_quad(
-                    s.pt[0] as f32,
-                    s.pt[1] as f32,
-                    -h,
-                    -h,
-                    h,
-                    h,
+                    [s.pt[0] as f32, s.pt[1] as f32],
+                    [-h, -h, h, h],
                     [g.u0, g.v0, g.u1, g.v1],
                     [s.icon_size as f32, s.halo_width, s.priority, s.icon_cat],
                 );
@@ -187,7 +183,10 @@ fn compile_city_labels(cache: &SliceTileCache, atlas: &GlyphMetricsTable, frame:
         tree.insert(bx);
         if s.in_tile {
             let params = [s.font_size as f32, s.halo_width, s.priority, s.text_cat];
-            emit_glyph_run(&mut acc, atlas, s.pt, s.name, sx, by, s.font_size, 0.0, params);
+            emit_glyph_run(
+                &mut acc, atlas, s.pt,
+                GlyphRun { text: s.name, start_x: sx, baseline_y: by, font_size: s.font_size, tracking: 0.0 }, params,
+            );
         }
     }
     acc.into_raw()

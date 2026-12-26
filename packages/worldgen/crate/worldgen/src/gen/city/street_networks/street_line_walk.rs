@@ -1,7 +1,7 @@
 //! Point-by-point dry-land walk and river-crossing tracking for `StreetNetworkState::add_line`.
 
 use super::generate_street_network::StreetNetworkState;
-use super::street_line_emitter::{bisect, BankBBridge, LineChecks};
+use super::street_line_emitter::{bisect, BankBBridge, LineChecks, SegmentFree};
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
@@ -88,11 +88,12 @@ impl StreetNetworkState {
                 let near_teleport = self.teleport_hub_pos.is_some_and(|t| {
                     s_max_x >= t[0] - 38.0 && s_min_x <= t[0] + 38.0 && s_max_y >= t[1] - 38.0 && s_min_y <= t[1] + 38.0
                 });
-                if near_teleport {
-                    seg_near_rail = true;
-                } else if self.skyport_hub_pos.is_some_and(|t| {
-                    s_max_x >= t[0] - 40.0 && s_min_x <= t[0] + 40.0 && s_max_y >= t[1] - 40.0 && s_min_y <= t[1] + 40.0
-                }) {
+                let near_skyport = || {
+                    self.skyport_hub_pos.is_some_and(|t| {
+                        s_max_x >= t[0] - 40.0 && s_min_x <= t[0] + 40.0 && s_max_y >= t[1] - 40.0 && s_min_y <= t[1] + 40.0
+                    })
+                };
+                if near_teleport || near_skyport() {
                     seg_near_rail = true;
                 }
             }
@@ -214,7 +215,7 @@ impl StreetNetworkState {
         let wf = hz.water_free && walk.prev_seg_water_free;
         let rf = hz.rail_free && walk.prev_seg_rail_free;
         let p_entry = bisect(cur_pt, walk.prev_pt, |x, y| {
-            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, x, y, wf, rf)
+            self.alb_is_point_ok(ctx, lc, [x, y], SegmentFree { water: wf, rail: rf })
         });
         if let Some((c_in, c_len)) = walk.crossing {
             if lc.allow_bridge && !at.in_ocean && !at.in_rail && at.in_env {
@@ -234,7 +235,7 @@ impl StreetNetworkState {
         let wf = hz.water_free && walk.prev_seg_water_free;
         let rf = hz.rail_free && walk.prev_seg_rail_free;
         let p_exit = bisect(walk.prev_pt, cur_pt, |x, y| {
-            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, x, y, wf, rf)
+            self.alb_is_point_ok(ctx, lc, [x, y], SegmentFree { water: wf, rail: rf })
         });
         let tail = walk.run[walk.run.len() - 1];
         if crate::math::len2(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {

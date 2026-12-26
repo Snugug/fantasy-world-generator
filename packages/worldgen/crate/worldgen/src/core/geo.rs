@@ -24,7 +24,7 @@ pub fn rad_to_deg(rad: f64) -> f64 {
 }
 
 pub fn clamp_lat(lat: f64) -> f64 {
-    f64::max(-MAX_MERCATOR_LAT, f64::min(MAX_MERCATOR_LAT, lat))
+    crate::math::clamp_nan_hi(lat, -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
 }
 
 /// `haversineMeters(lon1, lat1, lon2, lat2, radiusMeters = EARTH_RADIUS_METERS)`.
@@ -73,7 +73,7 @@ pub fn haversine_lat_lower_bound_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f
         return 0.0;
     }
     let d_lat = deg_to_rad(lat2 - lat1).abs();
-    if !(d_lat <= std::f64::consts::PI) {
+    if d_lat > std::f64::consts::PI || d_lat.is_nan() {
         return 0.0;
     }
     radius_meters * d_lat * (1.0 - 1e-6)

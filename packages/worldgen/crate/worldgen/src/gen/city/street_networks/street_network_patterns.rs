@@ -2,6 +2,8 @@
 //! chosen, and the axial, causeway, ribbon, ring-camp and contour patterns. The rest are in
 //! `exotic_street_patterns.rs`.
 
+use super::street_line_emitter::LineLimits;
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
@@ -94,7 +96,10 @@ impl StreetNetworkState {
         let m = self.match_external_approaches_to_axes(ctx, 0.72, core_outer_ring_r * 0.72);
         for k in 0..4 {
             let a = m.arm_targets[k].unwrap_or(m.nom_angles[k]);
-            self.add_spoke(ctx, a, inner_sq, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
+            self.add_spoke(
+                ctx, Spoke { angle: a, r_start: inner_sq, r_end: outer_ring_r, curve_amt: 0.0 }, T::Arterial,
+                profile.arterial_width_m, true,
+            );
             self.gate_points.push(GatePoint {
                 pos: [cx + f64::cos(a) * outer_ring_r, cy + f64::sin(a) * outer_ring_r],
                 angle_rad: a,
@@ -110,16 +115,20 @@ impl StreetNetworkState {
         }
         if allow_alley {
             let step = profile.block_size_m;
-            let n_lines = f64::max(1.0, f64::min(6.0, ((max_sq * 0.9) / step).floor()));
+            let n_lines = crate::math::clamp_nan_hi(((max_sq * 0.9) / step).floor(), 1.0, 6.0);
             let mut k = -n_lines;
             while k <= n_lines {
                 if k != 0.0 {
                     let off = k * step;
                     if off.abs() < max_sq * 0.92 {
                         let p = vec![self.rot_pt(off, -max_sq), self.rot_pt(off, max_sq)];
-                        self.add_line(ctx, T::Alley, p, profile.alley_width_m, true, true, false);
+                        self.add_line(ctx, T::Alley, p, profile.alley_width_m, LineLimits {
+                            check_dry: true, clip_to_city: true, allow_station: false,
+                        });
                         let p = vec![self.rot_pt(-max_sq, off), self.rot_pt(max_sq, off)];
-                        self.add_line(ctx, T::Alley, p, profile.alley_width_m, true, true, false);
+                        self.add_line(ctx, T::Alley, p, profile.alley_width_m, LineLimits {
+                            check_dry: true, clip_to_city: true, allow_station: false,
+                        });
                     }
                 }
                 k += 1.0;
@@ -139,11 +148,16 @@ impl StreetNetworkState {
             let d = base_radius_m * rng.range(0.46, 0.72);
             let hp: Pt = [cx + f64::cos(a) * d, cy + f64::sin(a) * d];
             hubs.push(hp);
-            self.add_spoke(ctx, a, inner_ring_r, d, T::Causeway, profile.arterial_width_m, 0.0, true);
+            self.add_spoke(
+                ctx, Spoke { angle: a, r_start: inner_ring_r, r_end: d, curve_amt: 0.0 }, T::Causeway,
+                profile.arterial_width_m, true,
+            );
         }
         for i in 0..hubs.len() {
             let next = (i + 1) % hubs.len();
-            self.add_line(ctx, T::Secondary, vec![hubs[i], hubs[next]], profile.secondary_width_m, true, true, false);
+            self.add_line(ctx, T::Secondary, vec![hubs[i], hubs[next]], profile.secondary_width_m, LineLimits {
+                check_dry: true, clip_to_city: true, allow_station: false,
+            });
         }
     }
 
@@ -173,7 +187,7 @@ impl StreetNetworkState {
                 pts.push([cx + ux * along + nx * (offset + arc_bend), cy + uy * along + ny * (offset + arc_bend)]);
             }
             let (tier, w) = if r == 0.0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
-            self.add_line(ctx, tier, pts, w, true, true, false);
+            self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: true, allow_station: false });
             r += 1.0;
         }
         let max_off = (ribbons - 1.3) * profile.block_size_m * 0.9;
@@ -188,9 +202,7 @@ impl StreetNetworkState {
                     [cx + ux * along + nx * max_off, cy + uy * along + ny * max_off],
                 ],
                 profile.secondary_width_m,
-                true,
-                true,
-                false,
+                LineLimits { check_dry: true, clip_to_city: true, allow_station: false },
             );
         }
     }
@@ -204,8 +216,14 @@ impl StreetNetworkState {
         for r in 1..=rings {
             self.add_arc_ring(ctx, base_radius_m * (0.34 + r as f64 * 0.14), 24.0, T::Secondary, profile.secondary_width_m, 0.015);
         }
-        self.add_spoke(ctx, primary_axis_rad, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
-        self.add_spoke(ctx, primary_axis_rad + PI, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
+        self.add_spoke(
+            ctx, Spoke { angle: primary_axis_rad, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 },
+            T::Arterial, profile.arterial_width_m, true,
+        );
+        self.add_spoke(
+            ctx, Spoke { angle: primary_axis_rad + PI, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 },
+            T::Arterial, profile.arterial_width_m, true,
+        );
     }
 
     /// Terraced: bands along the contour, and an arterial up and down the slope.
@@ -230,9 +248,17 @@ impl StreetNetworkState {
                 pts.push([cx + along * c_cos - (off + curve) * c_sin, cy + along * c_sin + (off + curve) * c_cos]);
             }
             let (tier, w) = if b == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
-            self.add_line(ctx, tier, pts, w, true, true, false);
+            self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: true, allow_station: false });
         }
-        self.add_spoke(ctx, contour_angle_rad + PI * 0.5, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
-        self.add_spoke(ctx, contour_angle_rad - PI * 0.5, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
+        self.add_spoke(
+            ctx,
+            Spoke { angle: contour_angle_rad + PI * 0.5, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 },
+            T::Arterial, profile.arterial_width_m, true,
+        );
+        self.add_spoke(
+            ctx,
+            Spoke { angle: contour_angle_rad - PI * 0.5, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 },
+            T::Arterial, profile.arterial_width_m, true,
+        );
     }
 }

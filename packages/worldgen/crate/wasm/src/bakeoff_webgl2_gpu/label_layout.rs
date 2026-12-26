@@ -8,23 +8,6 @@ pub const DRAWN_SYMBOL_STRIDE: usize = 12;
 /// Number of world-level symbol layers sharing `WorldGpuLabels`.
 pub const WORLD_SYMBOL_LAYER_COUNT: usize = 9;
 
-/// Surviving drawn symbol record packed into `visible_symbols_snapshot()` (12 `f32` per entry).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DrawnSymbolBox {
-    pub left_css: f32,
-    pub top_css: f32,
-    pub right_css: f32,
-    pub bottom_css: f32,
-    pub anchor_x_css: f32,
-    pub anchor_y_css: f32,
-    pub lon: f32,
-    pub lat: f32,
-    pub category: u32,
-    pub layer_id: u32,
-    pub entity_id: u32,
-    pub symbol_kind: u32,
-}
-
 /// Maps one of the 9 world symbol `StudioLayerId`s to its bucket index (`0..9`).
 #[inline]
 pub const fn world_symbol_bucket(layer_id: u32) -> Option<usize> {
@@ -121,7 +104,7 @@ pub fn label_screen_box(rec: &GpuLabelRecord, sx: f64, sy: f64, zoom: f32) -> [f
 }
 
 /// Tight glyph-quad bounding box offset `[min_x, min_y, max_x, max_y]` (unscaled CSS px) for
-/// `DrawnSymbolBox` hit-testing and focus frames, stripping collision-avoidance padding from
+/// drawn-symbol hit-testing and focus frames, stripping collision-avoidance padding from
 /// centered region titles (`country`, `province`, `municipality`) to match `c71a779d`.
 #[inline]
 pub fn drawn_symbol_box_off(rec: &GpuLabelRecord, box_off: [f32; 4]) -> [f64; 4] {

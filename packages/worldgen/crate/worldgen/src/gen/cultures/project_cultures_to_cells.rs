@@ -64,7 +64,7 @@ fn build_settlement_culture_csr(settlements: &[Settlement], fallback_living_id: 
         } else {
             for &(cid, share) in &entries {
                 id_list.push(cid as f64);
-                weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
+                weight_list.push(crate::math::clamp_nan_hi((share * 255.0).round(), 1.0, 255.0));
             }
         }
         offsets[i + 1] = id_list.len() as u32;
@@ -272,10 +272,9 @@ fn fill_culture_share_arrays(
         let own_idx = owner[c] as usize;
         let src = csr.offsets[own_idx] as usize;
         cult_arr[c] = csr.ids[src];
-        for k in 0..dst_end - dst {
-            new_ids[dst + k] = csr.ids[src + k];
-            new_weights[dst + k] = csr.weights[src + k];
-        }
+        let src_end = src + (dst_end - dst);
+        new_ids[dst..dst_end].copy_from_slice(&csr.ids[src..src_end]);
+        new_weights[dst..dst_end].copy_from_slice(&csr.weights[src..src_end]);
     }
     (new_ids, new_weights)
 }

@@ -1,6 +1,6 @@
 //! Implements `add_pangea_plates` for tectonics.
 
-use super::add_plate::RegimePlatesAddPlate;
+use super::add_plate::{RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier, PlateSeed};
 use crate::core::TectonicCrustKind;
@@ -44,11 +44,11 @@ struct PangeaAssembly {
 
 /// Mode 0: a northern and a southern craton around an eastern gulf at `gulf_y`, plus a north-eastern block.
 fn push_gulf_cratons(args: &mut BuildRegimePlatesArgs<'_>, cratons: &mut Vec<CratonSpec>, tilt: f64, gulf_y: f64) {
-    let south_larger = args.rng.next() < 0.7;
+    let south_larger = args.rng.next_unit() < 0.7;
     let north_w = if south_larger { args.rng.range(0.96, 1.06) } else { args.rng.range(1.06, 1.14) };
     let south_w = if south_larger { args.rng.range(1.06, 1.15) } else { args.rng.range(0.96, 1.06) };
 
-    let north_step = if args.rng.next() < 0.5 { 1.0 } else { -1.0 };
+    let north_step = if args.rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
     let u0 = 0.41 + args.rng.range(-0.025, 0.025);
     let vx0 = args.rng.range(0.08, 0.24);
     let vy0 = -args.rng.range(0.50, 0.70);
@@ -185,7 +185,10 @@ fn add_craton_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlates
     for c in cratons {
         let cu = clamp(c.u + shift_u, 0.28, 0.72);
         let cv = clamp(c.v + shift_v, 0.24, 0.76);
-        let idx = ap.add_plate(args, cu * sx, cv * sy, TectonicCrustKind::Continental, c.vx, c.vy, c.weight, c.spread, c.tier, 0);
+        let idx = ap.add_plate(args, PlateSpec {
+            cx: cu * sx, cy: cv * sy, crust_kind: TectonicCrustKind::Continental, vx: c.vx, vy: c.vy,
+            weight: c.weight, sub_seed_spread: c.spread, tier: c.tier, hemisphere: 0,
+        });
         for es in c.extra_seeds {
             ap.plates[idx].seeds.push(PlateSeed {
                 x: clamp(es.u + shift_u, 0.26, 0.74) * sx,
@@ -215,7 +218,10 @@ fn add_embayment_plate(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlat
     let emb_vx = if emb_sub { -args.rng.range(0.55, 0.75) } else { args.rng.range(0.05, 0.22) };
     let emb_vy = if emb_sub { args.rng.range(0.18, 0.36) } else { args.rng.range(-0.14, 0.14) };
     let emb_w = if mode == 0 { 1.00 } else { 1.04 };
-    let p_east = ap.add_plate(args, emb_u * sx, emb_v * sy, TectonicCrustKind::Oceanic, emb_vx, emb_vy, emb_w, 0.15, ContinentTier::None, 0);
+    let p_east = ap.add_plate(args, PlateSpec {
+        cx: emb_u * sx, cy: emb_v * sy, crust_kind: TectonicCrustKind::Oceanic, vx: emb_vx, vy: emb_vy, weight: emb_w,
+        sub_seed_spread: 0.15, tier: ContinentTier::None, hemisphere: 0,
+    });
     if mode == 0 {
         let w_inner = args.rng.range(0.82, 0.90);
         ap.plates[p_east].seeds.push(PlateSeed {
@@ -241,7 +247,10 @@ fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesA
     let wy = (0.50 + args.rng.range(-0.07, 0.07)) * sy;
     let wvx = if west_sub { args.rng.range(0.62, 0.84) } else { -args.rng.range(0.06, 0.20) };
     let wvy = args.rng.range(-0.14, 0.14);
-    let p_west = ap.add_plate(args, 0.05 * sx, wy, TectonicCrustKind::Oceanic, wvx, wvy, 1.10, 0.22, ContinentTier::None, 0);
+    let p_west = ap.add_plate(args, PlateSpec {
+        cx: 0.05 * sx, cy: wy, crust_kind: TectonicCrustKind::Oceanic, vx: wvx, vy: wvy, weight: 1.10,
+        sub_seed_spread: 0.22, tier: ContinentTier::None, hemisphere: 0,
+    });
     let wb_x = args.rng.range(0.14, 0.22) * sx;
     let wb_y = args.rng.range(0.28, 0.72) * sy;
     ap.plates[p_west].seeds.push(PlateSeed { x: wb_x, y: wb_y, weight: 0.74 });
@@ -250,7 +259,10 @@ fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesA
     let s_x = 0.50 * sx + args.rng.range(-0.05, 0.05) * sx;
     let svx = args.rng.range(-0.14, 0.14);
     let svy = if south_sub { args.rng.range(0.62, 0.82) } else { -args.rng.range(0.06, 0.20) };
-    let p_south = ap.add_plate(args, s_x, -0.05 * sy, TectonicCrustKind::Oceanic, svx, svy, 1.08, 0.22, ContinentTier::None, 0);
+    let p_south = ap.add_plate(args, PlateSpec {
+        cx: s_x, cy: -0.05 * sy, crust_kind: TectonicCrustKind::Oceanic, vx: svx, vy: svy, weight: 1.08,
+        sub_seed_spread: 0.22, tier: ContinentTier::None, hemisphere: 0,
+    });
     let sb_x = args.rng.range(0.32, 0.68) * sx;
     let sb_y = args.rng.range(0.14, 0.21) * sy;
     ap.plates[p_south].seeds.push(PlateSeed { x: sb_x, y: sb_y, weight: 0.82 });
@@ -258,7 +270,10 @@ fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesA
     let nx = 0.50 * sx + args.rng.range(-0.05, 0.05) * sx;
     let nvx = args.rng.range(-0.16, 0.16);
     let nvy = args.rng.range(0.06, 0.22);
-    let p_north = ap.add_plate(args, nx, 1.07 * sy, TectonicCrustKind::Oceanic, nvx, nvy, 1.06, 0.22, ContinentTier::None, 0);
+    let p_north = ap.add_plate(args, PlateSpec {
+        cx: nx, cy: 1.07 * sy, crust_kind: TectonicCrustKind::Oceanic, vx: nvx, vy: nvy, weight: 1.06,
+        sub_seed_spread: 0.22, tier: ContinentTier::None, hemisphere: 0,
+    });
     let nb_x = args.rng.range(0.32, 0.68) * sx;
     let nb_y = args.rng.range(0.79, 0.86) * sy;
     ap.plates[p_north].seeds.push(PlateSeed { x: nb_x, y: nb_y, weight: 0.82 });
@@ -266,11 +281,14 @@ fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesA
     let ey = (0.50 + args.rng.range(-0.07, 0.07)) * sy;
     let evx = -args.rng.range(0.32, 0.52);
     let evy = args.rng.range(-0.14, 0.14);
-    ap.add_plate(args, 1.08 * sx, ey, TectonicCrustKind::Oceanic, evx, evy, 1.02, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 1.08 * sx, cy: ey, crust_kind: TectonicCrustKind::Oceanic, vx: evx, vy: evy, weight: 1.02,
+        sub_seed_spread: 0.22, tier: ContinentTier::None, hemisphere: 0,
+    });
 }
 
 pub fn add_pangea_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let mode_roll = args.rng.next();
+    let mode_roll = args.rng.next_unit();
     let mode: u8 = if mode_roll < 0.45 {
         0
     } else if mode_roll < 0.75 {

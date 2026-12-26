@@ -3,12 +3,18 @@
 
 pub mod bakeoff_runtime;
 pub mod bakeoff_webgl2_gpu;
+mod glyph_atlas;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
+use bakeoff_runtime::decode_glyph_atlas;
 use bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
 use fmg_worldgen::bakeoff_tiles::SliceTileCache;
+use fmg_worldgen::bakeoff_world_gpu::SceneWarmup;
+use fmg_worldgen::glyph_atlas::GlyphAtlas;
 use fmg_worldgen::pipeline;
+use glyph_atlas::GlyphAtlasView;
 use wasm_bindgen::prelude::*;
 
 pub use wasm_bindgen_rayon::init_thread_pool;
@@ -54,6 +60,10 @@ pub fn generate_markov_word(namebase: &[u8], seed: u32, used_names: &[u8]) -> Re
 pub struct WorldHandle {
     world: Arc<pipeline::LoadedWorld>,
     slice_cache: Option<Arc<SliceTileCache>>,
+    /// The render scene being built on the pool since `start_render_warmup`.
+    warmup: Option<SceneWarmup>,
+    /// This world's glyph atlas, built when first asked for.
+    glyph_atlas: Option<Rc<GlyphAtlas>>,
 }
 
 #[wasm_bindgen]
@@ -63,6 +73,8 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::from_jsb(state).map_err(err)?),
             slice_cache: None,
+            warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -76,6 +88,8 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?),
             slice_cache: None,
+            warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -84,6 +98,8 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_mesh_jsb(params).map_err(err)?),
             slice_cache: None,
+            warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -98,33 +114,43 @@ impl WorldHandle {
             .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
         world.finish_generate(&mut progress);
         self.slice_cache = None;
+        self.warmup = None;
+        self.glyph_atlas = None;
         Ok(())
     }
 
-    /// Attaches this resident `WorldHandle` directly to the Rust WebGL2 GPU-First renderer with
-    /// zero `WorldState` duplication. Returns `[min_lon, min_lat, max_lon, max_lat]`.
-    pub fn attach_to_renderer(
-        &mut self,
-        engine: &mut BakeoffWebGl2GpuEngine,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        if self.slice_cache.is_none() {
-            let world = Arc::get_mut(&mut self.world)
-                .ok_or_else(|| JsError::new("WorldHandle tile caches must be initialized before sharing"))?;
-            self.slice_cache = Some(Arc::new(SliceTileCache::build(world)));
+    /// Starts building this world's render scene on the Rayon pool and returns at once, so the
+    /// build overlaps whatever the caller does before `attach_to_renderer`, which collects it.
+    pub fn start_render_warmup(&mut self) {
+        if self.slice_cache.is_none() && self.warmup.is_none() {
+            let metrics = decode_glyph_atlas(&self.atlas().packed_metrics());
+            self.warmup = Some(SceneWarmup::start(Arc::clone(&self.world), metrics));
         }
-        let cache = Arc::clone(self.slice_cache.as_ref().unwrap());
-        engine.attach_loaded_world(
-            Arc::clone(&self.world),
-            cache,
-            packed_glyph_metrics,
-            glyph_atlas_r8,
-            atlas_w,
-            atlas_h,
-        )
+    }
+
+    fn atlas(&mut self) -> Rc<GlyphAtlas> {
+        let world = &self.world;
+        let atlas = self.glyph_atlas.get_or_insert_with(|| Rc::new(glyph_atlas::build_atlas(&world.glyph_atlas_charset())));
+        Rc::clone(atlas)
+    }
+
+    /// The glyph atlas this world's labels and markers are drawn from: every character of its
+    /// names. Built on the first call (or by `attach_to_renderer`) and kept.
+    pub fn glyph_atlas(&mut self) -> GlyphAtlasView {
+        GlyphAtlasView::new(self.atlas())
+    }
+
+    /// Attaches this resident `WorldHandle` directly to the Rust WebGL2 GPU-First renderer with
+    /// zero `WorldState` duplication, with its glyph atlas. Returns `[min_lon, min_lat, max_lon, max_lat]`.
+    pub fn attach_to_renderer(&mut self, engine: &mut BakeoffWebGl2GpuEngine) -> Result<Vec<f64>, JsError> {
+        let atlas = self.atlas();
+        let (metrics, width, height) = (atlas.packed_metrics(), atlas.width as u32, atlas.height as u32);
+        if let Some(warm) = self.warmup.take().and_then(SceneWarmup::finish) {
+            self.slice_cache = Some(Arc::clone(&warm.slice_cache));
+            return engine.attach_warm_world(Arc::clone(&self.world), warm, &metrics, &atlas.texels, width, height);
+        }
+        let cache = Arc::clone(self.slice_cache.get_or_insert_with(|| Arc::new(SliceTileCache::build(&self.world))));
+        engine.attach_loaded_world(Arc::clone(&self.world), cache, &metrics, &atlas.texels, width, height)
     }
 
     /// Encodes the resident world to JSB bytes.
@@ -153,10 +179,8 @@ impl WorldHandle {
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE call.
-    pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Result<Vec<u8>, JsError> {
-        let world = Arc::get_mut(&mut self.world)
-            .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
-        Ok(world.compile_tile_bundle(z, x, y))
+    pub fn compile_tile_bundle(&self, z: u32, x: u32, y: u32) -> Vec<u8> {
+        self.world.compile_tile_bundle(z, x, y)
     }
 
     /// Executes pure-Rust spatial hit-testing on the resident world and returns JSB `HitTestResult`.

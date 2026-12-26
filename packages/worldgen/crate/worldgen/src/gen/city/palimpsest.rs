@@ -96,7 +96,7 @@ fn syncretic_base_share_of(settlement: &Settlement, arch: &SettlementArchitectur
         (Some(id), Some(shares)) => shares.get(&id).copied().unwrap_or(0.4),
         _ => 0.4,
     };
-    f64::max(0.32, f64::min(0.5, raw_syncretic_share))
+    crate::math::clamp_nan_hi(raw_syncretic_share, 0.32, 0.5)
 }
 
 /// Resolves per-layer architectural style/profile/spec routing for street-level city synthesis.

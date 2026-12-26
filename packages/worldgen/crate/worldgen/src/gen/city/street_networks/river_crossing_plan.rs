@@ -1,6 +1,7 @@
 //! Up-front urban river-crossing bridge planning, deck-OBB non-intersection checking (including
 //! rail bridges), and riverside embankment street generation.
 
+use super::street_line_emitter::LineLimits;
 use super::bridge_connectivity::{bank_has_realized_network, nearest_same_bank_street_dist};
 use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use crate::core::{CityStreetTier, SettlementScaleBand};
@@ -32,7 +33,7 @@ pub fn min_bridge_spacing(span_m: f64) -> f64 {
 /// Checks oriented-deck non-intersection between two bridge spans `(a0, a1, wa)` and `(b0, b1, wb)`
 /// with a `16 m` lateral/abutment clearance margin so bridge decks never collide or form X-crossings.
 pub fn bridge_decks_conflict(a0: Pt, a1: Pt, wa: f64, b0: Pt, b1: Pt, wb: f64) -> bool {
-    if segment_intersection(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]).is_some() {
+    if segment_intersection(a0, a1, b0, b1).is_some() {
         return true;
     }
     let clear = (wa + wb) * 0.5 + 16.0;
@@ -215,7 +216,10 @@ impl StreetNetworkState {
                     let raw_hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
                     if raw_hw * 2.0 < 24.0 || crate::math::len2(p[0] - cx, p[1] - cy) > max_r {
                         if cur.len() >= 2 {
-                            self.add_line(ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb, true, true, false);
+                            self.add_line(
+                                ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb,
+                                LineLimits { check_dry: true, clip_to_city: true, allow_station: false },
+                            );
                         } else {
                             cur.clear();
                         }
@@ -240,13 +244,17 @@ impl StreetNetworkState {
                     if let Some(pt) = placed {
                         cur.push(pt);
                     } else if cur.len() >= 2 {
-                        self.add_line(ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb, true, true, false);
+                        self.add_line(ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb, LineLimits {
+                            check_dry: true, clip_to_city: true, allow_station: false,
+                        });
                     } else {
                         cur.clear();
                     }
                 }
                 if cur.len() >= 2 {
-                    self.add_line(ctx, CityStreetTier::Secondary, cur, w_emb, true, true, false);
+                    self.add_line(ctx, CityStreetTier::Secondary, cur, w_emb, LineLimits {
+                        check_dry: true, clip_to_city: true, allow_station: false,
+                    });
                 }
             }
         }

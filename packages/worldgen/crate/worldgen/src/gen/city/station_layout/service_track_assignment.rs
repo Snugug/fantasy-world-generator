@@ -1,7 +1,7 @@
 //! Lane selection heuristics and service path assembly along assigned tracks.
 
 use super::service_assignment_state::ServiceAssignmentState;
-use super::station_layout::{
+use super::layout_types::{
     StationDir, StationEnd, StationServicePath, StationServicePathEndBands, StationServicePathRole, StationTrackRole, StationTrackService,
 };
 use crate::gen::city::geom_helpers::Pt;
@@ -28,7 +28,7 @@ pub(super) fn other(dir: StationDir) -> StationDir {
 
 /// Selects the `a` or `b` field of an `AB<T>` pair by station end.
 #[inline]
-pub(super) fn ab<T: Copy>(v: &super::station_layout::AB<T>, e: StationEnd) -> T {
+pub(super) fn ab<T: Copy>(v: &super::layout_types::AB<T>, e: StationEnd) -> T {
     if e == StationEnd::A {
         v.a
     } else {

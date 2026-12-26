@@ -95,16 +95,16 @@ impl BraidPlain<'_> {
         let seg_n = self.seg_n;
         let frac = (ti as f64 + 0.5) / n_threads as f64;
         let lane_sign = -self.main_side * (1.0 - 1.55 * frac);
-        let stagger_a = if ti == 0 { 0.0 } else { (0.04 + 0.20 * rng.next()).min(0.28) };
-        let stagger_b = if ti == 0 { 1.0 } else { (0.72 + 0.24 * rng.next()).max(stagger_a + 0.38).min(1.0) };
+        let stagger_a = if ti == 0 { 0.0 } else { (0.04 + 0.20 * rng.next_unit()).min(0.28) };
+        let stagger_b = if ti == 0 { 1.0 } else { (0.72 + 0.24 * rng.next_unit()).max(stagger_a + 0.38).min(1.0) };
         let k0 = ((stagger_a * (seg_n - 1) as f64).round() as usize).min(seg_n - 5);
         let k1 = ((stagger_b * (seg_n - 1) as f64).round() as usize).clamp(k0 + 4, seg_n - 1);
-        let salt = rng.next() * 73.0 + ti as f64 * 17.0;
-        let bar_u = 0.26 + 0.48 * rng.next();
-        let bar_sig_l = 0.14 + 0.12 * rng.next();
-        let bar_sig_r = 0.14 + 0.14 * rng.next();
-        let bar_push = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * (0.20 + 0.16 * rng.next());
-        let flux_share = (0.36 / n_threads as f64 + 0.12 * rng.next()).clamp(0.12, 0.34);
+        let salt = rng.next_unit() * 73.0 + ti as f64 * 17.0;
+        let bar_u = 0.26 + 0.48 * rng.next_unit();
+        let bar_sig_l = 0.14 + 0.12 * rng.next_unit();
+        let bar_sig_r = 0.14 + 0.14 * rng.next_unit();
+        let bar_push = (if rng.next_unit() < 0.5 { 1.0 } else { -1.0 }) * (0.20 + 0.16 * rng.next_unit());
+        let flux_share = (0.36 / n_threads as f64 + 0.12 * rng.next_unit()).clamp(0.12, 0.34);
         ThreadPlan { k0, k1, lane_sign, salt, bar_u, bar_sig_l, bar_sig_r, bar_push, flux_share }
     }
 
@@ -146,9 +146,9 @@ impl BraidPlain<'_> {
     /// Curvilinear cross-braid ties strictly in `(k, lat_off)` coordinates clamped inside
     /// `[-right_outer[k] + tie_w * 0.65, +left_outer[k] - tie_w * 0.65]` & verified inside `braid_outer`.
     pub(super) fn build_cross_ties(&self, thread_paths: &[ThreadPath], rng: &mut Prng, channels: &mut Vec<RiverChannel>) {
-        let n_ties = (1 + (rng.next() * 3.5).floor() as usize).clamp(1, 4).min(thread_paths.len());
-        for ci in 0..n_ties {
-            let Some(plan) = self.draw_tie_plan(&thread_paths[ci], rng) else { continue };
+        let n_ties = (1 + (rng.next_unit() * 3.5).floor() as usize).clamp(1, 4).min(thread_paths.len());
+        for path in thread_paths.iter().take(n_ties) {
+            let Some(plan) = self.draw_tie_plan(path, rng) else { continue };
             let Some((mut tie, tie_ks)) = self.trace_tie(&plan) else { continue };
             if !constrain_channel_inside_braid(self.braid_outer, self.orig_spine, self.main_woven, &tie_ks, &mut tie) {
                 continue;
@@ -168,7 +168,7 @@ impl BraidPlain<'_> {
         if sub_len < 4 {
             return None;
         }
-        let j_src = ((0.20 + 0.52 * rng.next()) * sub_len as f64).round() as usize;
+        let j_src = ((0.20 + 0.52 * rng.next_unit()) * sub_len as f64).round() as usize;
         let j_clamped = j_src.min(src_thread.len() - 1);
         let k_src = k0 + j_clamped.min(sub_len - 1);
         let k_dst = (k_src + (seg_n / 6).max(2)).min(seg_n - 2);
@@ -179,10 +179,10 @@ impl BraidPlain<'_> {
         let pb = self.main_woven[k_dst];
         let off_a = src_offs[j_clamped];
         let off_b = self.main_off_arr[k_dst];
-        let tie_w = (self.widths[self.start + k_src] * (0.24 + 0.12 * rng.next())).clamp(14.0, 48.0);
-        let steps = (9 + (rng.next() * 7.0).floor() as usize).clamp(9, 15);
-        let bow_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-        let bow_rand = 0.45 + 0.55 * rng.next();
+        let tie_w = (self.widths[self.start + k_src] * (0.24 + 0.12 * rng.next_unit())).clamp(14.0, 48.0);
+        let steps = (9 + (rng.next_unit() * 7.0).floor() as usize).clamp(9, 15);
+        let bow_sign = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
+        let bow_rand = 0.45 + 0.55 * rng.next_unit();
         Some(TiePlan { k_src, k_dst, pa, pb, off_a, off_b, tie_w, steps, bow_sign, bow_rand })
     }
 

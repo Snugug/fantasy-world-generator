@@ -53,6 +53,22 @@ pub(super) struct LineChecks {
     pub allow_bridge: bool,
 }
 
+/// The limits a street line is laid under: whether it must stay on dry land and inside the city, and
+/// whether it may enter the station's ground.
+#[derive(Clone, Copy)]
+pub(crate) struct LineLimits {
+    pub(crate) check_dry: bool,
+    pub(crate) clip_to_city: bool,
+    pub(crate) allow_station: bool,
+}
+
+/// What the segment a point lies on is already known to be clear of: water, and the railway's ground.
+#[derive(Clone, Copy)]
+pub(super) struct SegmentFree {
+    pub(super) water: bool,
+    pub(super) rail: bool,
+}
+
 impl StreetNetworkState {
     /// Checks whether `(x, y)` lies on an allowed bank, outside any spring sanctuary, and inside
     /// `ctx.dry_envelope` when `clip_to_city` is set.
@@ -80,18 +96,15 @@ impl StreetNetworkState {
     }
 
     /// Checks whether `(x, y)` is dry, inside the allowed envelope, and clear of rail exclusions.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn alb_is_point_ok(
         &self,
         ctx: &CitySiteContext,
-        clip_to_city: bool,
-        tier: CityStreetTier,
-        allow_station: bool,
-        x: f64,
-        y: f64,
-        seg_water_free: bool,
-        seg_rail_free: bool,
+        lc: &LineChecks,
+        [x, y]: [f64; 2],
+        free: SegmentFree,
     ) -> bool {
+        let LineChecks { clip_to_city, tier, allow_station, .. } = *lc;
+        let SegmentFree { water: seg_water_free, rail: seg_rail_free } = free;
         if !self.alb_inside_env(ctx, clip_to_city, x, y) {
             return false;
         }
@@ -109,17 +122,15 @@ impl StreetNetworkState {
 
     /// Clips a polyline strictly to dry land and emits exact bank-snapped bridges only when an
     /// actual dry road crosses a river cleanly from dry bank A to dry bank B inside the city.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_line(
         &mut self,
         ctx: &CitySiteContext,
         tier: CityStreetTier,
         pts: Vec<Pt>,
         width_m: f64,
-        check_dry: bool,
-        clip_to_city: bool,
-        allow_station: bool,
+        limits: LineLimits,
     ) {
+        let LineLimits { check_dry, clip_to_city, allow_station } = limits;
         use CityStreetTier as T;
         if pts.len() < 2 {
             return;

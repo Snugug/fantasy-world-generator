@@ -1,6 +1,7 @@
 //! Farmstead for rural site geometry.
 
-use super::build_estate_voronoi::BuildingShape;
+use crate::gen::city::cadastral_fields::resolve_parcel_produce::ParcelClimate;
+use super::build_estate_voronoi::{BuildingShape, ParcelUse, LocalRect};
 use super::fence_material_for_style::to_world;
 use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{AgrarianRegime, CityBuildingKind, CityGroundKind};
@@ -39,18 +40,37 @@ impl<'a> RuralSiteGeometry<'a> {
             }
         }
         // Central farmstead compound: yard, farmhouse, great barn, granary/threshing shed
-        self.push_parcel(0.0, 0.0, 64.0, 42.0, CityGroundKind::IndustrialYard, 0.0, true, 0.0, Some("Farmyard"), primary_good, Some("Farmyard"));
-        self.push_building(-16.0, 4.0, 20.0, 14.0, CityBuildingKind::Residential, BuildingShape::L, 2, 0.0, 0.0);
-        self.push_building(14.0, 6.0, 26.0, 14.0, CityBuildingKind::Barn, BuildingShape::Rect, 2, 1.0, 0.0);
-        self.push_building(16.0, -12.0, 14.0, 11.0, CityBuildingKind::Barn, BuildingShape::Round, 2, 2.0, 0.0);
-        self.push_building(-18.0, -12.0, 14.0, 10.0, CityBuildingKind::Workshop, BuildingShape::Rect, 1, 3.0, 0.0);
+        self.push_parcel(
+            LocalRect { lx: 0.0, ly: 0.0, w: 64.0, d: 42.0, rot_offset: 0.0 }, CityGroundKind::IndustrialYard, 0.0,
+            true,
+            ParcelUse { detail_label: Some("Farmyard"), produce_good: primary_good, parcel_form: Some("Farmyard") },
+        );
+        self.push_building(
+            LocalRect { lx: -16.0, ly: 4.0, w: 20.0, d: 14.0, rot_offset: 0.0 }, CityBuildingKind::Residential,
+            BuildingShape::L, 2, 0.0,
+        );
+        self.push_building(
+            LocalRect { lx: 14.0, ly: 6.0, w: 26.0, d: 14.0, rot_offset: 0.0 }, CityBuildingKind::Barn,
+            BuildingShape::Rect, 2, 1.0,
+        );
+        self.push_building(
+            LocalRect { lx: 16.0, ly: -12.0, w: 14.0, d: 11.0, rot_offset: 0.0 }, CityBuildingKind::Barn,
+            BuildingShape::Round, 2, 2.0,
+        );
+        self.push_building(
+            LocalRect { lx: -18.0, ly: -12.0, w: 14.0, d: 10.0, rot_offset: 0.0 }, CityBuildingKind::Workshop,
+            BuildingShape::Rect, 1, 3.0,
+        );
     }
 
     /// Draws the next roll and resolves what a parcel of `kind` grows on this farm.
     fn roll_parcel_produce(&mut self, kind: CityGroundKind) -> ParcelProduceInfo {
         let site = self.site;
-        let roll = self.rng.next();
-        resolve_parcel_produce(kind, site.regime, site.style, self.biome, self.temp_c, self.precip, roll, None)
+        let roll = self.rng.next_unit();
+        resolve_parcel_produce(
+            kind, site.regime, site.style, self.biome, ParcelClimate { temp_c: self.temp_c, precip_mm: self.precip },
+            roll, None,
+        )
     }
 
     /// Rice paddy: the cell bisected into bunded basins.
@@ -58,7 +78,7 @@ impl<'a> RuralSiteGeometry<'a> {
         let basins = bisect_convex_poly(poly, 2.0, 2.2, &mut self.rng, 1050.0, 15.0);
         for (bi, b) in basins.iter().enumerate() {
             let p = self.roll_parcel_produce(CityGroundKind::Paddy);
-            self.push_ground(b, CityGroundKind::Paddy, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
+            self.push_ground(b, CityGroundKind::Paddy, ((idx + bi) % 4) as f64, Some(p.label), p.trade_good, None);
         }
     }
 
@@ -68,7 +88,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for (bi, b) in beds.iter().enumerate() {
             let k = if bi % 2 == 0 { CityGroundKind::Paddy } else { CityGroundKind::Field };
             let p = self.roll_parcel_produce(k);
-            self.push_ground(b, k, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
+            self.push_ground(b, k, ((idx + bi) % 4) as f64, Some(p.label), p.trade_good, None);
         }
     }
 
@@ -77,31 +97,33 @@ impl<'a> RuralSiteGeometry<'a> {
         let bands = slice_convex_poly_into_strips(poly, self.ang, 3.0, 2.6);
         for (bi, b) in bands.iter().enumerate() {
             let p = self.roll_parcel_produce(CityGroundKind::Terrace);
-            self.push_ground(b, CityGroundKind::Terrace, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
+            self.push_ground(b, CityGroundKind::Terrace, ((idx + bi) % 4) as f64, Some(p.label), p.trade_good, None);
             self.push_enclosure(b, 1.2, 12.0);
         }
     }
 
     /// Bocage: the whole cell as one hedged paddock, every third one pasture.
     fn push_bocage_paddock(&mut self, idx: usize, poly: &[Pt]) {
-        let k = if idx % 3 == 0 { CityGroundKind::Pasture } else { CityGroundKind::Field };
+        let k = if idx.is_multiple_of(3) { CityGroundKind::Pasture } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
-        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
+        self.push_ground(poly, k, (idx % 4) as f64, Some(p.label), p.trade_good, None);
         self.push_enclosure(poly, 1.3, 12.0);
     }
 
     /// Milpa agroforestry: the whole cell as one plot, every fourth an orchard, dotted with trees.
     fn push_milpa_plot(&mut self, idx: usize, poly: &[Pt], stats: &PolyStats) {
-        let k = if idx % 4 == 0 { CityGroundKind::Orchard } else { CityGroundKind::Field };
+        let k = if idx.is_multiple_of(4) { CityGroundKind::Orchard } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
-        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
+        self.push_ground(poly, k, (idx % 4) as f64, Some(p.label), p.trade_good, None);
         let inset = inset_convex_poly(poly, 10.0);
         if inset.len() >= 3 {
             for t in 0..3 {
                 let tx = stats.cx + self.rng.range(-0.32, 0.32) * (stats.max_x - stats.min_x);
                 let ty = stats.cy + self.rng.range(-0.32, 0.32) * (stats.max_y - stats.min_y);
                 if point_in_poly(tx, ty, &inset) {
-                    self.push_ground(&regular_poly(7.0, 7.5, t as f64, tx, ty), CityGroundKind::CanopyZone, 3.0, 11.0, None, None, None);
+                    self.push_ground(
+                        &regular_poly(7.0, 7.5, t as f64, tx, ty), CityGroundKind::CanopyZone, 3.0, None, None, None,
+                    );
                 }
             }
         }
@@ -116,7 +138,9 @@ impl<'a> RuralSiteGeometry<'a> {
         let label: &str = if use_site_crop { &site.specialty } else { fallback_prod.label };
         let good = if use_site_crop { self.primary_good.or(fallback_prod.trade_good) } else { fallback_prod.trade_good };
         for (si, s) in strips.iter().enumerate() {
-            self.push_ground(s, CityGroundKind::Field, ((idx + si) % 4) as f64, 9.0, Some(label), good, Some(fallback_prod.form));
+            self.push_ground(
+                s, CityGroundKind::Field, ((idx + si) % 4) as f64, Some(label), good, Some(fallback_prod.form),
+            );
         }
     }
 }

@@ -50,6 +50,12 @@ export type {
   WasmTileBundleBuffers,
 } from './river-triangulate-decode.js';
 export {
+  prewarmDefaultGlyphs,
+  worldGlyphAtlas,
+  type GlyphAtlasMetrics,
+  type GlyphMetrics,
+} from './glyph-atlas.js';
+export {
   attachWorldToRendererWasm,
   compileTileBundleWasm,
   decodeWorldFromJsb,
@@ -118,6 +124,12 @@ export interface GenerateWorldOptions {
    * after first paint (or before reading those fields in JS).
    */
   deferHeavyGeometry?: boolean;
+  /**
+   * When true (with `deferHeavyGeometry`), the world's render scene starts building on the
+   * thread pool as soon as generation ends, so it is ready (or nearly) when the world is attached
+   * to the renderer. For a world that is about to be shown.
+   */
+  warmRenderer?: boolean;
 }
 
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
@@ -182,6 +194,7 @@ export async function generateWorldAsync(
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
+    if (hooks.warmRenderer) handle.start_render_warmup();
     const state = decodeJsb(lightBytes) as WorldState;
     handles.set(state, handle);
     markDeferredHeavyGeometry(state, { riverChannels: counts[0] ?? 0, riverPolys: counts[1] ?? 0 });

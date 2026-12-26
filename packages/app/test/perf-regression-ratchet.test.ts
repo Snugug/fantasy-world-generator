@@ -50,11 +50,11 @@ describe('anti-papercut startup & pure-Rust renderer regression ratchet', () => 
 
   it('keeps DEFAULT_STAGE_WEIGHTS_MS tightly calibrated to current cold-load measurements', () => {
     const totalMs = stagesForMode('generate').reduce((sum, st) => sum + DEFAULT_STAGE_WEIGHTS_MS[st], 0);
-    expect(DEFAULT_STAGE_WEIGHTS_MS['climate-hydrology']).toBeLessThanOrEqual(1700);
-    expect(DEFAULT_STAGE_WEIGHTS_MS['routes-economies']).toBeLessThanOrEqual(3300);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['climate-hydrology']).toBeLessThanOrEqual(800);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['routes-economies']).toBeLessThanOrEqual(2700);
     expect(DEFAULT_STAGE_WEIGHTS_MS['tile-pipeline']).toBeLessThanOrEqual(10);
     expect(DEFAULT_STAGE_WEIGHTS_MS['first-tiles']).toBeLessThanOrEqual(380);
-    expect(totalMs).toBeLessThanOrEqual(5600);
+    expect(totalMs).toBeLessThanOrEqual(4000);
     const timingsSliceSrc = readRepoFile('packages/app/src/lib/persistence/slices/perf-stage-timings.ts');
     const verMatch = timingsSliceSrc.match(/version:\s*(\d+)/);
     expect(Number(verMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(9);

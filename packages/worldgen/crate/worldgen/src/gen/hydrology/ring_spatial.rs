@@ -80,10 +80,12 @@ impl YStripRing {
             return Self::empty();
         }
         let span_y = bb[3] - bb[1];
+        // Strips only decide which edges a test looks at, never its answer: fine enough that a
+        // continent's coastline is a few dozen edges a strip, not hundreds.
         let strip_count = if raw.len() <= 24 || span_y <= 1e-12 {
             1
         } else {
-            (raw.len() / 6).clamp(16, 512)
+            (raw.len() / 6).clamp(16, 2048)
         };
         let inv_sy = if strip_count == 1 { 0.0 } else { strip_count as f64 / span_y };
 
@@ -118,6 +120,18 @@ impl YStripRing {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.strip_count == 0
+    }
+
+    /// Whether any edge's bounding box overlaps the box from `lo` to `hi`.
+    pub fn any_edge_near_box(&self, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        if self.strip_count == 0 || hi[0] < self.bb[0] || lo[0] > self.bb[2] || hi[1] < self.bb[1] || lo[1] > self.bb[3] {
+            return false;
+        }
+        let strip = |lat: f64| (((lat - self.bb[1]) * self.inv_sy).floor() as isize).clamp(0, (self.strip_count - 1) as isize) as usize;
+        let (s0, s1) = if self.strip_count == 1 { (0, 0) } else { (strip(lo[1]), strip(hi[1])) };
+        self.edges[self.offsets[s0] as usize..self.offsets[s1 + 1] as usize].iter().any(|e| {
+            e[0].max(e[2]) >= lo[0] && e[0].min(e[2]) <= hi[0] && e[1].max(e[3]) >= lo[1] && e[1].min(e[3]) <= hi[1]
+        })
     }
 
     /// Exact even-odd ray-cast test (identical to scanning all ring edges).
@@ -195,10 +209,9 @@ fn bucket_edges_by_strip(raw: Vec<[f64; 4]>, offsets: &[u32], min_y: f64, inv_sy
             let y_hi = e[1].max(e[3]);
             let s0 = (((y_lo - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
             let s1 = (((y_hi - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-            for s in s0..=s1 {
-                let pos = cursor[s] as usize;
-                edges[pos] = e;
-                cursor[s] += 1;
+            for next in cursor.iter_mut().take(s1 + 1).skip(s0) {
+                edges[*next as usize] = e;
+                *next += 1;
             }
         }
     }

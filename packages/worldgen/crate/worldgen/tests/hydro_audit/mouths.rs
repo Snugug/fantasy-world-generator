@@ -46,8 +46,8 @@ fn audit_mouth_entry(w: &World<'_>, r: &River, pts: &[Point2D], rep: &mut WorldA
     }
     let mut entered_mouth = false;
     let start_i = if r.source_lake_waterbody_id.is_some() { 3.min(vc - 1) } else { 0 };
-    for k in start_i..vc {
-        let in_w = w.wb_index.is_inside_target_water(state, pts[k], r.mouth_waterbody_id);
+    for &p in pts.iter().take(vc).skip(start_i) {
+        let in_w = w.wb_index.is_inside_target_water(state, p, r.mouth_waterbody_id);
         if in_w {
             entered_mouth = true;
         } else if entered_mouth {

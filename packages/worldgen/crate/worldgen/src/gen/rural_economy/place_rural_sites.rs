@@ -3,8 +3,9 @@
 use super::default_radius_meters_for::default_radius_meters_for;
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy::PinnedRuralState;
-use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor};
+use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor, SiteGround};
 use super::route_clearance::RouteClearanceIndex;
+use super::snap_waterfront::ResolvedSiteCoords;
 use super::rural_cell_state::RuralCellState;
 use super::site_candidates::{IsTooClose, SiteCandidate, SiteCandidatePool};
 use crate::core::{
@@ -41,15 +42,11 @@ impl SiteSetting<'_> {
     /// `describeRuralSite` for this setting with the given roll.
     fn describe(&self, roll: f64) -> SiteDescriptor {
         describe_rural_site(
-            self.kind,
-            self.regime,
-            self.biome,
-            self.style,
-            self.elev,
-            self.temp,
-            self.seismic,
-            self.on_coast,
-            self.has_tectonics,
+            self.kind, self.regime, self.biome, self.style,
+            SiteGround {
+                elev: self.elev, temp_c: self.temp, seismic: self.seismic, has_tectonics: self.has_tectonics,
+                on_coast: self.on_coast,
+            },
             roll,
         )
     }
@@ -135,7 +132,7 @@ impl<'a> RuralSitePlacer<'a> {
         let Some(resolved) = self.route_clear.resolve_rural_site_coords(state, kind, raw_lon, raw_lat, orig_c) else {
             return false;
         };
-        let (c, lon, lat) = (resolved.0, resolved.1, resolved.2);
+        let (c, lon, lat) = (resolved.cell, resolved.lon, resolved.lat);
         if self.used_site_cells.contains(&c) || self.is_too_close.call(lon, lat, spacing_mult) {
             return false;
         }
@@ -153,10 +150,10 @@ impl<'a> RuralSitePlacer<'a> {
         } else if setting.slope >= 0.025 {
             self.b_part.flow_angle[c as usize] as f64 + PI * 0.5
         } else {
-            (site_rng.next() - 0.5) * PI
+            (site_rng.next_unit() - 0.5) * PI
         };
 
-        let radius_roll = site_rng.next();
+        let radius_roll = site_rng.next_unit();
         self.push_site(&setting, &desc, full_name, orientation_rad, radius_roll);
 
         self.used_site_cells.insert(orig_c);
@@ -169,14 +166,10 @@ impl<'a> RuralSitePlacer<'a> {
     }
 
     /// Reads the culture, climate and terrain of the resolved cell and derives the site's seed.
-    fn site_setting(
-        &self,
-        kind: RuralSiteKind,
-        resolved: (u32, f64, f64, Option<f64>, bool, Option<bool>),
-    ) -> SiteSetting<'a> {
+    fn site_setting(&self, kind: RuralSiteKind, resolved: ResolvedSiteCoords) -> SiteSetting<'a> {
         let (state, b_part) = (self.state, &*self.b_part);
         let cells = &state.cells;
-        let (c, lon, lat, waterfront_orient, on_river, on_coast_opt) = resolved;
+        let ResolvedSiteCoords { cell: c, lon, lat, waterfront_orient, on_river, on_coast: on_coast_opt } = resolved;
         let cu = c as usize;
         let culture_id = cells.culture_id[cu] as u32;
         let culture = b_part.culture_by_id.get(&culture_id).map(|&i| &state.cultures[i]);
@@ -210,7 +203,7 @@ impl<'a> RuralSitePlacer<'a> {
 
     /// Describes the site, re-rolling a gem mine whose specialty an earlier mine already has.
     fn describe_site(&mut self, setting: &SiteSetting, site_rng: &mut Prng) -> SiteDescriptor {
-        let mut desc = setting.describe(site_rng.next());
+        let mut desc = setting.describe(site_rng.next_unit());
         if setting.kind == RuralSiteKind::Mine && desc.goods.contains(&TradeGood::Gems) {
             if self.seen_gem_specialties.contains(desc.specialty) {
                 let max_gem_roll = if setting.seismic >= 95.0 || setting.elev >= 1100.0 {
@@ -221,7 +214,7 @@ impl<'a> RuralSitePlacer<'a> {
                     0.31
                 };
                 for _attempt in 0..12 {
-                    let alt = setting.describe(site_rng.next() * max_gem_roll);
+                    let alt = setting.describe(site_rng.next_unit() * max_gem_roll);
                     if alt.goods.contains(&TradeGood::Gems) && !self.seen_gem_specialties.contains(alt.specialty) {
                         desc = alt;
                         break;
@@ -241,7 +234,7 @@ impl<'a> RuralSitePlacer<'a> {
             .and_then(|c| b_part.namebase_by_id.get(&c.namebase_id).copied())
             .or(b_part.default_nb)
             .map(|i| &state.namebases[i]);
-        let suffix_idx = (site_rng.next() * desc.suffixes.len() as f64).floor();
+        let suffix_idx = (site_rng.next_unit() * desc.suffixes.len() as f64).floor();
         let suffix = desc.suffixes.get(suffix_idx as usize).copied().unwrap_or("Works");
         let mut base_name = match nb {
             Some(nb) => generate_burg_name(nb, site_rng, Some(&mut self.used_names)),

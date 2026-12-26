@@ -1,6 +1,6 @@
 //! Spatial footprint and clearance queries against a laid-out station.
 
-use super::station_layout::{FootprintSeg, StationLayout};
+use super::layout_types::{FootprintSeg, StationLayout};
 
 /// Points round the outline of a footprint's segments, about every `stepM` metres along each side and
 /// across each end: [x, y, …] pairs, for testing ground the footprint would stand on.

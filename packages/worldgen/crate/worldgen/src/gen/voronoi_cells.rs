@@ -32,7 +32,7 @@ impl VoronoiCells {
         let inedge = tri.inedges(all.len());
         let centers = tri
             .triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|t| circumcenter(all[t[0] as usize], all[t[1] as usize], all[t[2] as usize]))
             .collect();
         VoronoiCells { n: pts.len(), tri, inedge, centers, bounds }

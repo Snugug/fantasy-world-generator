@@ -240,8 +240,7 @@ pub struct DepotPlan {
     /// By a reversal: the lead off the station track running on to the reversing neck.
     pub neck: Option<Vec<[f64; 2]>>,
     /// Depot neck, the direction along the depot (towards the headshunt) and across (towards the sidings).
-    #[allow(non_snake_case)]
-    pub J: [f64; 2],
+    pub j: [f64; 2],
     pub hd: [f64; 2],
     pub n: [f64; 2],
     pub hs_len: f64,

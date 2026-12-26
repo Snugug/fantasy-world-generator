@@ -10,15 +10,11 @@ use crate::gen::voronoi_cells::VoronoiCells;
 /// exterior field or pasture NEVER gets sliced through by a city wall curtain. The cut reaches only
 /// as far along the wall as the segment and its clearance: farmland past either end of the segment
 /// is kept, as convex pieces of its own. Returns the polygon's convex pieces that remain.
-#[allow(clippy::too_many_arguments)]
 pub fn clip_poly_outside_wall_segment(
     poly: &[Pt],
-    center_x: f64,
-    center_y: f64,
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
+    [center_x, center_y]: [f64; 2],
+    [ax, ay]: [f64; 2],
+    [bx, by]: [f64; 2],
     clear_half_w: f64,
 ) -> Vec<Vec<Pt>> {
     if poly.len() < 3 {

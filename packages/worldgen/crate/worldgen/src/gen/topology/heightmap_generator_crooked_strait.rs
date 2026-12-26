@@ -105,7 +105,7 @@ impl<'m> HeightmapGenerator<'m> {
     pub fn carve_crooked_mediterranean_strait(&mut self) {
         self.has_data = true;
         let mouth_y = self.rng.range(0.38, 0.62);
-        let knee_sign = if self.rng.next() < 0.5 { 1.0 } else { -1.0 };
+        let knee_sign = if self.rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
         let knee1_y = clamp(mouth_y + knee_sign * self.rng.range(0.09, 0.14), 0.24, 0.76);
         let knee2_y = clamp(mouth_y - knee_sign * self.rng.range(0.04, 0.09), 0.32, 0.68);
         let inner_y = clamp(0.49 + self.rng.range(-0.06, 0.06), 0.38, 0.62);

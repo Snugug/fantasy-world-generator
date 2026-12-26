@@ -156,10 +156,9 @@ fn fill_language_share_arrays(
         let own_idx = owner[c] as usize;
         let src = csr.offsets[own_idx] as usize;
         lang_arr[c] = csr.ids[src];
-        for k in 0..dst_end - dst {
-            new_ids[dst + k] = csr.ids[src + k];
-            new_weights[dst + k] = csr.weights[src + k];
-        }
+        let src_end = src + (dst_end - dst);
+        new_ids[dst..dst_end].copy_from_slice(&csr.ids[src..src_end]);
+        new_weights[dst..dst_end].copy_from_slice(&csr.weights[src..src_end]);
     }
     (new_ids, new_weights)
 }

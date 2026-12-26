@@ -44,6 +44,13 @@ struct Journeys<'r> {
     place_of: FxHashMap<i64, usize>,
 }
 
+/// The places a search is to reach: the `left` places whose mark in `mark_of` is `mark`.
+struct Targets<'t> {
+    mark_of: &'t [u32],
+    mark: u32,
+    left: usize,
+}
+
 /// The fastest hours to each place from one place, and the route each was reached over.
 struct Fastest {
     hours: Vec<f64>,
@@ -97,19 +104,9 @@ impl<'r> Journeys<'r> {
         Adjacency { start, to, route }
     }
 
-    /// Fastest hours over `adj` from place `from` into `out`, stopping once all `target_mark == mark`
-    /// places (`targets_left`) are settled.
-    fn fastest(
-        &self,
-        adj: &Adjacency,
-        from: usize,
-        out: &mut Fastest,
-        done: &mut [bool],
-        heap: &mut MinHeap,
-        target_mark: &[u32],
-        mark: u32,
-        mut targets_left: usize,
-    ) {
+    /// Fastest hours over `adj` from place `from` into `out`, stopping once all of `targets` are settled.
+    fn fastest(&self, adj: &Adjacency, from: usize, out: &mut Fastest, done: &mut [bool], heap: &mut MinHeap, targets: Targets<'_>) {
+        let Targets { mark_of: target_mark, mark, left: mut targets_left } = targets;
         out.hours.fill(f64::INFINITY);
         done.fill(false);
         out.hours[from] = 0.0;
@@ -269,7 +266,7 @@ fn drawn_idle_rail_stretches_with_floor(
                 tcount += 1;
             }
         }
-        net.fastest(&all, a, &mut with, &mut done, &mut heap, &tmark, mark, tcount);
+        net.fastest(&all, a, &mut with, &mut done, &mut heap, Targets { mark_of: &tmark, mark, left: tcount });
         need_no_rail.clear();
         mark += 1;
         for &b in &by_source[a] {
@@ -281,7 +278,7 @@ fn drawn_idle_rail_stretches_with_floor(
         if need_no_rail.is_empty() {
             continue;
         }
-        net.fastest(&no_rail, a, &mut without, &mut done, &mut heap, &tmark, mark, need_no_rail.len());
+        net.fastest(&no_rail, a, &mut without, &mut done, &mut heap, Targets { mark_of: &tmark, mark, left: need_no_rail.len() });
         for &b in &need_no_rail {
             if with.hours[b] < without.hours[b] - 1e-9 {
                 for k in net.path_back(&with, a, b) {

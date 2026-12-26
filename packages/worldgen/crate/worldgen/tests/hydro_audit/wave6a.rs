@@ -1,5 +1,5 @@
 //! 10. Wave 6A systemic invariants across rivers: global river-river X-crossings and detached
-//! oxbow geometry/disjointness; the per-river checks live in `wave6a_rivers`.
+//!     oxbow geometry/disjointness; the per-river checks live in `wave6a_rivers`.
 
 use super::geometry::extract_oxbow_medial_axis;
 use super::wave6a_rivers::audit_wave6a_river;

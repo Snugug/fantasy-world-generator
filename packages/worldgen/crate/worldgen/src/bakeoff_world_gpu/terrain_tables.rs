@@ -83,11 +83,14 @@ pub struct WorldTerrainGpuTables {
     pub escarpment_grid_indices: Vec<u32>,
 }
 
+/// A grid in compressed sparse rows: each bucket's start offset, then every bucket's entries.
+type CsrGrid = (Vec<u32>, Vec<u32>);
+
 fn build_tri_and_cell_grids(
     tc: &TerrainTileCache,
     tri_bounds: [f64; 4],
     bounds: [f64; 4],
-) -> ((Vec<u32>, Vec<u32>), (Vec<u32>, Vec<u32>)) {
+) -> (CsrGrid, CsrGrid) {
     let tris = tc.delaunay.triangles.as_chunks::<3>().0;
     rayon::join(
         || {

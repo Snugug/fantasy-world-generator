@@ -227,7 +227,7 @@ fn build_spatial_grids(
 impl SliceTileCache {
     /// Initializes all resident caches on `world` and builds the immutable `SliceTileCache`.
     /// Does NOT pre-synthesize any city (including the capital); synthesis runs lazily on demand.
-    pub fn build(world: &mut LoadedWorld) -> Self {
+    pub fn build(world: &LoadedWorld) -> Self {
         world.ensure_tile_caches();
         if let Some(tc) = world.terrain_tile_cache() {
             let _ = tc.escarpments(&world.state);

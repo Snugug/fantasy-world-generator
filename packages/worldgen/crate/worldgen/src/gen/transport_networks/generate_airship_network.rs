@@ -53,7 +53,7 @@ fn select_major_skyports<'s>(
         .sort_by(|a, b| ctx.city_metrics[&b.id].mass.total_cmp(&ctx.city_metrics[&a.id].mass).then(a.id.cmp(&b.id)));
 
     let mut major_skyports: Vec<&'s Settlement> = Vec::new();
-    let max_skyports = f64::max(4.0, f64::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
+    let max_skyports = crate::math::clamp_nan_hi((state.polities.len() as f64 * 1.05).ceil(), 4.0, 9.0) as usize;
     for cand in major_skyport_candidates {
         if major_skyports.len() >= max_skyports {
             break;

@@ -11,7 +11,7 @@ use crate::gen::naming::{generate_culture_ethnonym, CultureEthnonymOptions, Name
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 5. Assign 16-slot CULTURE_PALETTE living-first (minimizing adjacent living collisions), then
-/// publish the cultures with their languages and names.
+///    publish the cultures with their languages and names.
 pub fn color_and_name_cultures(state: &mut WorldState, pc: &mut CultureStage, ac: &mut PeoplesPlan, fs: &mut FinalCultures) {
     record_living_adjacency(state, pc, fs);
     assign_palette_colors(ac, fs);

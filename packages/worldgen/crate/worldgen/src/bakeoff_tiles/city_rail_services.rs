@@ -2,7 +2,7 @@
 //! `push_station_service_pieces`) and city-local `rail-services` override compilation matching
 //! `packages/tiles/src/city-tile/push-station-service-pieces.ts` & `service-stripes.ts`.
 
-use super::city_macro_ctx::RailStationLookup;
+use super::city_macro_ctx::{OverrideWindow, RailStationLookup};
 use super::line_extrude::{
     append_run_as_clipped_segments, build_line_pts, clip_tile_polyline_with_phase, DEFAULT_MAX_MITER,
 };
@@ -188,21 +188,15 @@ pub fn push_station_service_pieces(
 }
 
 /// Compiles city-local `city_rail_services` segments (adjusted open-line approaches + station-track stripes).
-#[allow(clippy::too_many_arguments)]
 pub fn build_city_rail_services_segments(
     state: &WorldState,
     pieces: &[RailServicePiece],
     cities: &[CityHubAdjustCtx],
     lookup: &RailStationLookup,
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    merc_per_meter: f64,
-    out_clip: ClipBox,
+    window: OverrideWindow,
 ) -> Vec<f32> {
     if pieces.is_empty() { return Vec::new(); }
-    let inv_mpm = 1.0 / merc_per_meter;
+    let OverrideWindow { lo, hi, origin_nx, origin_ny, inv_mpm, out_clip, .. } = window;
     let pad = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.5;
     let mut service_style: FxHashMap<u32, (f32, u32)> = FxHashMap::default();
     let (mut out, mut scratch, mut through) = (Vec::new(), Vec::with_capacity(128), Vec::new());

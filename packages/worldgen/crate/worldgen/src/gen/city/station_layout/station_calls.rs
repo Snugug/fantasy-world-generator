@@ -1,7 +1,7 @@
 //! Public entry point (`layout_station`), station input types, service-call extraction, and approach helpers.
 
 use super::layout_station_once::layout_station_once;
-use super::station_layout::{diverge_length, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, TRACK_HALF_WIDTH_M};
+use super::layout_types::{diverge_length, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, TRACK_HALF_WIDTH_M};
 use crate::core::{
     stations_along_service, AdministrativeTier, RailEraParams, RailService, RailServiceKind, RailServicePattern,
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,
@@ -178,19 +178,26 @@ fn least_trains(params: &RailEraParams, kind: RailServiceKind, ends: usize) -> f
     }
 }
 
+/// The station the calls are worked out for: its approaches and axis, whether it is a terminus, and
+/// the goods it handles a day.
+#[derive(Clone, Copy)]
+pub struct StationSetting<'p> {
+    pub approaches: &'p [StationApproach],
+    pub axis_rad: f64,
+    pub terminus: bool,
+    pub goods_tonnes_per_day: f64,
+}
+
 /// Extracts per-pass station calls from the world's rail services and their short workings.
-#[allow(clippy::too_many_arguments)]
 pub fn station_calls(
     settlement: &Settlement,
     services: &[RailService],
     route_ends: &dyn Fn(u32) -> Option<[u32; 2]>,
-    approaches: &[StationApproach],
-    axis_rad: f64,
-    terminus: bool,
-    goods_tonnes_per_day: f64,
+    station: StationSetting<'_>,
     params: &RailEraParams,
     main_line_service_ids: Option<&FxHashSet<u32>>,
 ) -> Vec<StationCall> {
+    let StationSetting { approaches, axis_rad, terminus, goods_tonnes_per_day } = station;
     let mut calls: Vec<StationCall> = Vec::new();
     let handles_goods = goods_tonnes_per_day > NO_GOODS_TONNES_PER_DAY;
     let mut call_of = |service_id: u32,
@@ -210,7 +217,7 @@ pub fn station_calls(
             let adjacent: Vec<u32> = before.into_iter().chain(after).copied().collect();
             let list = ends_used(approaches, &adjacent, axis_rad, terminus);
             let mut trains = trains_per_day;
-            if !(trains > 0.0) {
+            if trains <= 0.0 || trains.is_nan() {
                 if !fallback_when_zero {
                     return;
                 }

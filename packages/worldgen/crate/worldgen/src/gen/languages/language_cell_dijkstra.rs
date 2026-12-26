@@ -44,7 +44,7 @@ pub(super) fn build_settlement_language_csr(state: &WorldState) -> SettlementLan
         } else {
             for &(lid, share) in &entries {
                 id_list.push(lid as f64);
-                weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
+                weight_list.push(crate::math::clamp_nan_hi((share * 255.0).round(), 1.0, 255.0));
             }
         }
         offsets[i + 1] = id_list.len() as u32;

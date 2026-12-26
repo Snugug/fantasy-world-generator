@@ -134,13 +134,13 @@ impl ConfluenceApproach<'_> {
     }
 
     /// Elevation-guarded, non-crossing smoothing across the approach junction.
-    pub(super) fn smooth_junction(&self, pts: &mut Vec<Point2D>, chosen_anchor: usize) {
+    pub(super) fn smooth_junction(&self, pts: &mut [Point2D], chosen_anchor: usize) {
         let (surf, grid) = (self.surf, self.grid);
         let sm_lo = chosen_anchor.saturating_sub(10).max(1);
         let sm_hi = pts.len().saturating_sub(1);
         if sm_hi > sm_lo + 1 {
             for _ in 0..6 {
-                let prev = pts.clone();
+                let prev = pts.to_vec();
                 for k in sm_lo..sm_hi {
                     let c = [
                         0.25 * prev[k - 1][0] + 0.50 * prev[k][0] + 0.25 * prev[k + 1][0],

@@ -46,7 +46,7 @@ impl PeriUrbanBelt<'_, '_> {
             ci,
             ring_frac: cell.seed.ring_frac,
             poly: cell.poly.clone(),
-            stats: cell.stats.clone(),
+            stats: cell.stats,
             dist_river: cell.dist_river,
             dist_road: cell.dist_road,
             orchard_cluster: cell.orchard_cluster,
@@ -54,12 +54,12 @@ impl PeriUrbanBelt<'_, '_> {
             produce_roll: 0.0,
             cell_ang: 0.0,
         };
-        body.role_roll = self.rng.next();
-        body.produce_roll = self.rng.next();
+        body.role_roll = self.rng.next_unit();
+        body.produce_roll = self.rng.next_unit();
         body.cell_ang = match self.regime {
             AgrarianRegime::CenturiatedGrid => self.ctx.primary_axis_rad,
             AgrarianRegime::HillsideTerrace => self.ctx.contour_angle_rad,
-            _ => ang + (if ci % 2 == 0 { PI * 0.5 } else { 0.0 }) + self.rng.range(-0.22, 0.22),
+            _ => ang + (if ci.is_multiple_of(2) { PI * 0.5 } else { 0.0 }) + self.rng.range(-0.22, 0.22),
         };
         body
     }

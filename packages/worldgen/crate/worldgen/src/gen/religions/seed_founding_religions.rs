@@ -211,7 +211,7 @@ fn seed_mystery_orders(state: &WorldState, graph: &SettlementGraph, roster: &mut
     let settlements = &state.settlements;
     let existing_mysteries = roster.religions.iter().filter(|r| r.form == ReligionForm::Mystery).count() as f64;
     let target_mysteries = if settlements.len() >= 12 {
-        f64::max(1.0, f64::min(3.0, (s_len / 40.0).floor() + 1.0))
+        crate::math::clamp_nan_hi((s_len / 40.0).floor() + 1.0, 1.0, 3.0)
     } else {
         0.0
     };

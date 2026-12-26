@@ -1,9 +1,10 @@
 //! Standalone countryside `RuralSite` realization into upload-once GPU scenes (`z >= 9`),
 //! matching `packages/tiles/src/city-tile/emit-peri-urban-and-rural-sites.ts`.
 
+use crate::bakeoff_tiles::GlyphRun;
 use super::city_scene::{ShadowClassRange, CITY_SHADOW_OFFSET_PER_CLASS_M};
 use super::city_scene_details::{
-    push_closed_ring, BUILDING_OUTLINE_WIDTH_M, LINE_KIND_BUILDING_OUTLINE, LINE_KIND_COURTYARD_OUTLINE,
+    push_closed_ring, BUILDING_OUTLINE_WIDTH_M, LINE_KIND_BUILDING_OUTLINE, LINE_KIND_COURTYARD_OUTLINE, RingStroke,
 };
 use super::city_scene_lines::{flush_local_lines, LocalQueuedLine};
 use super::city_scene_polys::{push_buildings_bucketed, LocalPolyAcc, PolyScratch};
@@ -181,10 +182,24 @@ fn build_rural_lines(r_geom: &RealizedRuralSiteGeometry) -> (Vec<f32>, Vec<f32>,
     for b in &r_geom.buildings {
         let bs = b.style_index.unwrap_or(style);
         let min_z = b.min_zoom.saturating_sub(1).max(10);
-        push_closed_ring(&mut details, (2_500_000 + b.id) as f32, bs, BUILDING_OUTLINE_WIDTH_M, LINE_KIND_BUILDING_OUTLINE, min_z, &b.ring[..], &mut buf);
+        push_closed_ring(
+            &mut details,
+            RingStroke {
+                fid: (2_500_000 + b.id) as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M,
+                kind: LINE_KIND_BUILDING_OUTLINE, min_zoom: min_z,
+            },
+            &b.ring[..], &mut buf,
+        );
         if let Some(Some(ref holes)) = b.holes {
             for h in holes {
-                push_closed_ring(&mut details, (2_500_000 + b.id) as f32, bs, BUILDING_OUTLINE_WIDTH_M * 0.85, LINE_KIND_COURTYARD_OUTLINE, min_z, &h[..], &mut buf);
+                push_closed_ring(
+                    &mut details,
+                    RingStroke {
+                        fid: (2_500_000 + b.id) as f32, style: bs, width_m: BUILDING_OUTLINE_WIDTH_M * 0.85,
+                        kind: LINE_KIND_COURTYARD_OUTLINE, min_zoom: min_z,
+                    },
+                    &h[..], &mut buf,
+                );
             }
         }
     }
@@ -210,7 +225,11 @@ fn build_rural_micro_labels(
         let ny = (origin_ny - lbl.y_meters * merc_per_meter) as f32;
         let adv = measure_text(&text, atlas, fs, tracking);
         let (first_index, index_count) =
-            builder.push_text_run(atlas, [rx, ry], &text, -adv * 0.5, fs * 0.34, fs, tracking, [fs as f32, halo, lbl.priority as f32, 20.0]);
+            builder.push_text_run(
+                atlas, [rx, ry],
+                GlyphRun { text: &text, start_x: -adv * 0.5, baseline_y: fs * 0.34, font_size: fs, tracking },
+                [fs as f32, halo, lbl.priority as f32, 20.0],
+            );
         if index_count > 0 {
             records.push(GpuLabelRecord {
                 anchor_nx: nx, anchor_ny: ny,

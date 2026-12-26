@@ -180,12 +180,12 @@ pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
     let planet_radius_meters = options.planet_radius_meters.unwrap_or(EARTH_RADIUS_METERS);
 
     let ratio = match aspect {
-        AspectParam::Ratio(r) => f64::max(0.25, f64::min(4.0, r)),
+        AspectParam::Ratio(r) => crate::math::clamp_nan_hi(r, 0.25, 4.0),
         AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
     };
 
     let effective_lat = options.center_lat.unwrap_or_else(|| get_climate_band_center_lat(climate_band));
-    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = crate::math::clamp_nan_hi(map_width_km, MIN_MAP_WIDTH_KM, MAX_MAP_WIDTH_KM);
 
     let parallel_circumference_meters =
         2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, f64::cos(deg_to_rad(effective_lat)));

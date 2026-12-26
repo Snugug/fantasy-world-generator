@@ -27,6 +27,11 @@ pub const HE_BUILD_COST: usize = 3;
 pub const HE_TRAIL_BASE: usize = 6;
 pub const HE_SLOTS: usize = 7;
 
+/// A dry step's key: its two cells and the bit patterns of its two end points.
+pub type DryStepKey = (usize, usize, [u64; 4]);
+/// A dry step's waypoints (each with the cell hint its search starts from), if it has a way.
+pub type DryStepWaypoints = Option<Vec<([f64; 2], usize)>>;
+
 #[derive(Default)]
 pub struct Memo {
     pub segment_stays_ocean: FxHashMap<SegKey, bool>,
@@ -35,7 +40,7 @@ pub struct Memo {
     pub drawn_land_near: FxHashMap<(u64, u64), bool>,
     pub half_edge: [Option<HalfEdgeTable>; HE_SLOTS],
     /// `computeDryStepWaypoints(u, v, pU, pV)`: (u, v, pU/pV bits) → waypoints (point, hint).
-    pub dry_step_waypoints: FxHashMap<(usize, usize, [u64; 4]), Option<Vec<([f64; 2], usize)>>>,
+    pub dry_step_waypoints: FxHashMap<DryStepKey, DryStepWaypoints>,
     /// The searches of the last transport graph dropped in this scope, with that graph's
     /// adjacency (a search's answer depends on nothing else).
     pub transport_paths: Option<(crate::gen::economy_trade::Adjacency, FxHashMap<usize, std::rc::Rc<crate::gen::economy_trade::ShortestPaths>>)>,
@@ -152,7 +157,7 @@ pub fn memo_half_edge(slot: usize, key: u64, i: usize, n: usize, f: impl FnOnce(
 }
 
 /// Memoised `computeDryStepWaypoints` answers (see `Memo::dry_step_waypoints`).
-pub fn memo_dry_step(key: (usize, usize, [u64; 4]), f: impl FnOnce() -> Option<Vec<([f64; 2], usize)>>) -> Option<Vec<([f64; 2], usize)>> {
+pub fn memo_dry_step(key: DryStepKey, f: impl FnOnce() -> DryStepWaypoints) -> DryStepWaypoints {
     let hit = MEMO.with(|m| m.borrow().as_ref().map(|m| m.dry_step_waypoints.get(&key).cloned()));
     match hit {
         None => f(),

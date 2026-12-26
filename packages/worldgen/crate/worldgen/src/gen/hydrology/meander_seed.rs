@@ -7,7 +7,7 @@
 
 use super::meander_confinement::{
     compact_width_scale, fine_width_gate_bounds, is_valid_migration_pt, local_normal_and_ds, smooth_seed_noise,
-    taper_wall_blocked_disp,
+    taper_wall_blocked_disp, ChainVertex, MigrationLimits, MigrationGround,
 };
 use super::meander_resample::{coastal_smoothstep, floodplain_freedom, smoothstep};
 use super::river_grid::RiverSpatialGrid;
@@ -15,49 +15,35 @@ use super::terrain_surface::HydroSurface;
 use super::valley_axis::ValleyAxis;
 use crate::gen::spline::Point2D;
 
-/// Verifies every sub-step along the straight lateral shift `origin -> origin + n * d_try`
-/// so large Pass-1 valley displacements cannot tunnel across an adjacent river, lake, or coast.
-#[allow(clippy::too_many_arguments)]
-fn displacement_path_valid(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
+/// A vertex pushed sideways: from `origin` along the unit normal `(nx, ny)` by `d_try` metres, checked
+/// at steps scaled to the vertex spacing `ds`.
+#[derive(Clone, Copy)]
+struct SidewaysPush {
     origin: Point2D,
     nx: f64,
     ny: f64,
     d_try: f64,
     ds: f64,
-    valley: &ValleyAxis<'_>,
-    h_source: f64,
-    upstream_elev: f64,
-    freedom: f64,
-    width_m: f64,
-    belt_mult: f64,
-    capture_oxbows: bool,
-    idx: usize,
-    n: usize,
+}
+
+/// Verifies every sub-step along the straight lateral shift `origin -> origin + n * d_try`
+/// so large Pass-1 valley displacements cannot tunnel across an adjacent river, lake, or coast.
+fn displacement_path_valid(
+    ground: MigrationGround<'_>,
+    push: SidewaysPush,
+    limits: MigrationLimits,
+    vertex: ChainVertex,
     cell_hint: &mut usize,
 ) -> bool {
+    let SidewaysPush { origin, nx, ny, d_try, ds } = push;
+    let MigrationGround { surf, .. } = ground;
     let step_len = (ds * 0.45).max(320.0);
     let steps = (d_try.abs() / step_len).ceil().clamp(1.0, 14.0) as usize;
     let mut hint = *cell_hint;
     for k in 1..=steps {
         let frac = k as f64 / steps as f64;
         let cand = surf.offset_m(origin, nx * d_try * frac, ny * d_try * frac);
-        if !is_valid_migration_pt(
-            surf,
-            grid,
-            cand,
-            valley,
-            h_source,
-            upstream_elev,
-            freedom,
-            width_m,
-            belt_mult,
-            capture_oxbows,
-            idx,
-            n,
-            &mut hint,
-        ) {
+        if !is_valid_migration_pt(ground, cand, limits, vertex, &mut hint) {
             return false;
         }
     }
@@ -65,25 +51,30 @@ fn displacement_path_valid(
     true
 }
 
+/// The centerline's profile before seeding: bed height, slope, width and distance from the mouth at
+/// each vertex, and the length over which seeding fades out towards the ends.
+#[derive(Clone, Copy)]
+pub(super) struct SeedProfile<'p> {
+    pub(super) elevs0: &'p [f64],
+    pub(super) slopes0: &'p [f64],
+    pub(super) widths0: &'p [f64],
+    pub(super) dist_mouth0: &'p [f64],
+    pub(super) damp_len0: f64,
+}
+
 /// Seeds broadband non-periodic asymmetry before Howard–Knutson migration,
 /// tapering displacements cleanly around any valley-wall or clearance-blocked vertices.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_meander_asymmetry(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
+    ground: MigrationGround<'_>,
     pts: &mut [Point2D],
-    valley: &ValleyAxis<'_>,
-    elevs0: &[f64],
-    slopes0: &[f64],
-    widths0: &[f64],
-    dist_mouth0: &[f64],
-    damp_len0: f64,
-    h_source: f64,
+    profile: SeedProfile<'_>,
     is_ocean_mouth: bool,
     capture_oxbows: bool,
     decay_min_m: f64,
     belt_mult: f64,
 ) {
+    let SeedProfile { elevs0, slopes0, widths0, dist_mouth0, damp_len0 } = profile;
+    let MigrationGround { surf, grid, valley, h_source } = ground;
     let n0 = pts.len();
     let init_pts = pts.to_vec();
     let mut sc = SeedScratch {
@@ -250,23 +241,13 @@ impl MeanderSeeder<'_> {
     fn shift_is_valid(&self, sc: &SeedScratch, i: usize, d_try: f64, cell_hint: &mut usize) -> bool {
         let [nx, ny] = sc.seed_norm[i];
         displacement_path_valid(
-            self.surf,
-            self.grid,
-            self.init_pts[i],
-            nx,
-            ny,
-            d_try,
-            sc.ds_arr[i],
-            self.valley,
-            self.h_source,
-            sc.run_mins[i],
-            sc.freedoms[i],
-            self.widths0[i],
-            self.belt_mult,
-            self.capture_oxbows,
-            i,
-            self.init_pts.len(),
-            cell_hint,
+            MigrationGround { surf: self.surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
+            SidewaysPush { origin: self.init_pts[i], nx, ny, d_try, ds: sc.ds_arr[i] },
+            MigrationLimits {
+                upstream_elev: sc.run_mins[i], freedom: sc.freedoms[i], width_m: self.widths0[i],
+                belt_mult: self.belt_mult, is_fine_pass: self.capture_oxbows,
+            },
+            ChainVertex { idx: i, n: self.init_pts.len() }, cell_hint,
         )
     }
 

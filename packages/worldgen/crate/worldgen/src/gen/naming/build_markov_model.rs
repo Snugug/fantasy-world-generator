@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The characters of `VOWEL_RE` = `/[aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū]/i`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 const VOWEL_CHARS: &str = "aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū";
 
 /// The `Canonicalize` of a non-unicode `/i` regex: the character's upper case when that is a single

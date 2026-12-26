@@ -126,13 +126,13 @@ fn build_settlement_hinterland_scores(
     style: Option<ArchitecturalStyle>,
 ) -> HinterlandScores {
     let ore_score = p.mining_score;
-    let gem_seed_roll = create_prng(s.city_seed ^ 0x51a7b9d3).next();
+    let gem_seed_roll = create_prng(s.city_seed ^ 0x51a7b9d3).next_unit();
     let gems_score = if t.gem_veins > 0.0 && (t.gem_veins / n >= 0.12 || (ore_score >= 0.45 && gem_seed_roll < 0.35)) {
         f64::min(1.0, (t.gem_veins / n) * 1.15 * (0.5 + 0.5 * gem_seed_roll))
     } else {
         0.0
     };
-    let silk_seed_roll = create_prng(s.city_seed ^ 0x6c29d4b1).next();
+    let silk_seed_roll = create_prng(s.city_seed ^ 0x6c29d4b1).next_unit();
     let silk_base = (t.silk_acc / n) * silk_culture_factor(style, silk_seed_roll);
     let silk_score = f64::min(1.0, f64::max(silk_base, rural_site_silk_boost(state, s.id)));
     let olive_eligible = t.med_cells > 0
@@ -154,14 +154,12 @@ fn build_settlement_hinterland_scores(
     scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (t.wool_acc / n);
     scores[TradeGood::Spices as usize] = t.spice_share / n;
     scores[TradeGood::RawSilk as usize] = silk_score;
-    let food = f64::min(
+    let food = crate::math::clamp_nan_lo(
+        FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
+            + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
+            + FOOD_SCORE_WEIGHTS_LIVESTOCK * p.livestock_score,
+        0.0,
         1.0,
-        f64::max(
-            0.0,
-            FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
-                + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
-                + FOOD_SCORE_WEIGHTS_LIVESTOCK * p.livestock_score,
-        ),
     );
     HinterlandScores { scores, food, olive_eligible, wine_eligible, cider_eligible }
 }
@@ -199,7 +197,7 @@ pub fn compute_base_populations(state: &WorldState, hinterland: &FxHashMap<u32, 
         let [lo, hi] = base_population_range(s.administrative_tier);
         let pos = f64::min(
             1.0,
-            POPULATION_FOOD_WEIGHT * hinterland[&s.id].food + POPULATION_SEED_WEIGHT * create_prng(s.city_seed).next(),
+            POPULATION_FOOD_WEIGHT * hinterland[&s.id].food + POPULATION_SEED_WEIGHT * create_prng(s.city_seed).next_unit(),
         );
         pop.insert(s.id, (lo + pos * (hi - lo)).round());
     }

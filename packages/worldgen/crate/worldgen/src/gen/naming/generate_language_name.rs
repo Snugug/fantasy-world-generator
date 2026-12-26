@@ -99,7 +99,7 @@ pub fn generate_language_name(
                 [((rng.int(0.0, CLASSICAL_PREFIXES.len() as f64 - 1.0) as usize) + attempt) % CLASSICAL_PREFIXES.len()];
             candidate = format!("{prefix} {root}");
         } else if kind == LanguageKind::Dialect && parent_truthy {
-            let use_regional = attempt < 10 && rng.next() < 0.6;
+            let use_regional = attempt < 10 && rng.next_unit() < 0.6;
             if use_regional {
                 let quals = dialect_qualifiers(options.culture_type.unwrap_or(CultureType::Generic));
                 let qual = quals[((rng.int(0.0, quals.len() as f64 - 1.0) as usize) + attempt) % quals.len()];

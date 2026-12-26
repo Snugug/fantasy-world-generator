@@ -1,7 +1,6 @@
 //! Land clearance at (`OceanClearance`, `LandmassRingBox`, `are_mesh_neighbors_or_equal`, `clamp_floor`) for routes.
 
 use crate::core::{MeshGraph, WorldState};
-use std::cell::RefCell;
 
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -53,8 +52,9 @@ pub fn land_clearance_at(state: &WorldState, clearance: &OceanClearance, lon: f6
             while x <= bx + ring {
                 if x >= 0 && x < size {
                     let b = (y * size + x) as usize;
-                    for k in clearance.land_offsets[b] as usize..clearance.land_offsets[b + 1] as usize {
-                        let c = clearance.land_cells[k] as usize;
+                    let (first, end) = (clearance.land_offsets[b] as usize, clearance.land_offsets[b + 1] as usize);
+                    for &cell in clearance.land_cells.iter().take(end).skip(first) {
+                        let c = cell as usize;
                         let dx = mesh.cell_lon[c] as f64 - lon;
                         let dy = mesh.cell_lat[c] as f64 - lat;
                         let d2 = dx * dx + dy * dy;
@@ -114,8 +114,6 @@ pub struct LandmassPolygonIndex {
     pub bucket_edges: Vec<u32>,
     /// 0 = strictly outside landmass, 1 = strictly inside landmass, 2 = contains coastline edge(s).
     pub bucket_status: Vec<u8>,
-    /// `edgeStamp` and `stampTick` (per-call edge dedupe).
-    pub edge_stamp: RefCell<(Vec<u32>, u32)>,
     pub plain_from: Vec<i32>,
     /// `bucket_edges` again, each entry with its edge's ends and the first bucket column the
     /// edge covers (the same in every row): what `is_inside_drawn_landmass` reads, in one place.
@@ -154,8 +152,7 @@ pub fn point_in_ring_2d(px: f64, py: f64, ring: &[[f64; 2]]) -> bool {
     inside
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn segments_touch_or_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
+pub fn segments_touch_or_cross_2d([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> bool {
     
     if f64::max(ax, bx) < f64::min(cx, dx) || f64::max(cx, dx) < f64::min(ax, bx) {
         return false;

@@ -5,7 +5,7 @@
 
 use super::bank_polygons::sweep_river_ribbon;
 use super::braid_threads::BraidPlain;
-use super::branching_braid_bars::{constrain_channel_inside_braid, smooth_channel_dry, synthesize_braid_bars};
+use super::branching_braid_bars::{constrain_channel_inside_braid, smooth_channel_dry, synthesize_braid_bars, BarLanes};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverIslandKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -27,19 +27,26 @@ pub fn quintic_bell(u: f64) -> f64 {
     t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)
 }
 
+/// The reach a channel is split over: the flux and width at each vertex of the centerline, and the
+/// reach's first and last vertex.
+#[derive(Clone, Copy)]
+pub struct SplitReach<'p> {
+    pub flux: &'p [f64],
+    pub widths: &'p [f64],
+    pub start: usize,
+    pub end: usize,
+}
+
 /// Builds a variable-topology planar braidplain reach with `2..=5` staggered threads, curvilinear
 /// cross-ties strictly bounded inside the braidplain, and `2..=7` dry gravel/alluvial bar holes.
-#[allow(clippy::too_many_arguments)]
 pub fn build_bank_first_braid(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
-    flux: &[f64],
-    widths: &[f64],
-    start: usize,
-    end: usize,
+    reach: SplitReach<'_>,
     braid_intensity: f64,
     rng: &mut Prng,
 ) -> Option<(Vec<RiverWaterPolygon>, Vec<RiverChannel>)> {
+    let SplitReach { flux, widths, start, end } = reach;
     let seg_n = end - start + 1;
     let span_m: f64 = (start..end).map(|k| surf.dist_m(pts[k], pts[k + 1])).sum();
     if seg_n < 8 || span_m < 3200.0 {
@@ -53,8 +60,8 @@ pub fn build_bank_first_braid(
     let n_threads = draw_thread_count(w_avg, rng);
 
     // 1. Place the navigable main thalweg smoothly along ONE clear outer lane (`main_side ∈ {-1, +1}`).
-    let main_side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-    let main_salt = rng.next() * 41.0;
+    let main_side = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
+    let main_salt = rng.next_unit() * 41.0;
     let belt = BraidBelt { surf, orig_spine: &orig_spine, span_m, max_belt_hw, main_salt };
     let (mut main_woven, main_off_arr) = belt.weave_main_thalweg(main_side);
     let (left_outer, right_outer) = belt.outer_banks(&widths[start..=end]);
@@ -62,16 +69,9 @@ pub fn build_bank_first_braid(
     // 2. Synthesize 2..=7 staggered dry gravel bar holes & sweep `braid_poly` FIRST so every
     //    emitted braid channel can be strictly verified inside `braid_poly.outer_ring`!
     let bars = synthesize_braid_bars(
-        surf,
-        &orig_spine,
-        &left_outer,
-        &right_outer,
-        &main_off_arr,
-        main_side,
-        w_avg,
-        max_belt_hw,
-        span_m,
-        rng,
+        surf, &orig_spine,
+        BarLanes { left_outer: &left_outer, right_outer: &right_outer, main_off_arr: &main_off_arr, main_side },
+        w_avg, max_belt_hw, span_m, rng,
     );
     let braid_poly = belt.sweep_braidplain(pts, widths, start..=end, &left_outer, &right_outer, bars)?;
     let braid_outer = braidplain_outer_ring(&braid_poly)?;
@@ -126,11 +126,11 @@ fn braidplain_outer_ring(braid_poly: &RiverWaterPolygon) -> Option<Vec<Point2D>>
 /// Draws how many secondary threads (`2..=5`) a reach of mean width `w_avg` splits into.
 fn draw_thread_count(w_avg: f64, rng: &mut Prng) -> usize {
     let base_threads: usize = if w_avg >= 180.0 {
-        3 + (rng.next() * 3.0).floor() as usize
+        3 + (rng.next_unit() * 3.0).floor() as usize
     } else if w_avg >= 95.0 {
-        2 + (rng.next() * 3.0).floor() as usize
+        2 + (rng.next_unit() * 3.0).floor() as usize
     } else {
-        2 + usize::from(rng.next() > 0.45)
+        2 + usize::from(rng.next_unit() > 0.45)
     };
     base_threads.clamp(2, 5)
 }

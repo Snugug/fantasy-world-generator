@@ -18,7 +18,7 @@ fn deity(id: String, name: String, kind: SacredFigureKind, epithet: &str, sphere
 
 /// One supreme deity, or sometimes a rival pair.
 fn sovereign_deities(base: &Namebase, rng: &mut Prng, used: &mut FxHashSet<String>) -> Vec<Deity> {
-    if rng.next() < 0.3 {
+    if rng.next_unit() < 0.3 {
         let [first, second] = *rng.pick(DUALISM_PAIRS);
         let n1 = generate_markov_word(base, rng, Some(&mut *used));
         let a = deity("deity-1".into(), n1, SacredFigureKind::Deity, first.epithet, first.sphere, DeityRank::Supreme);
@@ -187,8 +187,7 @@ fn communion_chorus(base: &Namebase, rng: &mut Prng, used: &mut FxHashSet<String
         COMMUNION_ASPECTS[0].sphere,
         DeityRank::Supreme,
     )];
-    for i in 1..=2 {
-        let aspect = COMMUNION_ASPECTS[i];
+    for (i, aspect) in COMMUNION_ASPECTS.iter().enumerate().skip(1).take(2) {
         let name = generate_markov_word(base, rng, Some(&mut *used));
         out.push(deity(format!("deity-{}", i + 1), name, SacredFigureKind::Chorus, aspect.epithet, aspect.sphere, DeityRank::Lesser));
     }
@@ -216,8 +215,7 @@ fn pantheon_deities(base: &Namebase, rng: &mut Prng, used: &mut FxHashSet<String
         shuffled.swap(i, j);
         i -= 1;
     }
-    for i in 0..lesser_count {
-        let sphere = shuffled[i];
+    for (i, &sphere) in shuffled.iter().enumerate().take(lesser_count) {
         let tpl = lesser_deity_template(sphere).unwrap();
         let name = rng.pick(tpl.names).to_string();
         let epithet = *rng.pick(tpl.epithets);

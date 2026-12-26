@@ -29,7 +29,7 @@ impl SiteBuild<'_> {
                 continue;
             }
             let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-            let steps = f64::max(1.0, f64::min(36.0, (len / max_step).ceil()));
+            let steps = crate::math::clamp_nan_hi((len / max_step).ceil(), 1.0, 36.0);
             let mut s = 1.0;
             while s <= steps {
                 let t = s / steps;
@@ -60,7 +60,7 @@ impl SiteBuild<'_> {
         };
         let should_deflect = self.rail_hub_meters.is_some() && rail_deflect_radius_m > 0.0 && min_d2 <= visit_thresh * visit_thresh;
 
-        let max_step = if should_deflect { f64::max(24.0, f64::min(38.0, rail_deflect_radius_m / 24.0)) } else { 42.0 };
+        let max_step = if should_deflect { crate::math::clamp_nan_hi(rail_deflect_radius_m / 24.0, 24.0, 38.0) } else { 42.0 };
         let mut sub = self.subdivide_near_city(raw_pts, max_step);
         if should_deflect {
             if let Some([hx, hy]) = self.rail_hub_meters {
@@ -93,7 +93,7 @@ impl SiteBuild<'_> {
         for g in &self.road_gate_entries {
             let ux = f64::cos(g.angle_rad);
             let uy = f64::sin(g.angle_rad);
-            let inner_r = f64::max(60.0, f64::min(self.base_radius_m * 0.23, 260.0));
+            let inner_r = crate::math::clamp_nan_hi(self.base_radius_m * 0.23, 60.0, 260.0);
             let ax = center[0] + ux * inner_r;
             let ay = center[1] + uy * inner_r;
             if dist_point_to_segment_sq(px, py, ax, ay, g.pos[0], g.pos[1]) < road_clear_sq {
@@ -252,7 +252,7 @@ impl SiteBuild<'_> {
                 pref,
                 &[0.50, 0.34, 0.65, 0.48],
                 1_080.0,
-                f64::max(160.0, f64::min(520.0, self.base_radius_m * 0.26)),
+                crate::math::clamp_nan_hi(self.base_radius_m * 0.26, 160.0, 520.0),
                 34.0,
             );
             self.skyport_hub_meters = Some(hub);

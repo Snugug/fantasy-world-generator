@@ -93,15 +93,17 @@ pub fn pair_key_of(a: u32, b: u32) -> (u32, u32) {
     }
 }
 
-/// A new round of the memo: searches no plan has asked for since the plan before last are let go.
-fn start_round(memo: &mut RailPlanMemo<'_>) {
-    memo.round += 1;
-    memo.services_asked = None;
-    let min_round = memo.round.saturating_sub(2);
-    memo.legs.retain(|_, list| {
-        list.retain(|e| e.round >= min_round);
-        !list.is_empty()
-    });
+impl RailPlanMemo<'_> {
+    /// A new round of the memo, for a plan made from its start: searches no such plan has asked
+    /// for since the one before the last are let go.
+    pub fn start_round(&mut self) {
+        self.round += 1;
+        let min_round = self.round.saturating_sub(2);
+        self.legs.retain(|_, list| {
+            list.retain(|e| e.round >= min_round);
+            !list.is_empty()
+        });
+    }
 }
 
 /// Where track through each cell runs (a settlement's own place in its cell), and its grid bucket.
@@ -224,14 +226,14 @@ fn rail_graph<'a>(args: &mut RailPlanArgs<'a>, nodes: &Rc<RailNodes>, capital_ce
 }
 
 impl<'a> PlanWorld<'a> {
-    /// The world for one plan. Mutates the memo (round, legs pruning, nodes, ground, rings) and moves
+    /// The world for one plan. Mutates the memo (nodes, ground, rings) and moves
     /// its kept pieces into the world.
     pub fn build(args: &mut RailPlanArgs<'a>) -> PlanWorld<'a> {
         let state: &'a WorldState = args.state;
         let ordered = args.ordered_settlements;
         let cell_count = state.mesh.cell_count as usize;
         let total = state.mesh.cell_neighbor_ids.len();
-        start_round(&mut args.memo);
+        args.memo.services_asked = None;
         let mut settlement_by_cell: FxHashMap<u32, &'a Settlement> = FxHashMap::default();
         for &s in ordered {
             settlement_by_cell.entry(s.cell_id).or_insert(s);

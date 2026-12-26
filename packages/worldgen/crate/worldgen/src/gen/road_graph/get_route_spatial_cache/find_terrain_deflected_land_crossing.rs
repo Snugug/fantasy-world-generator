@@ -67,14 +67,12 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
         if !is_dry_land_cell(state, hint) {
             return false;
         }
-        if s == 4 || s == 8 || s == 12 {
-            if !is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+        if (s == 4 || s == 8 || s == 12)
+            && (!is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
                 || !is_dry_land_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
                 || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
-                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
-            {
-                return false;
-            }
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))) {
+            return false;
         }
     }
     true
@@ -257,6 +255,12 @@ pub struct RouteSpatialCache {
     pub stamp_values: [f64; 7],
     /// Memo of `findSafeOceanCrossing` by `(lo, hi)` cell pair (lookups only).
     pub ocean_crossings: std::sync::Mutex<FxHashMap<(usize, usize), Option<OceanCrossing>>>,
+    /// The index over the world's drawn landmass, built on first use and shared by every thread
+    /// (see `landmass_index_of`).
+    pub landmass_index: std::sync::Mutex<Option<std::sync::Arc<crate::gen::routes::land_clearance_at::LandmassPolygonIndex>>>,
+    /// The world's ocean clearance grid, built on first use and shared by every thread (see
+    /// `ocean_clearance_of`).
+    pub ocean_clearance: std::sync::OnceLock<std::sync::Arc<crate::gen::routes::land_clearance_at::OceanClearance>>,
     pub deep_ocean: Vec<u8>,
     pub deep_dry: Vec<u8>,
     pub is_coastal_land: Vec<u8>,

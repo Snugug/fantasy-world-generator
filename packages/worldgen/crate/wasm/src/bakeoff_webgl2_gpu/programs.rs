@@ -11,8 +11,8 @@ use web_sys::{WebGl2RenderingContext as GL, WebGlProgram, WebGlShader, WebGlUnif
 
 use crate::bakeoff_runtime::{PostProcessKind, ShaderFamily};
 use super::glsl_terrain_and_river::{
-    hypsometric_tint_fs, terrain_hillshade_fs, terrain_parchment_fs, RIVER_BAR_FS, RIVER_WATER_FS,
-    TERRAIN_VS,
+    hypsometric_tint_fs, terrain_hillshade_fs, terrain_parchment_fs, terrain_vs, RIVER_BAR_FS,
+    RIVER_WATER_FS,
 };
 
 use super::glsl_city_line_pull::{CITY_LINE_PULL_FS, CITY_LINE_PULL_VS};
@@ -132,15 +132,15 @@ pub fn shader_sources_for(id: ProgramId, manual_bilinear: bool) -> (String, Stri
             format!("{GLSL_HEADER}{}", terrain_rtt_fs()),
         ),
         ProgramId::TerrainHillshade => (
-            format!("{base}{TERRAIN_VS}"),
+            format!("{base}{}", terrain_vs("vec2(-0.62, -0.58)")),
             format!("{base}{}", terrain_hillshade_fs(manual_bilinear)),
         ),
         ProgramId::TerrainParchment => (
-            format!("{base}{TERRAIN_VS}"),
+            format!("{base}{}", terrain_vs("vec2(-0.65, -0.55)")),
             format!("{base}{}", terrain_parchment_fs(manual_bilinear)),
         ),
         ProgramId::HypsometricTint => (
-            format!("{base}{TERRAIN_VS}"),
+            format!("{base}{}", terrain_vs("vec2(-0.62, -0.58)")),
             format!("{base}{}", hypsometric_tint_fs(manual_bilinear)),
         ),
         ProgramId::Polygon => (format!("{base}{POLYGON_VS}"), format!("{base}{POLYGON_FS}")),

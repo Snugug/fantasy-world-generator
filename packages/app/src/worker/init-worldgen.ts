@@ -1,5 +1,5 @@
 import { getWasmThreadPoolSize, initWorldgen, waitForWasmThreadPool } from '@fantasy-maps/worldgen';
-import { rayonThreadsFor } from './wasm-thread-budget.js';
+import { worldRayonThreads } from './wasm-thread-budget.js';
 
 /**
  * The unified world + GPU renderer worker runs multi-threaded WASM. This module is imported first:
@@ -19,7 +19,7 @@ self.addEventListener('message', hold);
 
 const workerName = self.name || 'world';
 await initWorldgen({
-  threads: rayonThreadsFor(workerName, navigator.hardwareConcurrency),
+  threads: worldRayonThreads(navigator.hardwareConcurrency),
   deferThreadPool: true,
 });
 void waitForWasmThreadPool().then(() => {

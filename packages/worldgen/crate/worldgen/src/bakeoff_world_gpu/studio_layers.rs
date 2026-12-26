@@ -1,13 +1,13 @@
 //! Canonical 49-layer studio registry (`StudioLayerId`) in exact draw order, `u64` visibility
-//! bitmask helpers, and analytical SDF cartographic marker codepoints matching
-//! `packages/tiles/src/sdf-atlas/`.
+//! bitmask helpers, and the analytical SDF cartographic marker codepoints (drawn by
+//! `crate::glyph_atlas`).
 
 use crate::bakeoff_tiles::RANK_MARKER_CHARS;
 
 /// Total number of studio map layers (raster + polygon + line + symbol = 49).
 pub const STUDIO_LAYER_COUNT: usize = 49;
 
-/// Analytical SDF volcano marker codepoints (`packages/tiles/src/sdf-atlas/render-rank-marker-glyph.ts`).
+/// Analytical SDF volcano marker codepoints.
 pub const VOLCANO_ACTIVE_CHAR: char = '\u{E004}';
 pub const VOLCANO_DORMANT_CHAR: char = '\u{E005}';
 
@@ -128,8 +128,8 @@ impl StudioLayerId {
         1u64 << (self as u32)
     }
 
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(s: &str) -> Option<Self> {
+    /// The layer the app calls `id`, if there is one.
+    pub fn from_id(s: &str) -> Option<Self> {
         match s {
             "map-ocean" => Some(Self::MapOcean),
             "landmass" => Some(Self::Landmass),

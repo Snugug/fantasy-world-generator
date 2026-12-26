@@ -119,18 +119,12 @@ fn compute_dry_land_components(state: &WorldState) -> Vec<i32> {
     comp
 }
 
-fn push_undirected_edge(
-    adj: &mut [Vec<GraphEdge>],
-    u: usize,
-    v: usize,
-    route_idx: i32,
-    medium: GraphMedium,
-    length_km: f64,
-    base_cost: f64,
-    trade: f64,
-) {
-    adj[u].push(GraphEdge { to_idx: v, route_idx, medium, length_km, base_cost, trade });
-    adj[v].push(GraphEdge { to_idx: u, route_idx, medium, length_km, base_cost, trade });
+/// Adds `edge` out of `u`, and its mirror image back from `edge.to_idx`.
+fn push_undirected_edge(adj: &mut [Vec<GraphEdge>], u: usize, edge: GraphEdge) {
+    let back = GraphEdge { to_idx: u, ..edge.clone() };
+    let v = edge.to_idx;
+    adj[u].push(edge);
+    adj[v].push(back);
 }
 
 fn add_route_graph_edges(
@@ -162,7 +156,7 @@ fn add_route_graph_edges(
         let t = r.traffic.trade;
         let trade = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let base_cost = (length_km * per_km + fixed) * (1.0 / (1.0 + 0.85 * trade));
-        push_undirected_edge(adj, u, v, ri as i32, GraphMedium::Route(r.medium), length_km, base_cost, trade);
+        push_undirected_edge(adj, u, GraphEdge { to_idx: v, route_idx: ri as i32, medium: GraphMedium::Route(r.medium), length_km, base_cost, trade });
     }
 }
 
@@ -179,11 +173,10 @@ fn connect_isolated_settlements(state: &WorldState, adj: &mut [Vec<GraphEdge>]) 
         let mut same_land: Vec<(usize, f64)> = Vec::new();
         let mut best_cross_idx: i64 = -1;
         let mut best_cross_km = f64::INFINITY;
-        for j in 0..count {
+        for (j, sj) in settlements.iter().enumerate().take(count) {
             if i == j {
                 continue;
             }
-            let sj = &settlements[j];
             let km = f64::max(
                 1.0,
                 haversine_meters(si.lon, si.lat, sj.lon, sj.lat, state.meta.planet_radius_meters) / 1000.0,
@@ -198,11 +191,11 @@ fn connect_isolated_settlements(state: &WorldState, adj: &mut [Vec<GraphEdge>]) 
         same_land.sort_by(|a, b| a.1.total_cmp(&b.1));
         same_land.truncate(2);
         for &(idx, km) in &same_land {
-            push_undirected_edge(adj, i, idx, -1, GraphMedium::Overland, km, km * 4.5, 0.0);
+            push_undirected_edge(adj, i, GraphEdge { to_idx: idx, route_idx: -1, medium: GraphMedium::Overland, length_km: km, base_cost: km * 4.5, trade: 0.0 });
         }
         if same_land.is_empty() && best_cross_idx >= 0 {
             let b = best_cross_idx as usize;
-            push_undirected_edge(adj, i, b, -1, GraphMedium::OpenSea, best_cross_km, best_cross_km * 18.0 + 300.0, 0.0);
+            push_undirected_edge(adj, i, GraphEdge { to_idx: b, route_idx: -1, medium: GraphMedium::OpenSea, length_km: best_cross_km, base_cost: best_cross_km * 18.0 + 300.0, trade: 0.0 });
         }
     }
 }

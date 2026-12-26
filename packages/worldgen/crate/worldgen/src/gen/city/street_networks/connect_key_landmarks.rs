@@ -113,7 +113,7 @@ impl StreetNetworkState {
         let spur_tier = if is_transit || is_major_civic { CityStreetTier::Arterial } else { CityStreetTier::Secondary };
         let spur_w = if is_transit || is_major_civic { spur_width } else { f64::max(5.5, spur_width * 0.72) };
         let [min_x, min_y, max_x, max_y] = lm.bounds_meters;
-        let rim_r = f64::max(12.0, f64::min(32.0, ((max_x - min_x) + (max_y - min_y)) * 0.22));
+        let rim_r = crate::math::clamp_nan_hi(((max_x - min_x) + (max_y - min_y)) * 0.22, 12.0, 32.0);
         let before = self.raw_lines.len();
         self.connect_point_to_main_road_network(
             ctx,

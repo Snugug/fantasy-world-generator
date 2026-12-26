@@ -4,6 +4,7 @@
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::{larger_first, nearer_first};
+use crate::gen::rail::plan_resume::ResumeAt;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_trunks::Candidate;
 use crate::gen::rail::plan_world::pair_key_of;
@@ -21,7 +22,8 @@ pub struct PlanBranches<'a> {
 }
 
 impl<'a> Plan<'a> {
-    /// Lays the queued lines, then joins capitals and major places still without rail.
+    /// Lays the queued lines, then joins capitals and major places still without rail (the major
+    /// places' second pass is `join_major_places_late`).
     pub fn plan_branches(&mut self) {
         self.branches = PlanBranches::default();
         self.lay_from_queue();
@@ -92,7 +94,7 @@ impl<'a> Plan<'a> {
                 return false;
             }
         }
-        let s = self.estimate(&self.trunks.candidates[ci]);
+        let s = self.estimates(&[ci])[0];
         let gen = self.trunks.gen;
         let c = &mut self.trunks.candidates[ci];
         c.score = s;
@@ -132,7 +134,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let want = |_p: &Plan<'a>, c: &Candidate<'a>| std::ptr::eq(c.a, cap) || std::ptr::eq(c.b, cap);
-            if self.lay_best_where(&want, RailLineKind::Main, None) {
+            if self.lay_best_where(want, RailLineKind::Main, None) {
                 continue;
             }
             let pool = self.on_land_stations(land);
@@ -149,8 +151,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// The other major places that still lack rail, largest first, the same way; then, as late
-    /// lines, the seats passed over.
+    /// The other major places that still lack rail, largest first, the same way.
     fn join_major_places(&mut self) {
         let wp = self.args.water_port_ids;
         let mut major_places: Vec<&'a Settlement> = self
@@ -167,15 +168,31 @@ impl<'a> Plan<'a> {
             .collect();
         major_places.sort_unstable_by(larger_first);
         self.branches.major_places = major_places;
-        for rings_ok in [false, true] {
-            self.crowding.rings_are_no_journey = rings_ok;
-            let mut list: Vec<&'a Settlement> = self.branches.major_places.clone();
-            if rings_ok {
+        self.crowding.rings_are_no_journey = false;
+        for m in self.branches.major_places.clone() {
+            self.join_major_place(m, false);
+        }
+    }
+
+    /// The major places' second pass, as late lines, and the seats passed over after them; from
+    /// place `next` of `list` where the plan is picked up there. A plan can be picked up before
+    /// each place.
+    pub(crate) fn join_major_places_late(&mut self, from: ResumeAt<'a>) {
+        let (list, first) = match from {
+            ResumeAt::SecondPass { list, next } => (list, next),
+            _ => {
+                self.crowding.rings_are_no_journey = true;
+                let mut list: Vec<&'a Settlement> = self.branches.major_places.clone();
                 list.extend(self.seats_passed_over());
+                self.mark(|| ResumeAt::SecondPass { list: list.clone(), next: 0 });
+                (list, 0)
             }
-            for m in list {
-                self.join_major_place(m, rings_ok);
+        };
+        for next in first..list.len() {
+            if next > first {
+                self.mark(|| ResumeAt::SecondPass { list: list.clone(), next });
             }
+            self.join_major_place(list[next], true);
         }
         self.crowding.rings_are_no_journey = false;
     }
@@ -184,16 +201,16 @@ impl<'a> Plan<'a> {
     /// pass), or a crowding line (first pass).
     fn branch_banned(&self, m: &Settlement, x: &Settlement, rings_ok: bool) -> bool {
         if rings_ok {
-            self.args.late_banned.contains(&LateBan::To(m.id, x.id))
+            self.args.late_ban(LateBan::To(m.id, x.id))
         } else {
-            self.args.crowding_lines.contains(&pair_key_of(m.id, x.id))
+            self.args.crowding_line(pair_key_of(m.id, x.id))
         }
     }
 
     /// Joins major place `m` by its best candidate, else by a line to the nearest station that takes one within the rules.
     fn join_major_place(&mut self, m: &'a Settlement, rings_ok: bool) {
         let land = self.world.land_comp[m.cell_id as usize];
-        if !self.has_paved(m.polity_id, land) || self.world.stations.contains(&m.id) || (rings_ok && self.args.no_home_seats.contains(&m.id)) {
+        if !self.has_paved(m.polity_id, land) || self.world.stations.contains(&m.id) || (rings_ok && self.args.no_home_seat(m.id)) {
             return;
         }
         let want = |p: &Plan<'a>, c: &Candidate<'a>| -> bool {
@@ -203,7 +220,7 @@ impl<'a> Plan<'a> {
         };
         let kind = if rings_ok { RailLineKind::Late } else { RailLineKind::Main };
         let seat = if rings_ok { Some(m.id) } else { None };
-        if self.lay_best_where(&want, kind, seat) {
+        if self.lay_best_where(want, kind, seat) {
             return;
         }
         for st in self.major_tries(m, land, rings_ok) {

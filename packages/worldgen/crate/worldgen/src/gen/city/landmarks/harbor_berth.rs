@@ -44,7 +44,7 @@ fn sample_shore_berths(wf: &HarborWaterfront, s: f64) -> Vec<ShoreBerth> {
     let tx0 = -wf.water_normal[1];
     let ty0 = wf.water_normal[0];
     let ang0 = orient(wf.tangent_angle_rad, wf.water_normal[0], wf.water_normal[1]);
-    let step = f64::min(60.0, f64::max(22.0, s * 1.1));
+    let step = crate::math::clamp_nan_lo(s * 1.1, 22.0, 60.0);
     let offsets = [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0];
     for k in offsets {
         let off = k * step;
@@ -74,7 +74,7 @@ fn sample_shore_berths(wf: &HarborWaterfront, s: f64) -> Vec<ShoreBerth> {
             ny = -ny;
         }
         let seg_ang = orient(f64::atan2(-nx, ny), nx, ny);
-        let steps = f64::max(1.0, f64::min(6.0, (seg_l / 35.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((seg_l / 35.0).ceil(), 1.0, 6.0);
         let mut k = 0.0;
         while k <= steps {
             let t = k / steps;
@@ -102,7 +102,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             let wx = f64::cos(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
             let wy = f64::sin(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
             let cand_ang = f64::atan2(-wx, wy);
-            if self.clear_of_streets(it.item.kind, it.item.scale, sp[0], sp[1], cand_ang, it.lm_style, it.lm_spec) {
+            if self.clear_of_streets(it.item.kind, it.item.scale, sp, cand_ang, it.lm_style, it.lm_spec) {
                 it.pos = Some(sp);
                 it.angle = cand_ang;
             }
@@ -161,7 +161,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
         if self.occupancy.overlaps(px, py, sc_size * 0.45, 2.0) {
             return false;
         }
-        if !self.clear_of_streets(it.item.kind, sc, px, py, b.ang, it.lm_style, it.lm_spec) {
+        if !self.clear_of_streets(it.item.kind, sc, [px, py], b.ang, it.lm_style, it.lm_spec) {
             return false;
         }
         // Verify berth actually sits on the water's edge (waterward side near water, landward side dry)

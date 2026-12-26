@@ -13,17 +13,12 @@ pub struct CellElevationGradients {
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn compute_gradient_limiter(
     mesh: &crate::core::MeshGraph,
-    ns: usize,
-    ne: usize,
-    lon: f64,
-    lat: f64,
-    gx: f64,
-    gy: f64,
-    min_dh: f64,
-    max_dh: f64,
+    [ns, ne]: [usize; 2],
+    [lon, lat]: [f64; 2],
+    [gx, gy]: [f64; 2],
+    [min_dh, max_dh]: [f64; 2],
 ) -> f64 {
     let mut alpha = 1.0;
     for i in ns..ne {
@@ -101,7 +96,7 @@ pub fn compute_single_cell_gradient_with_override(
     if count >= 2 && det > 1e-12 {
         let gx = ((syy * sxz - sxy * syz) / det) * 0.8;
         let gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
-        let alpha = compute_gradient_limiter(mesh, ns, ne, lon, lat, gx, gy, min_dh, max_dh);
+        let alpha = compute_gradient_limiter(mesh, [ns, ne], [lon, lat], [gx, gy], [min_dh, max_dh]);
         ((gx * alpha) as f32, (gy * alpha) as f32)
     } else {
         (0.0, 0.0)
@@ -140,25 +135,19 @@ pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f3
 }
 
 pub fn smoothstep01(t: f64) -> f64 {
-    let c = f64::max(0.0, f64::min(1.0, t));
+    let c = crate::math::clamp_nan_hi(t, 0.0, 1.0);
     c * c * (3.0 - 2.0 * c)
 }
 
 /// Elevation at (lon, lat) inside triangle a, b, c (raw barycentric weights wa, wb, wc).
-#[allow(clippy::too_many_arguments)]
 pub fn surface_elevation_in_triangle(
     pts: &[f64],
     elev: &[f32],
     grad_lon: &[f32],
     grad_lat: &[f32],
-    a: u32,
-    b: u32,
-    c: u32,
-    raw_wa: f64,
-    raw_wb: f64,
-    raw_wc: f64,
-    lon: f64,
-    lat: f64,
+    [a, b, c]: [u32; 3],
+    [raw_wa, raw_wb, raw_wc]: [f64; 3],
+    [lon, lat]: [f64; 2],
 ) -> f64 {
     let (a, b, c) = (a as usize, b as usize, c as usize);
     let cwa = f64::max(0.0, raw_wa);

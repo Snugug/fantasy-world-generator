@@ -95,7 +95,7 @@ pub fn choose_ward_seed(
     let r_norm = if is_outer_sprawl && is_walled {
         0.94
     } else {
-        f64::max(0.12, f64::min(0.76, 0.45 - center_bias * 0.3))
+        crate::math::clamp_nan_hi(0.45 - center_bias * 0.3, 0.12, 0.76)
     };
     let r = ctx.base_radius_m * r_norm;
 
@@ -103,8 +103,8 @@ pub fn choose_ward_seed(
     let water_bias = rule.map(|r| r.water_bias).unwrap_or(0.0);
     let elevation_bias = rule.map(|r| r.elevation_bias).unwrap_or(0.0);
     let route_approach_bias = rule.map(|r| r.route_approach_bias).unwrap_or(0.0);
-    if water_bias > 0.35 && ctx.water_bearing_rad.is_some() {
-        angle = ctx.water_bearing_rad.unwrap() + rng.range(-0.35, 0.35);
+    if let (true, Some(water_bearing_rad)) = (water_bias > 0.35, ctx.water_bearing_rad) {
+        angle = water_bearing_rad + rng.range(-0.35, 0.35);
     } else if elevation_bias > 0.35 {
         angle = ctx.uphill_angle_rad + rng.range(-0.35, 0.35);
     } else if elevation_bias < -0.35 {
@@ -227,7 +227,7 @@ pub fn build_plaza_ring(ctx: &CitySiteContext, profile: &CityStyleProfile, cente
         SettlementScaleBand::Town => 0.13,
         _ => 0.16,
     };
-    let r = f64::max(16.0, f64::min(84.0, ctx.base_radius_m * scale_factor));
+    let r = crate::math::clamp_nan_hi(ctx.base_radius_m * scale_factor, 16.0, 84.0);
     let ang = ctx.primary_axis_rad;
     let raw: Vec<Pt> = match profile.plaza_shape {
         PlazaShape::Square => rect_poly(r * 1.85, r * 1.85, ang, center[0], center[1]),

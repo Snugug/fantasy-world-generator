@@ -7,11 +7,9 @@ layout(location = 1) in vec4 a_meta;
 
 out float v_mouthBlend;
 flat out float v_mouthTarget;
-flat out float v_cat;
 out vec2 v_worldWaterPos;
 
 void main() {
-  v_cat = a_meta.y;
   v_mouthBlend = a_meta.z;
   v_mouthTarget = a_meta.w;
   if (tile.extra.w > 0.0) {

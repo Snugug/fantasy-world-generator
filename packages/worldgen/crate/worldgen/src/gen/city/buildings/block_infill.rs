@@ -2,7 +2,7 @@
 //! focused in the urban core (0.08..0.72R) and tapering naturally to the margins.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::BuildingPlacer;
+use super::try_place_building::{BuildingPlacer, BuildingPlot};
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::{BuildingArchetype, CityStyleProfile};
@@ -26,7 +26,7 @@ impl BuildingPlacer<'_, '_> {
     pub(super) fn infill_blocks(&mut self, rng: &mut Prng, occupancy: &mut CircleOccupancyGrid, profile: &CityStyleProfile) {
         let (base_radius_m, band_size_mult) = (self.base_radius_m, self.band_size_mult);
         let avg_footprint = (profile.bldg_min_w + profile.bldg_max_w + profile.bldg_min_d + profile.bldg_max_d) * 0.25 * band_size_mult;
-        let max_attempts = f64::min(1800.0, f64::max((self.ideal_target - self.building_count()) * 3.0, 280.0));
+        let max_attempts = crate::math::clamp_nan_lo((self.ideal_target - self.building_count()) * 3.0, 280.0, 1800.0);
         let envelope_r = f64::max(base_radius_m * 0.86, avg_footprint * 5.0);
         let core_span = f64::min(envelope_r * 0.88, f64::max(220.0, base_radius_m * 0.72));
         let mut pass = 0;
@@ -65,7 +65,7 @@ impl BuildingPlacer<'_, '_> {
         let in_inner_core = pass == 0 && kf < infill.pass_attempts * 0.78;
         let active_r = if in_inner_core { infill.core_span } else { infill.envelope_r };
 
-        let (px, py, angle_rad) = if self.is_radial_pattern || pass == 1 || k % 3 == 0 {
+        let (px, py, angle_rad) = if self.is_radial_pattern || pass == 1 || k.is_multiple_of(3) {
             self.spiral_candidate(rng, infill, kf, in_inner_core, active_r)
         } else {
             self.grid_candidate(rng, infill, active_r)
@@ -85,17 +85,11 @@ impl BuildingPlacer<'_, '_> {
         let w = f64::min(self.max_clamped_w, rng.range(cand_style.profile.bldg_min_w, cand_style.profile.bldg_max_w) * size_mult);
         let d = f64::min(self.max_clamped_d, rng.range(cand_style.profile.bldg_min_d, cand_style.profile.bldg_max_d) * size_mult);
         self.try_place_building(
-            rng,
-            occupancy,
-            px,
-            py,
-            w,
-            d,
-            angle_rad,
-            infill.gap,
-            if pass == 0 { 0.62 } else { 0.42 },
-            Some(cand_style),
-            Some(cand_ward_id),
+            rng, occupancy,
+            BuildingPlot {
+                px, py, w, d, angle_rad, gap: infill.gap, street_scale: if pass == 0 { 0.62 } else { 0.42 },
+            },
+            Some(cand_style), Some(cand_ward_id),
         );
     }
 
@@ -142,7 +136,7 @@ impl BuildingPlacer<'_, '_> {
         let sin_a = f64::sin(base_ang);
         let px = self.cx + lx * cos_a - ly * sin_a;
         let py = self.cy + lx * sin_a + ly * cos_a;
-        let angle_rad = base_ang + (if rng.next() < 0.5 { 0.0 } else { PI * 0.5 }) + rng.range(-0.2, 0.2) * profile.jitter;
+        let angle_rad = base_ang + (if rng.next_unit() < 0.5 { 0.0 } else { PI * 0.5 }) + rng.range(-0.2, 0.2) * profile.jitter;
         (px, py, angle_rad)
     }
 }

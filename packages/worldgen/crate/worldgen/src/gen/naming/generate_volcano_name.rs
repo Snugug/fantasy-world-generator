@@ -7,7 +7,7 @@ use crate::core::{Namebase, Prng, VolcanoKind};
 fn volcano_label(kind: VolcanoKind, stem: &str, rng: &mut Prng) -> String {
     match kind {
         VolcanoKind::Caldera => {
-            let r = rng.next();
+            let r = rng.next_unit();
             if r < 0.62 {
                 format!("{stem} Caldera")
             } else if r < 0.88 {
@@ -17,7 +17,7 @@ fn volcano_label(kind: VolcanoKind, stem: &str, rng: &mut Prng) -> String {
             }
         }
         VolcanoKind::RiftFissure => {
-            let r = rng.next();
+            let r = rng.next_unit();
             if r < 0.55 {
                 format!("{stem} Fissure")
             } else if r < 0.85 {
@@ -27,7 +27,7 @@ fn volcano_label(kind: VolcanoKind, stem: &str, rng: &mut Prng) -> String {
             }
         }
         VolcanoKind::Shield => {
-            let r = rng.next();
+            let r = rng.next_unit();
             if r < 0.65 {
                 format!("Mount {stem}")
             } else if r < 0.88 {
@@ -37,7 +37,7 @@ fn volcano_label(kind: VolcanoKind, stem: &str, rng: &mut Prng) -> String {
             }
         }
         _ => {
-            let r = rng.next();
+            let r = rng.next_unit();
             if r < 0.68 {
                 format!("Mount {stem}")
             } else if r < 0.9 {
@@ -69,7 +69,7 @@ pub fn generate_volcano_name(base: &Namebase, kind: VolcanoKind, rng: &mut Prng,
         VolcanoKind::Shield => "Dome",
         _ => "Peak",
     };
-    let use_mount_prefix = (kind == VolcanoKind::Stratovolcano || kind == VolcanoKind::Shield) && rng.next() < 0.5;
+    let use_mount_prefix = (kind == VolcanoKind::Stratovolcano || kind == VolcanoKind::Shield) && rng.next_unit() < 0.5;
     for i in 2..=50 {
         let candidate = if use_mount_prefix {
             format!("Mount {fallback_stem} {}", to_roman(i as f64))
@@ -85,7 +85,7 @@ pub fn generate_volcano_name(base: &Namebase, kind: VolcanoKind, rng: &mut Prng,
     }
 
     let final_name = if use_mount_prefix { format!("Mount {fallback_stem}") } else { format!("{fallback_stem} {suffix}") };
-    if let Some(u) = used_names.as_deref_mut() {
+    if let Some(u) = used_names {
         u.insert(final_name.clone());
     }
     final_name

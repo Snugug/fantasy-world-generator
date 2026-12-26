@@ -1,6 +1,6 @@
 //! Plan peoples (`CultureIdAllocator`, `NicheEntry`, `half_edge_haversine_meters`, `plan_peoples`) for cultures.
 
-use super::build_architectural_spheres::build_architectural_spheres;
+use super::build_architectural_spheres::{build_architectural_spheres, SphereLand};
 use super::extinct_precursors::{place_extinct_precursors, PrecursorInputs};
 use super::is_style_biomically_plausible::{inspect_cell_neighborhood, is_forest_biome, CellNeighborhood, NICHE_ORDER};
 use super::culture_stage_setup::CultureStage;
@@ -235,14 +235,11 @@ fn build_spheres(
 ) -> (Vec<ArchitecturalSphere>, Vec<u8>) {
     let (spheres, cell_sphere_id) = build_architectural_spheres(
         state,
-        &part.dry_land_mask,
-        habitability,
-        neighborhoods,
-        unpinned_dry_cells,
-        diag_meters,
-        half_edge_meters,
-        style_pool,
-        &mut part.sphere_rng,
+        SphereLand {
+            dry_land_mask: &part.dry_land_mask, habitability, neighborhoods, unpinned_dry_cells, diag_meters,
+            half_edge_meters,
+        },
+        style_pool, &mut part.sphere_rng,
     );
     state.architectural_spheres = Some(spheres.clone());
     (spheres, cell_sphere_id)

@@ -26,7 +26,6 @@ pub struct GpuPolyMesh {
     pub vbo: WebGlBuffer,
     pub ebo: WebGlBuffer,
     pub index_count: i32,
-    pub gpu_bytes: u64,
 }
 
 impl GpuPolyMesh {
@@ -61,7 +60,6 @@ impl GpuPolyMesh {
             vbo,
             ebo,
             index_count: indices.len() as i32,
-            gpu_bytes: (vb.len() + ib.len()) as u64,
         })
     }
 
@@ -96,7 +94,6 @@ pub struct GpuLineBuf {
     pub vao_tag: u64,
     pub vbo: WebGlBuffer,
     pub seg_count: i32,
-    pub gpu_bytes: u64,
 }
 
 impl GpuLineBuf {
@@ -113,7 +110,7 @@ impl GpuLineBuf {
         gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, bytes, GL::STATIC_DRAW);
         configure_instanced_line_vao(gl, &vbo, 0);
         gl.bind_vertex_array(None);
-        Ok(Some(Self { vao, vao_tag: next_gpu_tag(), vbo, seg_count, gpu_bytes: bytes.len() as u64 }))
+        Ok(Some(Self { vao, vao_tag: next_gpu_tag(), vbo, seg_count }))
     }
 
     pub fn dispose(self, gl: &GL) {

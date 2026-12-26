@@ -2,7 +2,7 @@
 
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates_with_tangent;
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
-use super::find_sea_path::{find_sea_path, SeaPathResult};
+use super::find_sea_path::{find_sea_path, SeaPathResult, OceanCellOverrides, SeaEnds};
 use super::river_mouth_exit::{RiverMouthExit, RiverMouthExitResolver};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::river_mouth_link::push_dedup_f32;
@@ -43,27 +43,20 @@ fn find_sea_leg_to_port<'s>(
 ) -> Option<(SeaPathResult, Float32Array)> {
     let r = state.meta.planet_radius_meters;
     let sea_leg = find_sea_path(
-        state,
-        virtual_mouth,
-        h,
-        &part.existing_sea_edges,
-        d * 3.5,
+        state, SeaEnds { from_settlement: virtual_mouth, to_settlement: h }, &part.existing_sea_edges, d * 3.5,
         Some(&mut part.route_scratch),
-        Some(&[mouth_exit.mouth_ocean_cell]),
-        Some(&dst_harbor.ocean_cells),
+        OceanCellOverrides {
+            start_oceans_override: Some(&[mouth_exit.mouth_ocean_cell]),
+            goal_oceans_override: Some(&dst_harbor.ocean_cells),
+        },
         Some(&mut part.harbor_cache),
     )?;
     if sea_leg.ocean_path.is_empty() {
         return None;
     }
     let sea_coords = build_safe_sea_coordinates_with_tangent(
-        state,
-        &sea_leg.ocean_path,
-        virtual_mouth,
-        h,
-        Some(mouth_exit.mouth_sea_pt),
-        Some(dst_harbor.sea_pt),
-        Some(&mut part.harbor_cache),
+        state, &sea_leg.ocean_path, SeaEnds { from_settlement: virtual_mouth, to_settlement: h },
+        Some(mouth_exit.mouth_sea_pt), Some(dst_harbor.sea_pt), Some(&mut part.harbor_cache),
         Some(mouth_exit.exit_dir),
     );
     if sea_coords.len() < 4 {
@@ -97,7 +90,6 @@ fn join_river_to_sea_leg(state: &WorldState, full_coords: &[f32], mouth_exit: &R
 }
 
 /// Extends a river trade route from an un-harbored river mouth via ocean lane to the nearest port.
-#[allow(clippy::too_many_arguments)]
 pub fn connect_mouth_to_sea_harbor<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,

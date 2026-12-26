@@ -1,4 +1,4 @@
-import type { SdfGlyphAtlas } from './renderer/sdf-glyph-atlas.js';
+import type { GlyphAtlasMetrics } from '@fantasy-maps/worldgen';
 
 /**
  * How big the map draws a name, so the keyboard focus frame can sit exactly round it (owner,
@@ -40,7 +40,7 @@ export function mapLabelBox(
   name: string,
   kind: MapLabelKind,
   zoom: number,
-  atlas: Pick<SdfGlyphAtlas, 'glyphs' | 'baseFontSize'>,
+  atlas: Pick<GlyphAtlasMetrics, 'glyphs' | 'baseFontSize'>,
 ): { width: number; height: number } {
   const { fontPx, trackingPx, upper } = LAYOUT[kind];
   const base = atlas.baseFontSize ?? 24;

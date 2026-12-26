@@ -88,7 +88,7 @@ impl<'s, 'a> StationSitingState<'s, 'a> {
                 rail_route_ends.insert(r.id, [r.from_settlement_id as u32, r.to_settlement_id as u32]);
             }
         }
-        let plaza_keep_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.3 + 20.0;
+        let plaza_keep_r = crate::math::clamp_nan_hi(b.base_radius_m * 0.16, 16.0, 84.0) * 1.3 + 20.0;
         StationSitingState {
             b,
             approaches,

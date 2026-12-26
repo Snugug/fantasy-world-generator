@@ -2,7 +2,7 @@
 //! depot ground checks, and final `DepotPlan` assembly.
 
 use super::depot_branch::{BranchStart, BranchStraight, DepotApproach};
-use super::station_layout::{diverge_pts, DepotPlan};
+use super::layout_types::{diverge_pts, DepotPlan};
 
 /// A depot's frame and connections on ground found free, in station coordinates.
 struct DepotSite {
@@ -149,7 +149,7 @@ impl<'p, 's, 'a> DepotApproach<'p, 's, 'a> {
             branch,
             lead_pts: if self.reverse { 0 } else { bs.lead.len() },
             neck: None,
-            J: site.jj,
+            j: site.jj,
             hd: st.hd,
             n: site.n,
             hs_len: self.m.hs_len,

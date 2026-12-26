@@ -2,7 +2,7 @@
 //! on one side and a secondary channel on the other.
 
 use super::bank_polygons::{build_streamlined_island, teardrop_envelope};
-use super::branching_braid::{quintic_bell, unit_normal_at};
+use super::branching_braid::{quintic_bell, unit_normal_at, SplitReach};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverChannelKind};
 use crate::gen::spline::Point2D;
@@ -29,31 +29,32 @@ struct SplitStation {
     bank_hw: (f64, f64),
 }
 
+/// An island split: the island's ring, the secondary channel round it, and the trunk's
+/// `(left, right)` half-widths at each vertex of the split.
+pub(super) type BuiltIslandSplit = (Vec<Point2D>, RiverChannel, Vec<(f64, f64)>);
+
 /// Builds a coupled clearance-conserving island split:
 /// 1. Builds the smooth pinned-tip teardrop island FIRST (`>= 24` stations, zero prow chop).
 /// 2. Derives BOTH outer banks directly from `island_edge + channel_width` (`>= 0.28 * w_orig`
 ///    everywhere!) with `C²` quintic end ramps -> mathematically impossible to pinch shut!
 /// 3. Shifts `pts[start..=end]` strictly along the open-water main thalweg and returns exact
 ///    `(left_hw, right_hw)` measured from the shifted `pts` so the trunk sweeps as ONE continuous ribbon!
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_coupled_island_split(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
-    flux: &[f64],
-    widths: &[f64],
-    start: usize,
-    end: usize,
+    reach: SplitReach<'_>,
     island_w_m: f64,
     nav_threshold: f64,
     rng: &mut Prng,
-) -> Option<(Vec<Point2D>, RiverChannel, Vec<(f64, f64)>)> {
+) -> Option<BuiltIslandSplit> {
+    let SplitReach { flux, widths, start, end } = reach;
     let seg_n = end - start + 1;
-    let side_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
-    let sec_share = 0.28 + 0.16 * rng.next();
+    let side_sign = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
+    let sec_share = 0.28 + 0.16 * rng.next_unit();
     let main_share = 1.0 - sec_share;
     let main_scale = main_share.sqrt().max(0.68);
     let sec_scale = sec_share.sqrt().max(0.46);
-    let isl_salt = rng.next() * 61.0;
+    let isl_salt = rng.next_unit() * 61.0;
 
     let orig_spine: Vec<Point2D> = pts[start..=end].to_vec();
     let isl_half_w = island_w_m * 0.44;
@@ -129,12 +130,10 @@ impl IslandSplit<'_> {
 
         let p_main = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * d_main, ny * d_main) };
         let p_sec = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * d_sec, ny * d_sec) };
-        if k > 0 && k + 1 < seg_n {
-            if !surf.is_strictly_inland(p_main, surf.nearest_cell(p_main[0], p_main[1], 0))
-                || !surf.is_strictly_inland(p_sec, surf.nearest_cell(p_sec[0], p_sec[1], 0))
-            {
-                return None;
-            }
+        if k > 0 && k + 1 < seg_n
+            && (!surf.is_strictly_inland(p_main, surf.nearest_cell(p_main[0], p_main[1], 0))
+                || !surf.is_strictly_inland(p_sec, surf.nearest_cell(p_sec[0], p_sec[1], 0))) {
+            return None;
         }
 
         // Bank half-widths measured directly from shifted `p_main` -> reconstructs exact smooth outer banks!

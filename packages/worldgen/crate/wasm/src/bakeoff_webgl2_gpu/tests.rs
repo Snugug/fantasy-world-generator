@@ -1,7 +1,7 @@
 //! Unit tests for the Studio WebGL2 GPU-First Engine (`bakeoff_webgl2_gpu`): GLSL 300 es
 //! composition across all 14 programs, `std140` UBO alignment, 2048-wide 2D data textures,
 //! highlight ring RTC geometry, fast 8×8 px `u64` label collision with visibility masks &
-//! `DrawnSymbolBox` snapshots, and Stage 1C `stats_json` formatting.
+//! and drawn-symbol snapshots.
 
 use fmg_worldgen::bakeoff_world_gpu::{
     GpuLabelRecord, StudioLayerId, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
@@ -16,10 +16,8 @@ use super::label_cull::{
     DRAWN_SYMBOL_STRIDE, WORLD_SYMBOL_LAYER_COUNT,
 };
 use super::programs::{shader_sources_for, ProgramId, PROGRAM_COUNT};
-use super::stats::{format_stats_json, TileTimingSample};
 use super::terrain_rtt::{
-    data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
-    DATA_TEX_SHIFT, DATA_TEX_WIDTH,
+    data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_WIDTH,
 };
 use super::ubo_ring::{align_up, FRAME_UBO_BYTES, TILE_UBO_BYTES};
 use crate::bakeoff_runtime::TileKey;
@@ -98,20 +96,16 @@ fn ubo_sizes_and_ring_alignment_math() {
 }
 
 #[test]
-fn data_texture_2d_bitshift_addressing_round_trips() {
-    assert_eq!(DATA_TEX_WIDTH, 1u32 << DATA_TEX_SHIFT);
-    assert_eq!(DATA_TEX_MASK, DATA_TEX_WIDTH - 1);
+fn data_texture_height_holds_every_texel_at_the_shader_row_width() {
+    // `dcoord` in `glsl_terrain_rtt.rs` addresses texel `idx` at `(idx & 2047, idx >> 11)`.
+    assert_eq!(DATA_TEX_WIDTH, 2048);
     assert_eq!(data_tex_height(0), 1);
     assert_eq!(data_tex_height(1), 1);
     assert_eq!(data_tex_height(2048), 1);
     assert_eq!(data_tex_height(2049), 2);
     assert_eq!(data_tex_height(2_500_000), 1221);
-
     for idx in [0u32, 1, 2047, 2048, 2049, 4095, 4096, 1_234_567] {
-        let (x, y) = data_tex_coord(idx);
-        assert!(x < DATA_TEX_WIDTH);
-        assert_eq!(y * DATA_TEX_WIDTH + x, idx);
-        assert!(y < data_tex_height(idx as usize + 1));
+        assert!((idx >> 11) < data_tex_height(idx as usize + 1));
     }
 }
 
@@ -143,37 +137,32 @@ fn test_camera(zoom: f64) -> CameraState {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A label record: anchor `(nx, ny)`, half size in px, `(first index, index count)`,
+/// `(min zoom, max zoom)` and `(layer, entity id, symbol kind)`.
 fn make_record(
-    nx: f32,
-    ny: f32,
-    hw: f32,
-    hh: f32,
-    prio: f32,
-    cat: u32,
-    first_index: u32,
-    index_count: u32,
-    min_zoom: f32,
-    max_zoom: f32,
-    layer: StudioLayerId,
-    entity_id: u32,
-    symbol_kind: u32,
+    anchor: (f32, f32),
+    half_px: (f32, f32),
+    priority: f32,
+    category: u32,
+    indices: (u32, u32),
+    zooms: (f32, f32),
+    id: (StudioLayerId, u32, u32),
 ) -> GpuLabelRecord {
     GpuLabelRecord {
-        anchor_nx: nx,
-        anchor_ny: ny,
-        half_w_px: hw,
-        half_h_px: hh,
-        priority: prio,
-        min_zoom,
-        max_zoom,
-        category: cat,
-        first_index,
-        index_count,
+        anchor_nx: anchor.0,
+        anchor_ny: anchor.1,
+        half_w_px: half_px.0,
+        half_h_px: half_px.1,
+        priority,
+        min_zoom: zooms.0,
+        max_zoom: zooms.1,
+        category,
+        first_index: indices.0,
+        index_count: indices.1,
         is_ocean_pass: 0,
-        layer_id: layer as u32,
-        entity_id,
-        symbol_kind,
+        layer_id: id.0 as u32,
+        entity_id: id.1,
+        symbol_kind: id.2,
         _pad0: 0,
         _pad1: 0,
     }
@@ -186,18 +175,18 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     let (nx, ny) = (cnx as f32, cny as f32);
 
     // Capital icon (cat 14) + capital name (cat 4) at exact same anchor MUST both survive!
-    let icon = make_record(nx, ny, 6.66, 6.66, 50.0, 14, 0, 6, 0.0, 11.0, StudioLayerId::CityLabels, 42, SYMBOL_KIND_ICON);
-    let name = make_record(nx, ny, 40.0, 12.0, 40.0, 4, 6, 12, 0.0, 14.5, StudioLayerId::CityLabels, 42, SYMBOL_KIND_TEXT);
+    let icon = make_record((nx, ny), (6.66, 6.66), 50.0, 14, (0, 6), (0.0, 11.0), (StudioLayerId::CityLabels, 42, SYMBOL_KIND_ICON));
+    let name = make_record((nx, ny), (40.0, 12.0), 40.0, 4, (6, 12), (0.0, 14.5), (StudioLayerId::CityLabels, 42, SYMBOL_KIND_TEXT));
     // Lower-priority overlapping city name at same anchor MUST be culled!
-    let dup = make_record(nx, ny, 40.0, 12.0, 20.0, 2, 18, 6, 0.0, 14.5, StudioLayerId::CityLabels, 99, SYMBOL_KIND_TEXT);
+    let dup = make_record((nx, ny), (40.0, 12.0), 20.0, 2, (18, 6), (0.0, 14.5), (StudioLayerId::CityLabels, 99, SYMBOL_KIND_TEXT));
     // Hidden volcano layer record MUST be skipped when its visibility bit is 0!
-    let hidden_volc = make_record(nx + 0.02, ny, 8.0, 8.0, 99.0, 33, 24, 6, 0.0, 22.0, StudioLayerId::Volcanoes, 7, SYMBOL_KIND_ICON);
+    let hidden_volc = make_record((nx + 0.02, ny), (8.0, 8.0), 99.0, 33, (24, 6), (0.0, 22.0), (StudioLayerId::Volcanoes, 7, SYMBOL_KIND_ICON));
 
     let src_indices: Vec<u32> = (0..30).collect();
     let vis_city_only = StudioLayerId::CityLabels.bit();
     let mut grid = LabelCullGrid::default();
     grid.clear_drawn();
-    grid.reset(cam.width_px, cam.height_px);
+    grid.reset();
     let mut buckets: [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT] = std::array::from_fn(|_| Vec::new());
     let accepted = grid.cull_world_into(&cam, vis_city_only, &[hidden_volc, icon, name, dup], &src_indices, &mut buckets);
 
@@ -207,8 +196,8 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     assert_eq!(buckets[city_bucket], (0..18).collect::<Vec<u32>>());
     assert!(buckets[volc_bucket].is_empty());
 
-    // Verify 12-float DrawnSymbolBox snapshot.
-    let snap = grid.pack_drawn_symbols_f32();
+    // Verify the 12-float drawn-symbol snapshot.
+    let snap = grid.drawn_symbols_packed();
     assert_eq!(snap.len(), 2 * DRAWN_SYMBOL_STRIDE);
     assert_eq!(snap[8], 14.0);
     assert_eq!(snap[9], StudioLayerId::CityLabels as u32 as f32);
@@ -227,12 +216,12 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     // Re-run with Volcanoes enabled: volcano must now survive into its bucket and snapshot!
     let vis_both = StudioLayerId::CityLabels.bit() | StudioLayerId::Volcanoes.bit();
     grid.clear_drawn();
-    grid.reset(cam.width_px, cam.height_px);
+    grid.reset();
     for b in &mut buckets { b.clear(); }
     let accepted2 = grid.cull_world_into(&cam, vis_both, &[hidden_volc, icon, name, dup], &src_indices, &mut buckets);
     assert_eq!(accepted2, 3);
     assert_eq!(buckets[volc_bucket], (24..30).collect::<Vec<u32>>());
-    assert_eq!(grid.drawn_symbols().len(), 3);
+    assert_eq!(grid.drawn_symbols_packed().len(), 3 * DRAWN_SYMBOL_STRIDE);
 }
 
 #[test]
@@ -240,12 +229,12 @@ fn label_cull_prevents_pan_flicker_fractional_zoom_flicker_and_micro_overlap() {
     let [cnx, cny] = lon_lat_to_mercator(0.0, 0.0);
     let (nx, ny) = (cnx as f32, cny as f32);
 
-    let mut cap_icon = make_record(nx, ny, 6.66, 6.66, 40.0, 14, 0, 6, 0.0, 11.0, StudioLayerId::CityLabels, 1, SYMBOL_KIND_ICON);
+    let mut cap_icon = make_record((nx, ny), (6.66, 6.66), 40.0, 14, (0, 6), (0.0, 11.0), (StudioLayerId::CityLabels, 1, SYMBOL_KIND_ICON));
     cap_icon._pad0 = GpuLabelRecord::pack_meta(1, true, 0);
-    let mut cap_text = make_record(nx, ny, 40.0, 12.45, 40.0, 4, 6, 12, 0.0, 14.5, StudioLayerId::CityLabels, 1, SYMBOL_KIND_TEXT);
+    let mut cap_text = make_record((nx, ny), (40.0, 12.45), 40.0, 4, (6, 12), (0.0, 14.5), (StudioLayerId::CityLabels, 1, SYMBOL_KIND_TEXT));
     cap_text._pad0 = GpuLabelRecord::pack_meta(4, false, 0);
     cap_text._pad1 = 73.0_f32.to_bits();
-    let mut country = make_record(nx, ny, 70.0, 18.65, 100.0, 5, 54, 12, 0.0, 22.0, StudioLayerId::CountryLabels, 1, SYMBOL_KIND_TEXT);
+    let mut country = make_record((nx, ny), (70.0, 18.65), 100.0, 5, (54, 12), (0.0, 22.0), (StudioLayerId::CountryLabels, 1, SYMBOL_KIND_TEXT));
     country._pad0 = GpuLabelRecord::pack_meta(5, false, 0);
     country._pad1 = 124.0_f32.to_bits();
     let records = [country, cap_icon, cap_text];
@@ -263,7 +252,7 @@ fn label_cull_prevents_pan_flicker_fractional_zoom_flicker_and_micro_overlap() {
         cam.center_lon = dlon;
         cam.center_lat = dlat;
         grid.clear_drawn();
-        grid.reset(cam.width_px, cam.height_px);
+        grid.reset();
         for b in &mut buckets { b.clear(); }
         let accepted = grid.cull_world_into(&cam, vis, &records, &src_indices, &mut buckets);
         assert_eq!(accepted, 3, "all 3 symbols must survive at z={z}, pan=({dlon},{dlat})");
@@ -284,39 +273,18 @@ fn label_cull_prevents_pan_flicker_fractional_zoom_flicker_and_micro_overlap() {
     let cam14 = test_camera(14.2);
     let vis14 = vis | StudioLayerId::CityMicroLabels.bit();
     grid.clear_drawn();
-    grid.reset(cam14.width_px, cam14.height_px);
+    grid.reset();
     for b in &mut buckets { b.clear(); }
     grid.cull_world_into(&cam14, vis14, &records, &src_indices, &mut buckets);
     // City text sits above anchor (`ny - ~15px` at z=14); place a ward right on top of city text.
     let ward_ny = ny - (18.0 / (512.0 * 16384.0)) as f32;
-    let ward_overlap = make_record(nx, ward_ny, 36.0, 14.0, 50.0, 20, 0, 6, 14.0, 22.0, StudioLayerId::CityMicroLabels, 10, SYMBOL_KIND_TEXT);
-    let ward_clear = make_record(nx, ny + (80.0 / (512.0 * 16384.0)) as f32, 36.0, 14.0, 40.0, 20, 6, 6, 14.0, 22.0, StudioLayerId::CityMicroLabels, 11, SYMBOL_KIND_TEXT);
-    grid.reset(cam14.width_px, cam14.height_px);
+    let ward_overlap = make_record((nx, ward_ny), (36.0, 14.0), 50.0, 20, (0, 6), (14.0, 22.0), (StudioLayerId::CityMicroLabels, 10, SYMBOL_KIND_TEXT));
+    let ward_clear = make_record((nx, ny + (80.0 / (512.0 * 16384.0)) as f32), (36.0, 14.0), 40.0, 20, (6, 6), (14.0, 22.0), (StudioLayerId::CityMicroLabels, 11, SYMBOL_KIND_TEXT));
+    grid.reset();
     let mut micro_out = Vec::new();
     let micro_n = grid.cull_into(&cam14, vis14, &[ward_overlap, ward_clear], &(0..12).collect::<Vec<u32>>(), &mut micro_out);
     assert_eq!(micro_n, 1, "overlapping ward must yield to visible world city name while clear ward survives");
     assert_eq!(micro_out, (6..12).collect::<Vec<u32>>());
-}
-
-#[test]
-fn stats_json_emits_stage_1c_schema() {
-    let samples = [TileTimingSample {
-        z: 5,
-        x: 15,
-        y: 16,
-        total_ms: 0.42,
-        gpu_compute_ms: Some(0.42),
-        cpu_prep_ms: None,
-        upload_ms: 0.0,
-    }];
-    let json = format_stats_json(0, 12, 87, 67_108_864, 14_500_000, &samples);
-    assert!(json.contains("\"pendingTiles\":0"));
-    assert!(json.contains("\"cachedTiles\":12"));
-    assert!(json.contains("\"drawCalls\":87"));
-    assert!(json.contains("\"wasmMemoryBytes\":67108864"));
-    assert!(json.contains("\"trackedGpuBytes\":14500000"));
-    assert!(json.contains("\"gpuComputeMs\":0.420"));
-    assert!(json.contains("\"uploadMs\":0.000"));
 }
 
 #[test]
@@ -386,4 +354,15 @@ fn region_invalidation_tile_overlap_matches_mercator_footprints() {
     assert!(tile_overlaps_merc_bounds(TileKey::new(2, 1, 1), bounds));
     assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 0, 0), bounds));
     assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 2, 2), bounds));
+}
+
+#[test]
+fn label_index_stream_uploads_only_when_the_buffer_would_change() {
+    let mut stream = super::label_cull::LabelIndexStream::default();
+    assert!(stream.needs_upload(7, &[0, 1, 2]), "first indices must be sent");
+    assert!(!stream.needs_upload(7, &[0, 1, 2]), "a still camera sends nothing");
+    assert!(!stream.needs_upload(7, &[]), "nothing drawn leaves the buffer alone");
+    assert!(!stream.needs_upload(7, &[0, 1, 2]), "the buffer still holds the last indices");
+    assert!(stream.needs_upload(7, &[0, 1, 5]), "changed indices must be sent");
+    assert!(stream.needs_upload(8, &[0, 1, 5]), "a new buffer holds nothing yet");
 }

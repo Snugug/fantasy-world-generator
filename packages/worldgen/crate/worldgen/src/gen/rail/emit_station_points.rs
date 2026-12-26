@@ -139,7 +139,7 @@ impl Emit<'_, '_> {
             return None;
         }
         let (dx, dy) = (bx - ax, by - ay);
-        let t = f64::max(0.0, f64::min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
+        let t = crate::math::clamp_nan_hi(-(ax * dx + ay * dy) / (dx * dx + dy * dy), 0.0, 1.0);
         let (mut px, mut py) = (ax + t * dx, ay + t * dy);
         let town_r = f64::max(160.0, (((f64::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt());
         let off = crate::math::len2(px, py);

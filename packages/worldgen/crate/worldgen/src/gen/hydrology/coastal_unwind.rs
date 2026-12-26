@@ -64,7 +64,7 @@ impl RenderedLand<'_> {
                 {
                     if t_hit > 0.04 && t_hit < 0.96 && !self.finalized_grid.crosses_any_river(pts[i], hit_sp, None, 0) {
                         let d = surf.dist_m(pts[i], hit_sp);
-                        if d >= 200.0 && d <= 9_000.0 {
+                        if (200.0..=9_000.0).contains(&d) {
                             let steps = ((d / 200.0).ceil() as usize).clamp(2, 24);
                             let dry = (1..steps).all(|s| {
                                 let t = s as f64 / steps as f64;

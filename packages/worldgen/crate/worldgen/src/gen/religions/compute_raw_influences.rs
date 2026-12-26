@@ -142,8 +142,8 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
     }
 
     // Communion network-density / critical-mass reinforcement (2 consensus relaxation passes)
-    for ri in 0..r_count {
-        if religions[ri].form != ReligionForm::Communion {
+    for (ri, religion) in religions.iter().enumerate().take(r_count) {
+        if religion.form != ReligionForm::Communion {
             continue;
         }
         for _pass in 0..2 {
@@ -187,8 +187,8 @@ fn relax_communion(raw: &mut [Vec<f64>], graph: &SettlementGraph, ri: usize) {
     let mut shares = vec![0f64; s_count];
     for i in 0..s_count {
         let mut sum = 0.0;
-        for k in 0..r_count {
-            sum += raw[i][k];
+        for &v in raw[i].iter().take(r_count) {
+            sum += v;
         }
         shares[i] = if sum > 1e-9 { raw[i][ri] / sum } else { 0.0 };
     }

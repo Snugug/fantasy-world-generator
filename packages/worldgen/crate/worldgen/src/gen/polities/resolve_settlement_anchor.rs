@@ -245,7 +245,7 @@ pub fn compute_auto_settlement_count(state: &WorldState, habitable_cell_count: u
     let width_scale = f64::powf(f64::max(400.0, map_width_km) / DEFAULT_MAP_WIDTH_KM, 0.75);
     let raw = (860.0 * land_frac * mesh_res_factor * width_scale).round();
     let min_count = f64::min(hcc, f64::max(target_capitals * 2.0, 16.0));
-    let max_count = f64::min(hcc, f64::min(850.0, f64::max(24.0, (hcc * 0.65).floor())));
+    let max_count = f64::min(hcc, crate::math::clamp_nan_lo((hcc * 0.65).floor(), 24.0, 850.0));
     let clamped_max = f64::max(min_count, max_count);
     f64::max(min_count, f64::min(clamped_max, raw))
 }

@@ -1,16 +1,18 @@
 //! Post-Phase-3 global river-crossing guard & post-finalization global oxbow sweeping helpers
 //! for `finalize_rivers.rs`.
 
+use super::finalize_ahead::StemWater;
 use super::confluence_hydraulics::enforce_tributary_confluence_widths;
-use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult};
+use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult, ParentJoinHint};
 use super::meander_resample::compute_slopes_and_widths_capped;
-use super::oxbow_validate::{build_world_oxbow_context, sweep_excised_oxbow_polygons};
+use super::oxbow_validate::{build_world_oxbow_context, OxbowSetting};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow, RiverSpatialGrid};
 use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
-use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
+use crate::core::{River, RiverMouthKind};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) struct PendingOxbows {
@@ -76,13 +78,8 @@ impl CrossingGuard<'_> {
         if finalized_grid.find_first_crossing_except(&ev.pts, Some(p_slot), pv).is_some() {
             let max_pv = self.delta_apex_by_id.get(&p.id).map(|a| a.saturating_sub(2));
             let Some(res) = attach_acute_confluence_to_parent(
-                surf,
-                finalized_grid,
-                rivers,
-                p_slot,
-                pv,
-                max_pv,
-                &mut ev.pts,
+                surf, finalized_grid, rivers,
+                ParentJoinHint { parent_slot: p_slot, raw_v_hint: pv, max_parent_v: max_pv }, &mut ev.pts,
                 &mut ev.flux,
             ) else {
                 return false;
@@ -111,14 +108,8 @@ impl CrossingGuard<'_> {
         let max_pv = self.delta_apex_by_id.get(&tr_id).map(|a| a.saturating_sub(2));
         let hint = if is_stem { hit_v } else { max_pv.unwrap_or(1) };
         let Some(res) = attach_acute_confluence_to_parent(
-            self.surf,
-            self.finalized_grid,
-            self.rivers,
-            hit_r,
-            hint,
-            max_pv,
-            &mut ev.pts,
-            &mut ev.flux,
+            self.surf, self.finalized_grid, self.rivers,
+            ParentJoinHint { parent_slot: hit_r, raw_v_hint: hint, max_parent_v: max_pv }, &mut ev.pts, &mut ev.flux,
         ) else {
             return false;
         };
@@ -196,30 +187,28 @@ fn clamp_tributary_tail_flux(flux: &mut [f64]) {
 
 /// Sweeps all pending excised oxbows globally AFTER every river stem, channel, and water polygon
 /// in the world is finalized so oxbows are 100% disjoint regardless of finalization order.
+/// Each river's newest loops are worked into crescents together, as no crescent depends on
+/// another; which of them are kept is then settled river by river, in order.
 pub(super) fn sweep_all_pending_oxbows(
     surf: &HydroSurface<'_>,
     finalized_grid: &RiverSpatialGrid,
     rivers: &mut [River],
     dropped_slots: &FxHashSet<usize>,
-    pending_oxbows: Vec<PendingOxbows>,
+    mut pending_oxbows: Vec<PendingOxbows>,
 ) {
     let (mut existing_polys, ocean_mouths, confluences) = build_world_oxbow_context(rivers);
-    for po in pending_oxbows {
-        if dropped_slots.contains(&po.r_slot) {
-            continue;
-        }
-        let live_pts = unpack_river_pts(&rivers[po.r_slot]);
-        let ox_polys = sweep_excised_oxbow_polygons(
-            surf,
-            &po.oxbows,
-            &live_pts,
-            finalized_grid,
-            &mut existing_polys,
-            &ocean_mouths,
-            &confluences,
-            po.mouth_wid,
-            po.estuary_lb,
-        );
+    pending_oxbows.retain(|po| !dropped_slots.contains(&po.r_slot));
+    let live_pts: Vec<Vec<Point2D>> = pending_oxbows.iter().map(|po| unpack_river_pts(&rivers[po.r_slot])).collect();
+    let world = (&ocean_mouths[..], &confluences[..]);
+    let settings: Vec<OxbowSetting<'_>> = pending_oxbows
+        .iter()
+        .zip(&live_pts)
+        .map(|(po, live)| OxbowSetting::new(surf, live, finalized_grid, world, po.mouth_wid, po.estuary_lb))
+        .collect();
+    let newest: Vec<_> =
+        settings.par_iter().zip(&pending_oxbows).map(|(setting, po)| setting.newest_crescents(&po.oxbows)).collect();
+    for ((po, setting), newest) in pending_oxbows.iter().zip(&settings).zip(newest) {
+        let ox_polys = setting.keep_disjoint(&po.oxbows, newest, &mut existing_polys);
         if !ox_polys.is_empty() {
             rivers[po.r_slot].water_polygons.get_or_insert_with(Vec::new).extend(ox_polys);
         }
@@ -257,18 +246,15 @@ pub(super) fn smooth_post_branching_seams(
 
 /// Registers a finalized stem and ALL its finalized channels in `finalized_grid`, queues any
 /// excised oxbows for global post-finalization sweeping, and packs the final `River` struct.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn register_and_pack_river(
     ev: EvolvedMainStem,
     r_slot: usize,
     mouth_blends: Vec<f64>,
-    mouth_opening_span: Option<[[f64; 2]; 2]>,
-    source_opening_span: Option<[[f64; 2]; 2]>,
-    all_channels: Vec<RiverChannel>,
-    all_polys: Vec<RiverWaterPolygon>,
+    water: StemWater,
     finalized_grid: &mut RiverSpatialGrid,
     pending_oxbows: &mut Vec<PendingOxbows>,
 ) -> River {
+    let StemWater { mouth_opening_span, source_opening_span, all_channels, all_polys } = water;
     if !ev.excised_oxbows.is_empty() {
         let w_end = ev.widths.last().copied().unwrap_or(24.0);
         let estuary_lb = if ev.mouth_wid == 0 { (w_end * 40.0).clamp(4500.0, 14000.0) } else { 0.0 };

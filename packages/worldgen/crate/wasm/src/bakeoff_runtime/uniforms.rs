@@ -5,7 +5,6 @@
 use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
 
 use super::camera::TileKey;
-use super::theme::LayerPassSpec;
 
 /// Active cartographic theme for the Studio WebGL2 engine (4 built-in themes).
 #[repr(u32)]
@@ -38,16 +37,6 @@ impl ThemeId {
     #[inline]
     pub const fn as_u32(self) -> u32 {
         self as u32
-    }
-
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::CleanAtlas => "clean-atlas",
-            Self::FantasyParchment => "fantasy-parchment",
-            Self::HypsometricRelief => "hypsometric-relief",
-            Self::BiomesClimate => "biomes-climate",
-        }
     }
 }
 
@@ -113,13 +102,6 @@ pub enum PostProcessKind {
     ParchmentGrain,
 }
 
-/// Geometry/texture source for a `LayerPassSpec`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PassSource {
-    Terrain,
-    Mesh(fmg_worldgen::bakeoff_tiles::SliceLayerId),
-}
-
 /// Per-theme global colors and post-process constants used to populate `FrameUniforms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeGlobals {
@@ -148,8 +130,8 @@ pub struct FrameUniforms {
     pub sun_dir: [f32; 2],
     /// CSS pixels per physical meter at viewport center latitude (offset 24, 4 B).
     pub px_per_meter: f32,
-    /// Animation time in seconds (`nowMs * 0.001`) (offset 28, 4 B).
-    pub time: f32,
+    /// Unused slot (`0.0`) that keeps `theme_mode` at offset 32 (offset 28, 4 B).
+    pub _pad_time: f32,
     /// Theme mode (`0u` = Clean Atlas, `1u` = Fantasy Parchment) (offset 32, 4 B).
     pub theme_mode: u32,
     /// Alignment padding (`0u`) (offset 36, 4 B).
@@ -216,22 +198,6 @@ const _: () = assert!(std::mem::size_of::<TileDrawUniforms>() == 192);
 const _: () = assert!(std::mem::align_of::<TileDrawUniforms>() == 4);
 
 impl TileDrawUniforms {
-    /// Populates a `TileDrawUniforms` block from a tile matrix, tile coordinate, and `LayerPassSpec`.
-    #[inline]
-    pub fn from_pass(tile_matrix: [f32; 16], coord: TileKey, pass: &LayerPassSpec) -> Self {
-        Self {
-            tile_matrix,
-            tile_coord: [coord.x as f32, coord.y as f32, coord.z as f32, pass.opacity],
-            params0: pass.params0,
-            params1: pass.params1,
-            color_a: pass.color_a,
-            color_b: pass.color_b,
-            color_c: pass.color_c,
-            extra: pass.extra,
-            _pad1: [0.0; 4],
-        }
-    }
-
     /// Populates a `TileDrawUniforms` block from a tile matrix, tile coordinate, and `StudioPassSpec`.
     #[inline]
     pub fn from_studio_pass(tile_matrix: [f32; 16], coord: TileKey, pass: &StudioPassSpec) -> Self {

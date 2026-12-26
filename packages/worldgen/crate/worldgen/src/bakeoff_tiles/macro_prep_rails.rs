@@ -2,7 +2,7 @@
 
 use super::macro_prep::{
     push_projected_run, quant_pt, route_points, seg_key, PreprojectedMacroLine, RawRailModeRun,
-    SINGLE_TRACK_BRIDGE_SCALAR_B, SINGLE_TRACK_RAIL_SCALAR_B,
+    SINGLE_TRACK_BRIDGE_SCALAR_B, SINGLE_TRACK_RAIL_SCALAR_B, RailRunFlags,
 };
 use super::rail_passing_loops::append_rail_passing_loops;
 use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized};
@@ -170,7 +170,10 @@ fn append_rail_route(
         if run.len() >= 2 {
             let (ps, pe) = (mode == 1 && portal[si] == 1, mode == 1 && portal[ei] == 1);
             let (sb, tun) = rail_scalar_b(mode, single_track, ps, pe);
-            push_projected_run(out, r.id, 5.0, scalar_a, sb, tun, single_track, ps, pe, run);
+            push_projected_run(
+                out, r.id, 5.0, scalar_a, sb,
+                RailRunFlags { is_tunnel: tun, is_single_track: single_track, portal_start: ps, portal_end: pe }, run,
+            );
         }
         run.clear();
     };

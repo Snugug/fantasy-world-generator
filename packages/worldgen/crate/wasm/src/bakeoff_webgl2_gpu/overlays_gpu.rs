@@ -52,7 +52,6 @@ pub struct GpuLazyOverlays {
     pub airships: Option<GpuChunkedLines>,
     pub teleportation: Option<GpuChunkedLines>,
     pub cells: Option<GpuChunkedLines>,
-    pub total_gpu_bytes: u64,
 }
 
 impl GpuLazyOverlays {
@@ -102,8 +101,7 @@ impl GpuLazyOverlays {
             let uploaded = world_gpu
                 .resolve_poly_overlay(world, layer)
                 .and_then(|arc| GpuChunkedPolys::upload(gl, &arc).ok())
-                .unwrap_or(GpuChunkedPolys { mesh: None, ranges: Vec::new(), gpu_bytes: 0 });
-            self.total_gpu_bytes += uploaded.gpu_bytes;
+                .unwrap_or_default();
             if let Some(slot) = self.poly_slot_mut(layer) {
                 *slot = Some(uploaded);
             }
@@ -118,8 +116,7 @@ impl GpuLazyOverlays {
             let uploaded = world_gpu
                 .resolve_line_overlay(world, layer)
                 .and_then(|arc| GpuChunkedLines::upload(gl, &arc).ok())
-                .unwrap_or(GpuChunkedLines { vbo: None, chunks: Vec::new(), gpu_bytes: 0 });
-            self.total_gpu_bytes += uploaded.gpu_bytes;
+                .unwrap_or_default();
             if let Some(slot) = self.line_slot_mut(layer) {
                 *slot = Some(uploaded);
             }

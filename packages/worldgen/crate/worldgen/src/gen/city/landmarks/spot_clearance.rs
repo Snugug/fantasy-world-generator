@@ -1,7 +1,7 @@
 //! Landmark site clearance checks: water masks, city walls, incoming roads, rail corridors,
 //! station footprints, street-outline clearance, ocean harbor margins, and river-bank distance.
 
-use super::build_landmark_parts::build_landmark_parts;
+use super::build_landmark_parts::{build_landmark_parts, LandmarkStyle, LandmarkSpot};
 use super::place_city_landmarks::{LandmarkPlacer, LocalRings, WaterRingEntry};
 use super::street_segment_index::{landmark_part_ring, LANDMARK_STREET_MARGIN_M};
 use crate::core::{ArchitecturalStyle, InstitutionKind, InstitutionScale};
@@ -117,7 +117,10 @@ impl<'s, 'a> LandmarkPlacer<'s, 'a> {
         let ctx = self.ctx;
         self.local_rings.entry((lm_style, kind, scale)).or_insert_with(|| {
             let rings: Vec<Vec<Pt>> =
-                build_landmark_parts(kind, scale, ctx, 0.0, 0.0, 0.0, RailAnchorMode::Terminus, None, Some(lm_style), Some(lm_spec))
+                build_landmark_parts(
+                    kind, scale, ctx, LandmarkSpot { cx: 0.0, cy: 0.0, angle_rad: 0.0 }, RailAnchorMode::Terminus,
+                    None, LandmarkStyle { style_override: Some(lm_style), style_spec_override: Some(lm_spec) },
+                )
                     .iter()
                     .map(landmark_part_ring)
                     .collect();
@@ -144,13 +147,11 @@ impl<'s, 'a> LandmarkPlacer<'s, 'a> {
 
     /// Whether a landmark of this kind and scale placed at `(x, y)` with rotation `angle_rad`
     /// stands clear of every surface street.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn clear_of_streets(
         &mut self,
         kind: InstitutionKind,
         scale: InstitutionScale,
-        x: f64,
-        y: f64,
+        [x, y]: [f64; 2],
         angle_rad: f64,
         lm_style: ArchitecturalStyle,
         lm_spec: &'static ArchitecturalStyleSpec,
