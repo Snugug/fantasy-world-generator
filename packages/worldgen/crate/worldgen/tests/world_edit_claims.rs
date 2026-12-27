@@ -4,8 +4,8 @@
 //!
 //! One 2,000-cell world is generated once and shared; the Width test re-runs settlements twice.
 
-use fmg_worldgen::core::{validate_edits, RenameEntity, WorldEdit, WorldState};
-use fmg_worldgen::gen::edits::set_finish_edits;
+use fmg_worldgen::core::{validate_edits, EditReport, RenameEntity, WorldEdit, WorldState};
+use fmg_worldgen::gen::edits::{finish_edits_settled, set_finish_edits};
 use fmg_worldgen::gen::world::recompute_world_climate::rescale_world_state;
 use fmg_worldgen::jsb;
 use fmg_worldgen::pipeline::{generate_world, generate_world_with_edits, GenerateWorldParams};
@@ -160,4 +160,16 @@ fn generating_with_a_rename_equals_generating_then_renaming() {
     assert_eq!(report, set_finish_edits(&mut renamed, &edits));
     assert_eq!(report.orphaned, vec![1]);
     assert_eq!(bytes(&generated), bytes(&renamed));
+}
+
+#[test]
+fn asking_again_for_the_edits_a_world_carries_is_settled_orphans_included() {
+    let wanted = [rename_nth(0, "Aldmoor"), rename(9_999, "Nobody", "Nowhere")];
+    let mut world = base().clone();
+    assert_eq!(finish_edits_settled(&world, &[]), Some(EditReport::default()));
+    assert_eq!(finish_edits_settled(&world, &wanted), None);
+    let report = set_finish_edits(&mut world, &wanted);
+    assert_eq!(finish_edits_settled(&world, &wanted), Some(report));
+    assert_eq!(finish_edits_settled(&world, &[rename_nth(0, "Brinmark")]), None);
+    assert_eq!(finish_edits_settled(&world, &[]), None);
 }

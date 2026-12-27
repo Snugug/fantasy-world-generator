@@ -22,9 +22,14 @@ pub(crate) fn decode_edits(bytes: Option<&[u8]>) -> Result<Vec<WorldEdit>, JsErr
 #[wasm_bindgen]
 impl WorldHandle {
     /// Moves this world to the finish edits `edits` (JSB of a canonical list) and returns
-    /// `patch_jsb()`. The world must not be shared with the renderer or a warm-up.
+    /// `patch_jsb()`, or no bytes when the world already carries them and nothing changed.
+    /// Otherwise the world must not be shared with the renderer or a warm-up.
     pub fn set_finish_edits(&mut self, edits: &[u8]) -> Result<Vec<u8>, JsError> {
         let edits = decode_edits(Some(edits))?;
+        if let Some(report) = self.world.finish_edits_settled(&edits) {
+            self.orphaned = report.orphaned;
+            return Ok(Vec::new());
+        }
         self.warmup = None;
         let world = Arc::get_mut(&mut self.world).ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
         self.orphaned = world.set_finish_edits(&edits).orphaned;

@@ -45,7 +45,10 @@ export function applyNamesPatch(state: WorldState, patchJsb: Uint8Array): number
  * not be attached to a renderer.
  */
 export function setFinishEdits(state: WorldState, edits: readonly WorldEdit[]): { orphaned: number[] } {
-  const patch = handleOf(state).set_finish_edits(encodeJsb(edits));
+  const handle = handleOf(state);
+  const patch = handle.set_finish_edits(encodeJsb(edits));
+  // No bytes: the world already carried these edits, and nothing changed.
+  if (patch.length === 0) return { orphaned: Array.from(handle.orphaned_edits()) };
   return { orphaned: applyNamesPatch(state, patch) };
 }
 

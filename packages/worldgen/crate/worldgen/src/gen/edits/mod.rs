@@ -3,4 +3,4 @@
 
 pub mod finish;
 
-pub use finish::set_finish_edits;
+pub use finish::{finish_edits_settled, set_finish_edits};

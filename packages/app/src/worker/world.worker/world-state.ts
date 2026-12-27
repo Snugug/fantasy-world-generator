@@ -1,4 +1,4 @@
-import type { RealizedSettlementGeometry, Settlement, WorldState } from '@fantasy-maps/core';
+import type { RealizedSettlementGeometry, Settlement, WorldEdit, WorldState } from '@fantasy-maps/core';
 import {
   computePolityGeoSummaries,
   computeTerritoryGeographySummaries,
@@ -20,6 +20,7 @@ import {
 import worldVersion from 'virtual:world-cache-version';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../protocol.js';
 import { saveCachedWorld } from '../world-cache.js';
+import { orphanedFinishEdits } from '../world-names.js';
 import { WorldStages } from '../world-stages.js';
 import { attachWorldToRenderer } from './renderer-host.js';
 
@@ -62,9 +63,11 @@ export function timed<T>(requestId: number, stage: LoadStage, run: () => T): T {
 function generateWithProgress(
   requestId: number,
   options: Parameters<typeof generateWorld>[0],
+  edits: readonly WorldEdit[] | undefined,
 ): WorldState {
   const starts = new Map<LoadStage, number>();
   return generateWorld(options, {
+    edits,
     onProgress: (e) => {
       const now = performance.now();
       if (e.phase === 'start') starts.set(e.stage, now);
@@ -83,9 +86,11 @@ function generateWithProgress(
 function generateWithProgressAsync(
   requestId: number,
   options: Parameters<typeof generateWorld>[0],
+  edits: readonly WorldEdit[] | undefined,
 ): Promise<WorldState> {
   const starts = new Map<LoadStage, number>();
   return generateWorldAsync(options, {
+    edits,
     deferHeavyGeometry: true,
     warmRenderer: true,
     onIdleWhilePoolBoots: prewarmDefaultGlyphs,
@@ -105,10 +110,10 @@ function generateWithProgressAsync(
 }
 
 export const stages = new WorldStages({
-  generate: (seed, params) =>
-    generateWithProgress(buildingRequestId.now, { worldSeed: seed, ...params }),
-  generateAsync: (seed, params) =>
-    generateWithProgressAsync(buildingRequestId.now, { worldSeed: seed, ...params }),
+  generate: (seed, params, edits) =>
+    generateWithProgress(buildingRequestId.now, { worldSeed: seed, ...params }, edits),
+  generateAsync: (seed, params, edits) =>
+    generateWithProgressAsync(buildingRequestId.now, { worldSeed: seed, ...params }, edits),
   rescale: (state, mapWidthKm) =>
     void timed(buildingRequestId.now, 'remap', () => rescaleWorldState(state, mapWidthKm)),
   climate: (state, o) =>
@@ -166,6 +171,7 @@ export function postGenerated(
   mode: WorkerGenerationMode,
   state: WorldState,
   glyphAtlas: GlyphAtlasMetrics,
+  edits?: readonly WorldEdit[],
 ): void {
   const polityGeo = computePolityGeoSummaries(state);
   const { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds } =
@@ -197,6 +203,7 @@ export function postGenerated(
       riverCount: state.rivers.length,
       routeCount: state.routes.length,
       glyphAtlas,
+      orphanedEdits: orphanedFinishEdits(state, edits),
     },
   };
   self.postMessage(response);

@@ -3,7 +3,7 @@
 
 use crate::core::WorldState;
 use crate::core::{EditReport, WorldEdit};
-use crate::gen::edits::set_finish_edits;
+use crate::gen::edits::{finish_edits_settled, set_finish_edits};
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams, STEPS};
 use crate::jsb;
@@ -97,12 +97,17 @@ impl LoadedWorld {
         self.set_finish_edits(edits)
     }
 
+    /// The report of `set_finish_edits(wanted)` when it would change nothing, else `None`.
+    pub fn finish_edits_settled(&self, wanted: &[WorldEdit]) -> Option<EditReport> {
+        finish_edits_settled(&self.state, wanted)
+    }
+
     /// Moves this world to the finish edits `wanted` (see `gen::edits::set_finish_edits`).
     pub fn set_finish_edits(&mut self, wanted: &[WorldEdit]) -> EditReport {
-        if wanted.is_empty() && self.state.meta.finish_edits.is_none() {
-            return EditReport::default();
+        match self.finish_edits_settled(wanted) {
+            Some(report) => report,
+            None => set_finish_edits(&mut self.state, wanted),
         }
-        set_finish_edits(&mut self.state, wanted)
     }
 
     /// JSB `{ orphaned, meta, polities }`: the parts of the world its finish edits decide, for

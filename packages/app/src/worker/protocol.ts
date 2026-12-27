@@ -125,7 +125,10 @@ export type {
 } from '@fantasy-maps/worldgen';
 
 export interface WorldSummary {
+  /** The world's meta; `finishEdits` are the renames it carries. */
   meta: WorldMeta;
+  /** Indexes in the request's `edits` of the renames the world does not carry (absent: none asked). */
+  orphanedEdits?: number[];
   polities: Polity[];
   provinces: Province[];
   municipalities: Municipality[];

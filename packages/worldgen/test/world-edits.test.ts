@@ -62,6 +62,19 @@ describe('finish edits on a world in WASM', () => {
     expect(hashWorldState(state)).toBe(unedited);
   });
 
+  it('asked for the edits it was generated with, orphan included, a world is left as it is', () => {
+    const first = world().polities[0]!;
+    const edits: WorldEdit[] = [
+      { kind: 'rename', entity: 'polity', id: first.id, was: first.name, name: 'Aldmoor' },
+      { kind: 'rename', entity: 'polity', id: 99_999, was: 'Nobody', name: 'Nowhere' },
+    ];
+    const state = structuredClone(world());
+    setFinishEdits(state, edits);
+    const polities = state.polities;
+    expect(setFinishEdits(state, edits)).toEqual({ orphaned: [1] });
+    expect(state.polities).toBe(polities);
+  });
+
   it('generates a world with its edits as the world generated and then edited', () => {
     const edited = world();
     const edit = renameFirst(edited, 'Aldmoor');
