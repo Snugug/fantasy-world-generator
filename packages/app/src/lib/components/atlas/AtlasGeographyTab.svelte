@@ -5,7 +5,7 @@
     type ClimateBandId,
     type MapFormatId,
   } from '@fantasy-maps/core';
-  import { formatMapWidth, formatTemperatureOffsetOption } from '../../studioHelpers.js';
+  import { formatMapWidth, formatTemperatureOffsetOption, parseSeedDraft } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
   import TemplatePicker from '../TemplatePicker.svelte';
   import LandmassLockIcon from './LandmassLockIcon.svelte';
@@ -42,24 +42,19 @@
     return { preset, wPct, hPct, badge };
   }
 
-  // What the user has typed when not yet a valid non-negative integer; valid integers sync to the
-  // store immediately so Regenerate lights up live while typing, without clobbering on empty input.
+  // What is typed in the Seed box, until the box is left or Enter pressed. A seed typed goes to the
+  // store at once, so Regenerate lights up while typing; anything else (an emptied box, text) is
+  // dropped when the box is left, and the box shows the seed again.
   let seedDraft = $state<string | null>(null);
 
   function onSeedInput(raw: string) {
     seedDraft = raw;
-    if (raw.trim() === '') return;
-    const n = Number(raw);
-    if (Number.isFinite(n) && n >= 0) {
-      store.worldSeed = Math.trunc(n) >>> 0;
-    }
+    const seed = parseSeedDraft(raw);
+    if (seed !== null) store.worldSeed = seed;
   }
 
   function commitSeedDraft() {
-    if (seedDraft === null) return;
-    store.worldSeed = Number(seedDraft);
     seedDraft = null;
-    store.commitSeed();
   }
 
   function onSeedKeydown(e: KeyboardEvent) {

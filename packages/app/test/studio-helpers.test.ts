@@ -38,6 +38,7 @@ import {
   kmhToDisplay,
   LANDMASS_TEMPLATE_OPTIONS,
   parseCountDraft,
+  parseSeedDraft,
   parseSpeedDraft,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
@@ -382,6 +383,19 @@ describe('typed counts (1 to 64 here)', () => {
   it.each(['', '0', '65', '2.5', 'abc', '-3'])('%j is refused', (d) =>
     expect(parseCountDraft(d, 1, 64)).toBeNull(),
   );
+});
+
+// A seed is a whole number from 0 to 4294967295 (the world settings rule). What is typed in the
+// Seed box becomes the seed only when it is one: an emptied box leaves the seed as it was.
+describe('typed seeds', () => {
+  it.each([
+    ['4242', 4242],
+    [' 7 ', 7],
+    ['0', 0],
+    ['4294967295', 4294967295],
+  ])('%j is taken as the seed', (d, n) => expect(parseSeedDraft(d)).toBe(n));
+
+  it.each(['', '   ', 'abc', '-3'])('%j is not a seed', (d) => expect(parseSeedDraft(d)).toBeNull());
 });
 
 describe('typed travel speeds', () => {
