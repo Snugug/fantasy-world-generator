@@ -21,8 +21,11 @@ export class SnapshotError extends Error {
 
 const MAGIC = [0x46, 0x4d, 0x57, 0x31]; // "FMW1"
 const HEADER_BYTES = 12;
-/** The most a snapshot may unpack to: several times the largest world the settings allow. */
-export const MAX_SNAPSHOT_PACKED_BYTES = 512 * 1024 * 1024;
+/**
+ * The most a snapshot may unpack to. A default world packs to about 10 MB; the largest the
+ * settings allow has six times the cells, so about 60 MB (an estimate, not measured).
+ */
+export const MAX_SNAPSHOT_PACKED_BYTES = 192 * 1024 * 1024;
 
 /** FNV-1a (32-bit) of `bytes`: catches a changed byte that still decompresses. */
 function checkOf(bytes: Uint8Array): number {

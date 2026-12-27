@@ -41,6 +41,21 @@ const altered = (text: string, fn: (o: any) => void): string => {
 };
 
 describe('a save file with biome paint', () => {
+  it('holding many packed paints that each unpack to millions of cells is damaged, not unpacked', () => {
+    // Fifteen bytes that say "4,194,304 neighbouring cells of one biome".
+    const huge = btoa(String.fromCharCode(0x80, 0x80, 0x80, 0x02, 0, 0, 0x80, 0x80, 0x80, 0x02, 0, 0, 0x80, 0x80, 0x80, 0x02));
+    const record = { kind: 'paintBiome', land: LAND, packed: huge };
+    const text = altered(saved([scatteredPaint(100, 0.5)]), (o) => (o.recipe.edits = Array.from({ length: 2000 }, () => record)));
+    expect(parseSave(text, FP).ok).toBe(false);
+  });
+
+  it('written as version 2 by hand still carries its paint packed as version 3', () => {
+    const save = buildSave({ name: 'W', recipe: recipe([scatteredPaint(100, 0.5)]), fingerprint: FP });
+    const text = serializeSave({ ...save, formatVersion: 2 });
+    expect(JSON.parse(text).formatVersion).toBe(3);
+    expect(parseSave(text, FP).ok).toBe(true);
+  });
+
   it('of the largest world, painted cell by cell in whole or in part, is under 300 KB and opens as the same recipe', () => {
     for (const share of [1, 0.75, 0.5]) {
       const edits = [scatteredPaint(200_000, share), rename];
@@ -75,6 +90,7 @@ describe('a save file with biome paint', () => {
       ['both packed and unpacked cells', (o) => (o.recipe.edits[0].cells = [1])],
       ['a field of another kind', (o) => (o.recipe.edits[0].name = 'x')],
       ['a land that is not a fingerprint', (o) => (o.recipe.edits[0].land = 'nowhere')],
+      ['a second packed paint', (o) => o.recipe.edits.push(o.recipe.edits[0])],
     ];
     for (const [name, fn] of damage) {
       const r = parseSave(altered(text, fn), FP);

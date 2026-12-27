@@ -72,7 +72,8 @@ pub(super) fn write_numbers(w: &mut W, xs: &[f64]) {
     if xs.iter().all(|&x| is_plain_int(x)) {
         return write_ints(w, xs);
     }
-    if xs.iter().all(|&x| f64::from(x as f32).to_bits() == x.to_bits()) {
+    // Not-a-numbers stay 64-bit: narrowing one need not keep its bits on every machine.
+    if xs.iter().all(|&x| !x.is_nan() && f64::from(x as f32).to_bits() == x.to_bits()) {
         w.u8(FLOAT32);
         let bytes: Vec<u8> = xs.iter().flat_map(|&x| (x as f32).to_le_bytes()).collect();
         write_words(w, &bytes, 4, true);

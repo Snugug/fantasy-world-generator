@@ -31,21 +31,21 @@ pub(super) fn read_list(r: &mut R<'_>, count: usize) -> Result<Vec<Value>> {
         return Ok(Vec::new());
     }
     r.nested(|r| {
-        let kinds: Vec<usize> = match r.u8()? {
+        let kinds: Vec<u8> = match r.u8()? {
             0 => {
-                let k = r.u8()? as usize;
-                if k > kind::SET as usize {
+                let k = r.u8()?;
+                if k > kind::SET {
                     return bad("unknown kind of value");
                 }
                 r.claim(count)?;
                 vec![k; count]
             }
-            1 => read_indexes(r, count, kind::SET as usize)?,
+            1 => read_indexes(r, count, kind::SET as usize)?.into_iter().map(|k| k as u8).collect(),
             _ => return bad("unknown list layout"),
         };
-        let mut out: Vec<Value> = kinds.iter().map(|&k| bare(k as u8)).collect();
+        let mut out: Vec<Value> = kinds.iter().map(|&k| bare(k)).collect();
         for of_kind in kind::NUMBER..=kind::SET {
-            let slots: Vec<usize> = (0..count).filter(|&i| kinds[i] == of_kind as usize).collect();
+            let slots: Vec<usize> = (0..count).filter(|&i| kinds[i] == of_kind).collect();
             if slots.is_empty() {
                 continue;
             }
@@ -132,6 +132,7 @@ fn read_arrays(r: &mut R<'_>, n: usize) -> Result<Vec<Vec<Value>>> {
             if !(2..=MAX_STRIPE).contains(&k) || lens.iter().any(|&len| len != k) {
                 return bad("arrays written by position are not of one small length");
             }
+            r.claim(n.saturating_mul(k))?;
             let mut rows: Vec<Vec<Value>> = (0..n).map(|_| Vec::with_capacity(k)).collect();
             for _ in 0..k {
                 for (row, value) in rows.iter_mut().zip(read_list(r, n)?) {
@@ -174,8 +175,10 @@ fn read_shaped_objects(r: &mut R<'_>, n: usize) -> Result<Vec<Fields>> {
     for (i, &id) in ids.iter().enumerate() {
         members[id].push(i);
     }
-    let mut rows: Vec<Fields> = ids.iter().map(|&id| Vec::with_capacity(shapes[id].len())).collect();
+    let mut rows: Vec<Fields> = ids.iter().map(|_| Vec::new()).collect();
     for (shape, of_shape) in shapes.iter().zip(&members) {
+        // Every field is about to be built: count them all before the first is.
+        r.claim(of_shape.len().saturating_mul(shape.len()))?;
         for key in shape {
             r.claim(of_shape.len().saturating_mul(key.len() / 8))?;
             for (&i, value) in of_shape.iter().zip(read_list(r, of_shape.len())?) {

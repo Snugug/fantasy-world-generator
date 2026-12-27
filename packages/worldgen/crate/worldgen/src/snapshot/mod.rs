@@ -29,18 +29,21 @@ pub fn pack(value: &Value) -> Vec<u8> {
     w.0
 }
 
-/// Unpacks what `pack` wrote, under the default limits.
+/// Unpacks what `pack` wrote, under the limits its size earns (`Limits::for_input`).
 pub fn unpack(bytes: &[u8]) -> Result<Value> {
-    unpack_with(bytes, &Limits::default())
+    unpack_with(bytes, &Limits::for_input(bytes.len()))
 }
 
 /// Unpacks what `pack` wrote, refusing bytes that decode to more than `limits` allows.
 pub fn unpack_with(bytes: &[u8], limits: &Limits) -> Result<Value> {
-    let mut r = R::new(bytes, limits);
+    read_value(&mut R::new(bytes, limits))
+}
+
+fn read_value(r: &mut R<'_>) -> Result<Value> {
     if r.u8()? != VERSION {
         return bad("not a snapshot this version reads");
     }
-    let mut values = decode::read_list(&mut r, 1)?;
+    let mut values = decode::read_list(r, 1)?;
     if r.remaining() != 0 {
         return bad("bytes after the end of the value");
     }

@@ -77,7 +77,8 @@ export function buildSave(input: {
 }
 
 export function serializeSave(save: WorldSave): string {
-  const file = { ...save, recipe: { base: save.recipe.base, edits: packEdits(save.recipe.edits) } };
+  const edits = save.recipe.edits;
+  const file = { ...save, formatVersion: versionFor(edits), recipe: { base: save.recipe.base, edits: packEdits(edits) } };
   return JSON.stringify(file, null, 2) + '\n';
 }
 

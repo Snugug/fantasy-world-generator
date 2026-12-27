@@ -30,9 +30,24 @@ pub struct Limits {
     pub max_depth: usize,
 }
 
+/// Values allowed per byte of input: forty times what a packed world holds (about a fifth).
+const VALUES_PER_BYTE: usize = 8;
+/// The most values any input is allowed: more than the largest world the settings allow holds.
+const MAX_VALUES: usize = 1 << 25;
+/// What even the smallest input is allowed.
+const MIN_VALUES: usize = 1 << 16;
+
+impl Limits {
+    /// The limits for `len` bytes of input: an allowance in step with its size, so a few bytes
+    /// that describe a huge value are refused before anything is built for them.
+    pub fn for_input(len: usize) -> Self {
+        Limits { max_values: len.saturating_mul(VALUES_PER_BYTE).clamp(MIN_VALUES, MAX_VALUES), max_depth: 64 }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_values: 1 << 27, max_depth: 64 }
+        Limits { max_values: MAX_VALUES, max_depth: 64 }
     }
 }
 

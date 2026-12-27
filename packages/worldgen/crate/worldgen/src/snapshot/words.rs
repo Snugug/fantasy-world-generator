@@ -96,7 +96,8 @@ fn unshuffle(bytes: &[u8], width: usize) -> Vec<u8> {
 }
 
 /// An estimate, in bits, of what a compressor needs for `bytes`: the entropy of each byte
-/// position's values, summed. Exact arithmetic on integer counts, so it is the same everywhere.
+/// position's values, summed. It only picks the guess, which is written with the words: two
+/// machines may pick differently and both unpack to the same words.
 fn cost(bytes: &[u8], width: usize) -> f64 {
     let count = bytes.len() / width;
     let mut bits = 0.0;

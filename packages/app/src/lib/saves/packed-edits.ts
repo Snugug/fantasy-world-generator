@@ -3,9 +3,9 @@
  * base64 text) in place of its cell and biome lists, which as JSON numbers are megabytes for a
  * large painted world; everything else is written as it is.
  */
-import { CodecError, packPaint, unpackPaint, type WorldEdit } from '@fantasy-maps/core';
+import { packPaint, unpackPaint, type WorldEdit } from '@fantasy-maps/core';
 
-/** The longest packed paint text read: more than the most cells a paint may hold needs. */
+/** The longest packed paint text read: forty times what the largest world, painted cell by cell, packs to. */
 const MAX_PACKED_TEXT = 8 * 1024 * 1024;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const PACKED_KEYS = ['kind', 'land', 'packed'];
@@ -44,18 +44,21 @@ function unpackOne(record: Record<string, unknown>): unknown {
   try {
     const { cells, biomes } = unpackPaint(fromBase64(packed));
     return { kind: record.kind, land: record.land, cells, biomes };
-  } catch (error) {
-    if (error instanceof CodecError) return null;
-    throw error;
+  } catch {
+    return null;
   }
 }
 
-/** A file's edit list with its packed paint unpacked, or null when a packed record is damaged. */
+/**
+ * A file's edit list with its packed paint unpacked, or null when a packed record is damaged or
+ * out of place. A list holds at most one paint record, first, so that is the only one unpacked:
+ * a file cannot ask for a second.
+ */
 export function unpackEdits(raw: readonly unknown[]): unknown[] | null {
   const out: unknown[] = [];
-  for (const item of raw) {
+  for (const [i, item] of raw.entries()) {
     const packed = typeof item === 'object' && item !== null && 'packed' in item;
-    const edit = packed ? unpackOne(item as Record<string, unknown>) : item;
+    const edit = !packed ? item : i === 0 ? unpackOne(item as Record<string, unknown>) : null;
     if (edit === null && packed) return null;
     out.push(edit);
   }
