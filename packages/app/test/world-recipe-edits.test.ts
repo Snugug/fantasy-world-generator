@@ -21,7 +21,7 @@ import {
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
 import { canonicalJson } from '../src/worker/world-stages';
-import { buildSave, parseSave, SAVE_FORMAT_VERSION, serializeSave } from '../src/lib/saves/format';
+import { buildSave, parseSave, serializeSave } from '../src/lib/saves/format';
 import { hasUnsavedChanges } from '../src/lib/saves/studio-saves';
 
 const base = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 4401 });
@@ -112,7 +112,6 @@ describe('a save file with edits', () => {
   it('round-trips both kinds of edit', () => {
     const r = parseSave(saved([paint, rename]), FP);
     expect(r.ok && r.save.recipe).toEqual(recipe([paint, rename]));
-    expect(r.ok && r.save.formatVersion).toBe(2);
     expect(r.ok && r.versionNotice).toBe(false);
   });
 

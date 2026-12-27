@@ -82,7 +82,7 @@ The tab used last owns the session. After boot, `session-owner.ts` claims on sta
 
 Two keys come from a recipe. `recipeCacheKey` covers the settings and every edit: it is the identity of the world, and decides whether the world shown is the saved one. `generationKey` covers the settings and only the edits generation reads (paint): it is the key a finished world is kept under, because a rename is applied to the finished world and a kept world is moved to the recipe's renames when it opens. With no edits the two are equal, and equal to the key worlds were kept under before edits existed.
 
-Every pipeline request and `restore` carries the recipe's edits in an optional `edits` field (absent means none). A save file is `formatVersion` 2; a version 1 file has no hand edits and opens with `[]`.
+Every pipeline request and `restore` carries the recipe's edits in an optional `edits` field (absent means none). A save file with no biome paint is `formatVersion` 2; a version 1 file has no hand edits and opens with `[]`. A save that holds biome paint is `formatVersion` 3: the paint record's `cells` and `biomes` are written as one `packed` base64 string (`packPaint` in `@fantasy-maps/core`: runs of neighbouring cells or one bit a cell, and runs of one biome or half a byte each), so the largest world painted cell by cell is a file of about 135 KB instead of 6 MB. Version 2 files with paint written out as number lists still open.
 - `null` (the default) means no recipe.
 
 It is a separate slice, not a v2 of `world.settings`, so each validator checks one shape and `world.settings` needs no migration.

@@ -13,16 +13,23 @@ import {
   type WorldSettings,
 } from '../persistence/slices/world-settings';
 import { isViewStyle, type ViewStyle } from '../persistence/slices/view-style';
+import { hasPaint, packEdits, unpackEdits } from './packed-edits';
 
 export const SAVE_FORMAT = 'fantasy-maps-world';
-/** 2: a recipe's `edits` are hand edits (`WorldEdit[]`); in a version 1 file the list is always empty. */
-export const SAVE_FORMAT_VERSION = 2;
+/**
+ * The newest file version read. 2: a recipe's `edits` are hand edits (`WorldEdit[]`); in a version
+ * 1 file the list is always empty. 3: biome paint is packed (`packed-edits`). A save is written as
+ * version 3 only when it holds paint, so a save without it still opens in a build that reads 2.
+ */
+export const SAVE_FORMAT_VERSION = 3;
+const PACKED_PAINT_VERSION = 3;
+const versionFor = (edits: readonly WorldEdit[]): 2 | 3 => (hasPaint(edits) ? PACKED_PAINT_VERSION : 2);
 
 export const NEWER_SAVE_MESSAGE = 'This world was saved with a newer version of Fantasy Maps.';
 
 export interface WorldSave {
   format: typeof SAVE_FORMAT;
-  formatVersion: 1 | 2;
+  formatVersion: 1 | 2 | 3;
   name: string;
   savedAt: string;
   generator: { fingerprint: string; appVersion: string; recipeVersion: number; settingsVersion: number };
@@ -54,7 +61,7 @@ export function buildSave(input: {
 }): WorldSave {
   const save: WorldSave = {
     format: SAVE_FORMAT,
-    formatVersion: SAVE_FORMAT_VERSION,
+    formatVersion: versionFor(input.recipe.edits),
     name: input.name,
     savedAt: (input.now ?? new Date()).toISOString(),
     generator: {
@@ -70,7 +77,8 @@ export function buildSave(input: {
 }
 
 export function serializeSave(save: WorldSave): string {
-  return JSON.stringify(save, null, 2) + '\n';
+  const file = { ...save, recipe: { base: save.recipe.base, edits: packEdits(save.recipe.edits) } };
+  return JSON.stringify(file, null, 2) + '\n';
 }
 
 function parseView(v: unknown): WorldSave['view'] | undefined {
@@ -157,6 +165,9 @@ function parseSaveRecipe(
   if (!isObject(rawRecipe) || !Array.isArray(rawRecipe.edits)) {
     return fail('This world file is damaged: its world recipe is missing or invalid.');
   }
+  const DAMAGED_EDITS = 'This world file is damaged: its edit history is invalid or uses an edit this version does not know.';
+  const rawEdits = formatVersion >= PACKED_PAINT_VERSION ? unpackEdits(rawRecipe.edits) : rawRecipe.edits;
+  if (!rawEdits) return fail(DAMAGED_EDITS);
   let base: WorldSettings | undefined;
   try {
     base =
@@ -170,19 +181,19 @@ function parseSaveRecipe(
   }
   if (!base) return fail('This world file is damaged: its world settings are invalid.');
   // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
-  const recorded = { base, edits: rawRecipe.edits };
+  const recorded = { base, edits: rawEdits };
   // A version 2 file's edits are hand edits whatever generator wrote it; they are guarded by the
   // names and land they were made for, so a file from an older generator keeps them.
   const handEdits = formatVersion >= 2;
   const legacy = !handEdits && generator.recipeVersion < WORLD_RECIPE_VERSION;
-  const valid = handEdits ? isWorldEdits(rawRecipe.edits) : legacy ? isV7WorldRecipe(recorded) : rawRecipe.edits.length === 0;
+  const valid = handEdits ? isWorldEdits(rawEdits) : legacy ? isV7WorldRecipe(recorded) : rawEdits.length === 0;
   if (!valid) {
-    return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
+    return fail(DAMAGED_EDITS);
   }
   if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
-  const edits = handEdits && isWorldEdits(rawRecipe.edits) ? rawRecipe.edits : [];
+  const edits = handEdits && isWorldEdits(rawEdits) ? rawEdits : [];
   const older = generator.recipeVersion < WORLD_RECIPE_VERSION;
-  return { ok: true, base, edits, versionNotice: older && rawRecipe.edits.length > 0 };
+  return { ok: true, base, edits, versionNotice: older && rawEdits.length > 0 };
 }
 
 /** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */
@@ -195,7 +206,7 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
 
   const save: WorldSave = {
     format: SAVE_FORMAT,
-    formatVersion: SAVE_FORMAT_VERSION,
+    formatVersion: versionFor(recipe.edits),
     name: header.name,
     savedAt: header.savedAt,
     generator: header.generator,
