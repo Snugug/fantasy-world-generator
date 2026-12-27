@@ -84,7 +84,7 @@ describe('save format', () => {
   it('rejects a newer save with the newer-version message', () => {
     const msg = 'This world was saved with a newer version of Fantasy Maps.';
     for (const fn of [
-      (o: any) => (o.formatVersion = 2),
+      (o: any) => (o.formatVersion = 3),
       (o: any) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION + 1),
       (o: any) => (o.generator.settingsVersion = WORLD_SETTINGS_VERSION + 1),
     ]) {

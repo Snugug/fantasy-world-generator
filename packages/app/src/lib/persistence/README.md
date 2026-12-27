@@ -78,7 +78,11 @@ The tab used last owns the session. After boot, `session-owner.ts` claims on sta
 `world.settings` holds the current settings, which the UI reads; they may be ahead of the world shown (changes waiting for Regenerate). `world.recipe` (version 8, `slices/world-recipe.ts`) stores the settings the on-screen world was built with. Identical settings make the identical world whatever order they were changed in (owner 2026-11-27), so the recipe is settings-only:
 
 - `base`: the settings the world was built with.
-- `edits`: always `[]`, reserved for user overrides (edited cultures, countries, and so on).
+- `edits`: the hand edits made to the world, as a canonical list (`isWorldEdits` in `@fantasy-maps/core`): at most one `paintBiome` record, first, then `rename` records by country id, each country once. One list per set of edits, so the same settings and edits give the same keys.
+
+Two keys come from a recipe. `recipeCacheKey` covers the settings and every edit: it is the identity of the world, and decides whether the world shown is the saved one. `generationKey` covers the settings and only the edits generation reads (paint): it is the key a finished world is kept under, because a rename is applied to the finished world and a kept world is moved to the recipe's renames when it opens. With no edits the two are equal, and equal to the key worlds were kept under before edits existed.
+
+Every pipeline request and `restore` carries the recipe's edits in an optional `edits` field (absent means none). A save file is `formatVersion` 2; a version 1 file has no hand edits and opens with `[]`.
 - `null` (the default) means no recipe.
 
 It is a separate slice, not a v2 of `world.settings`, so each validator checks one shape and `world.settings` needs no migration.

@@ -10,6 +10,7 @@ import type {
   RuralSite,
   Settlement,
   Volcano,
+  WorldEdit,
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
@@ -36,7 +37,7 @@ export type LoadStage =
  * What a pipeline request is shown as in progress. Every pipeline request carries the whole target
  * settings, so the label never changes which world is built.
  */
-export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate';
+export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' | 'edit';
 
 /** The settings a pipeline request builds its world from (with its `worldSeed`). */
 export type GenerateParams = Partial<WorldGenerationParams>;
@@ -56,6 +57,8 @@ export type WorkerRequest =
       requestId: number;
       worldSeed: number;
       params: GenerateParams;
+      /** The recipe's hand edits (a canonical list); absent means none. */
+      edits?: WorldEdit[];
     } & KeptUnder)
   /**
    * Open the finished world kept under `cacheKey`, the world of `worldSeed` and `params`: replies
@@ -67,6 +70,8 @@ export type WorkerRequest =
       cacheKey: string;
       worldSeed: number;
       params: GenerateParams;
+      /** The recipe's hand edits (a canonical list); absent means none. */
+      edits?: WorldEdit[];
     }
   | {
       type: 'attachCanvas';
