@@ -3,7 +3,7 @@ name: fmg-backlog
 description: >-
   Manage GitHub Issues and the FMG Backlog GitHub Project (Project #3) for
   Snugug/fantasy-world-generator using the gh CLI. Use whenever checking what
-  to work on next, inspecting Todo/Backlog/Icebox columns, drafting and adding
+  to work on next, inspecting Backlog/New Issues/Icebox columns, drafting and adding
   issues with priority, size, type and labels, splitting epics into
   sub-issues, linking blockers, moving started work to In Progress and finished work to In Review, or
   closing issues on merge.
@@ -16,17 +16,17 @@ description: >-
 - **Repository:** `Snugug/fantasy-world-generator`
 - **GitHub Project:** `FMG Backlog` — Owner: `Snugug`, Number: `3`, ID: `PVT_kwHOAAXBZM4BuFRo`
 - **Status Field (project field, `PVTSSF_lAHOAAXBZM4BuFRozhsLbfQ`) — exact `--value` strings:**
-  - `Todo` (`61e4505c`)
+  - `Backlog` (`61e4505c`)
   - `In Progress` (`47fc9ee4`)
   - `In Review` (`df73e18b`)
-  - `Backlog` (`f75ad846`)
+  - `New Issues` (`f75ad846`)
   - `Icebox` (`61bc3534`)
   - `Done` (`98236657`)
 - **What the columns mean:**
-  - `Todo` — triaged, ready to be taken on now; ranked by Priority.
+  - `Backlog` — triaged, ready to be taken on now; ranked by Priority.
   - `In Progress` — being worked on.
   - `In Review` — work is done and awaiting review.
-  - `Backlog` — not yet triaged; the default queue for `fmg-triage`.
+  - `New Issues` — not yet triaged; the default queue for `fmg-triage`.
   - `Icebox` — things the owner knows they want to get to, but that aren't ready to be taken on yet (for example, blocked by another open issue, or waiting on a design decision). Icebox is **not** "won't do": things that won't be done are closed as `not planned`.
   - `Done` — closed.
 - **Blockers:** issues can be marked *blocked by* other issues (GitHub issue dependencies). Read and add them with the REST API; `issue_id` is the blocking issue's database `id`, not its number:
@@ -68,12 +68,12 @@ gh api graphql -F query=@.agents/skills/fmg-backlog/board.graphql \
   -q '.data.user.projectV2.items.nodes[] | select(.content.state=="OPEN") | "#\(.content.number) [\(.status.name)] \([.content.issueFieldValues.nodes[] | "\(.field.name)=\(.name)"]|join(" ")) blockedBy=\([.content.blockedBy.nodes[] | select(.state=="OPEN") | .number]) \(.content.title)"'
 ```
 
-- Filter items whose Status is `Todo`.
+- Filter items whose Status is `Backlog`.
 - Rank by the issue's `Priority` (`P0` first, then `P1`, `P2`, `P3`; unprioritized last), preserving the returned board order as tie-breaker.
 - **Never** report `"In Progress"` items as the next item to work on.
-- Skip any `Todo` item that is blocked by a still-open issue (check its `blocked_by` list, see **Blockers** above); it is not workable yet. Mention it was skipped and why.
+- Skip any `Backlog` item that is blocked by a still-open issue (check its `blocked_by` list, see **Blockers** above); it is not workable yet. Mention it was skipped and why.
 
-## 2. Adding an Issue to `Todo`, `Backlog`, or `Icebox`
+## 2. Adding an Issue to `Backlog`, `New Issues`, or `Icebox`
 
 1. **Draft & Confirm Priority:**
    - Draft the issue title, markdown body, relevant label(s) (`bug`, `enhancement`, `accessibility`, `documentation`, etc.), issue type, and a proposed Size.
@@ -89,7 +89,7 @@ gh api graphql -F query=@.agents/skills/fmg-backlog/board.graphql \
    ```
 4. **Set Status (project), and Priority, Size and Type (issue):**
    ```bash
-   gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "<Todo|Backlog|Icebox>"
+   gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "<Backlog|New Issues|Icebox>"
    bash .agents/skills/fmg-backlog/set-issue-field.sh <N> Priority <P0|P1|P2|P3>
    bash .agents/skills/fmg-backlog/set-issue-field.sh <N> Size <XS|S|M|L|XL>
    bash .agents/skills/fmg-backlog/set-issue-field.sh <N> Type <Task|Bug|Feature|Epic>

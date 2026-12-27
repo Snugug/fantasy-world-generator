@@ -48,6 +48,7 @@ export {
   formatSpeedUnit,
   parseSpeedDraft,
   parseCountDraft,
+  parseSeedDraft,
   formatLanguageMeta,
   resolveDeFactoPolityLanguage,
   type StreetBuildingReligion,

@@ -123,10 +123,14 @@
   }
 </script>
 
+<!-- The card takes focus when its header or other plain text is pressed (tabindex -1: not a Tab stop).
+     Without it that press sends focus to the page, the map takes focus as having left it, and the
+     card jumps as the room it kept for the focus badge is given up. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   bind:this={el}
   popover="manual"
+  tabindex="-1"
   class="studio-panel inspector-card"
   class:clear-badge={clearBadge}
   class:repositioned={view.repositioned}

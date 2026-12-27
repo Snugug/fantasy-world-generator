@@ -1,7 +1,7 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
-/** Generation can take tens of seconds under swiftshader with parallel workers. */
-export const WORLD_READY_TIMEOUT = 90_000;
+/** A world built from nothing under software drawing, with other tests running beside it. */
+export const WORLD_READY_TIMEOUT = 120_000;
 
 /**
  * Wait until the loading overlay (which makes the studio inert) is gone and the world on screen is
@@ -19,30 +19,34 @@ export async function waitForWorld(page: Page, timeout = WORLD_READY_TIMEOUT): P
   await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert', { timeout });
 }
 
-/** Apply changed settings with the Atlas's Regenerate button (changing a setting never rebuilds the world). */
-export async function applySettings(page: Page): Promise<void> {
-  await page.getByTestId('regenerate').click();
+/** Opens the studio on the world the warm profile keeps. */
+export async function openStudio(page: Page): Promise<void> {
+  await page.goto('/');
+  await waitForWorld(page);
 }
 
 /**
- * Change settings with `action`, press Regenerate, and wait for that regeneration to finish. The
- * overlay listener is armed before the action, so an already-satisfied summary attribute
- * cannot make the wait resolve before the new world lands.
+ * Runs `action`, which starts a world being built or opened, and waits for that world. The wait
+ * for the overlay is armed before the action, so a summary left from the world before cannot end
+ * the wait early.
  */
-export async function regenerate(
-  page: Page,
-  action: () => Promise<unknown>,
-  timeout = WORLD_READY_TIMEOUT,
-): Promise<void> {
-  const started = page.getByTestId('loading-overlay').waitFor({ state: 'attached', timeout });
+export async function buildWith(page: Page, action: () => Promise<unknown>): Promise<void> {
+  const started = page.getByTestId('loading-overlay').waitFor({ state: 'attached', timeout: WORLD_READY_TIMEOUT });
   await action();
-  await applySettings(page);
   await started;
-  await waitForWorld(page, timeout);
+  await waitForWorld(page);
 }
 
-/** Latest `savedAt` timestamp in `fantasy-maps-world-cache` (0 if empty). */
-export async function latestCachedWorldTimestamp(page: Page): Promise<number> {
+/** Changes settings with `action`, then applies them with the Atlas's Regenerate button and waits for the world. */
+export async function regenerate(page: Page, action: () => Promise<unknown>): Promise<void> {
+  await buildWith(page, async () => {
+    await action();
+    await page.getByTestId('regenerate').click();
+  });
+}
+
+/** When the newest kept world was stored (0 if none): it moves on once a newly built world is kept. */
+export async function latestKeptWorldTime(page: Page): Promise<number> {
   return page.evaluate(
     () =>
       new Promise<number>((resolve) => {
@@ -52,23 +56,80 @@ export async function latestCachedWorldTimestamp(page: Page): Promise<number> {
         req.onerror = () => resolve(0);
         req.onsuccess = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains('worlds')) {
+          const all = db.transaction('worlds', 'readonly').objectStore('worlds').getAll();
+          all.onsuccess = () => {
             db.close();
-            resolve(0);
-            return;
-          }
-          const getAll = db.transaction('worlds', 'readonly').objectStore('worlds').getAll();
-          getAll.onsuccess = () => {
-            const rows = (getAll.result as Array<{ savedAt?: number }>) ?? [];
-            const max = rows.reduce((m, r) => Math.max(m, r.savedAt ?? 0), 0);
-            db.close();
-            resolve(max);
-          };
-          getAll.onerror = () => {
-            db.close();
-            resolve(0);
+            resolve(Math.max(0, ...(all.result as { savedAt?: number }[]).map((r) => r.savedAt ?? 0)));
           };
         };
       }),
   );
+}
+
+/** Runs `action`, which builds a world, and waits until that world is kept for the next visit. */
+export async function buildAndKeep(page: Page, action: () => Promise<unknown>): Promise<void> {
+  const before = await latestKeptWorldTime(page);
+  await action();
+  await expect.poll(() => latestKeptWorldTime(page), { timeout: 15_000 }).toBeGreaterThan(before);
+}
+
+/** Collects what the page throws and logs as errors; `expectNone` fails the test if there were any. */
+export function watchForErrors(page: Page): { expectNone(): void } {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    // The web fonts are fetched from the network, which a test machine may not have.
+    if (/fonts\.(googleapis|gstatic)\.com/.test(msg.location().url ?? '')) return;
+    errors.push(msg.text());
+  });
+  return { expectNone: () => expect(errors).toEqual([]) };
+}
+
+/** Waits until every tile the view needs is drawn. */
+export async function tilesSettled(page: Page): Promise<void> {
+  await expect(page.getByTestId('map-canvas')).toHaveAttribute('data-pending-tiles', '0', { timeout: 60_000 });
+}
+
+/**
+ * How many clearly different colours a 13x13 grid over the middle of the drawn map has. A map
+ * that failed to draw is one flat colour.
+ */
+export async function coloursDrawn(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const capture = (window as unknown as { __fmgCaptureRgba: () => Promise<{ width: number; height: number; rgba: Uint8Array }> })
+      .__fmgCaptureRgba;
+    const { width: w, height: h, rgba } = await capture();
+    const colours = new Set<string>();
+    for (let gx = 1; gx <= 13; gx++) {
+      for (let gy = 1; gy <= 13; gy++) {
+        const off = (Math.floor((h * (2 + gy)) / 18) * w + Math.floor((w * (2 + gx)) / 18)) * 4;
+        colours.add(`${rgba[off]! >> 3},${rgba[off + 1]! >> 3},${rgba[off + 2]! >> 3}`);
+      }
+    }
+    return colours.size;
+  });
+}
+
+/** Where the capital the map can show clear of the panels is drawn, in canvas pixels. */
+export async function capitalOnScreen(canvas: Locator): Promise<{ x: number; y: number }> {
+  await expect(canvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  return {
+    x: Number(await canvas.getAttribute('data-capital-screen-x')),
+    y: Number(await canvas.getAttribute('data-capital-screen-y')),
+  };
+}
+
+/** The camera, as the map reports it. */
+export async function cameraOf(canvas: Locator): Promise<{ lon: number; lat: number; zoom: number }> {
+  return {
+    lon: Number(await canvas.getAttribute('data-center-lon')),
+    lat: Number(await canvas.getAttribute('data-center-lat')),
+    zoom: Number(await canvas.getAttribute('data-zoom')),
+  };
+}
+
+/** The trimmed text of `locator`. */
+export async function textOf(locator: Locator): Promise<string> {
+  return ((await locator.textContent()) ?? '').trim();
 }

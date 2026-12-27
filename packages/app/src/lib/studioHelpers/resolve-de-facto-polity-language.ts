@@ -228,6 +228,13 @@ export function parseCountDraft(draft: string, min: number, max: number): number
   return n >= min && n <= max ? n : null;
 }
 
+/** The seed typed in the Seed box, or null when what is typed is not a seed (empty, not a number, negative). */
+export function parseSeedDraft(draft: string): number | null {
+  if (draft.trim() === '') return null;
+  const n = Number(draft);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) >>> 0 : null;
+}
+
 /**
  * Formats purely in-world secondary metadata for a language: classical/extinct status and dialect
  * lineage (e.g. "Dialect of Tirilmic", "Classical"). Never leaks Earth-coded sound preset labels.
