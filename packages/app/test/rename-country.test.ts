@@ -2,19 +2,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-version' }));
 import type { WorldEdit } from '@fantasy-maps/core';
-import { generateRequestFor, pendingRequestFor, requestFor, type PipelineRequestBody } from '../src/lib/persistence/recipe';
+import { generateRequestFor, pendingRequestFor, requestFor } from '../src/lib/persistence/recipe';
 import { worldStudioStoreNewWorld } from '../src/lib/worldStore/world-studio-store-invalidate-settlement-geometry';
 import type { WorldStudioStore } from '../src/lib/worldStore/world-studio-store';
 import { worldRecipeSlice, worldSettingsSlice, type WorldSettings } from '../src/lib/persistence/slices/index';
 import { hasUnsavedChanges } from '../src/lib/saves/studio-saves';
 import { renameCountry, renamedFrom, type RenameStore } from '../src/lib/worldStore/world-studio-store-rename-country';
+import { applyEdited, editRefused, postEdit, type EditStore } from '../src/lib/worldStore/world-studio-store-apply-edited';
+import { generationKey } from '../src/lib/persistence/recipe';
 
 const settings = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 4401 });
 const rename = (id: number, was: string, name: string): WorldEdit => ({ kind: 'rename', entity: 'polity', id, was, name });
 
 /** A studio showing countries 1 "Aldor" and 2 "Brin", carrying the renames `carried`. */
 function studio(carried: WorldEdit[] = [], recipeEdits: WorldEdit[] = carried) {
-  const posted: { req: PipelineRequestBody; record: boolean }[] = [];
+  const posted: (readonly WorldEdit[])[] = [];
   const names = new Map([[1, 'Aldor'], [2, 'Brin']]);
   for (const e of carried) if (e.kind === 'rename') names.set(e.id, e.name);
   worldRecipeSlice.set({ base: settings(), edits: recipeEdits });
@@ -25,7 +27,7 @@ function studio(carried: WorldEdit[] = [], recipeEdits: WorldEdit[] = carried) {
       meta: carried.length > 0 ? { finishEdits: carried } : {},
       polities: [...names].map(([id, name]) => ({ id, name })),
     } as RenameStore['summary'],
-    postPipeline: (req, record = true) => void posted.push({ req, record }),
+    postEdit: (edits) => void posted.push(edits),
   };
   return { store, posted };
 }
@@ -33,12 +35,12 @@ function studio(carried: WorldEdit[] = [], recipeEdits: WorldEdit[] = carried) {
 describe('renaming a country', () => {
   beforeEach(() => worldRecipeSlice.set(null));
 
-  it('records the rename and asks the worker for the same world with it, unrecorded', () => {
+  it('records the rename and asks the worker to show the world with it', () => {
     const { store, posted } = studio();
     renameCountry(store, 2, '  Brinmark ');
     const edits = [rename(2, 'Brin', 'Brinmark')];
     expect(worldRecipeSlice.value).toEqual({ base: settings(), edits });
-    expect(posted).toEqual([{ req: requestFor('edit', settings(), edits), record: false }]);
+    expect(posted).toEqual([edits]);
   });
 
   it('keeps the list in country order whatever order the countries were renamed in', () => {
@@ -59,7 +61,7 @@ describe('renaming a country', () => {
     const { store, posted } = studio([rename(1, 'Aldor', 'Aldmoor')]);
     renameCountry(store, 1, typed);
     expect(worldRecipeSlice.value?.edits).toEqual([]);
-    expect(posted[0]?.req).toEqual(requestFor('edit', settings(), []));
+    expect(posted).toEqual([[]]);
   });
 
   it.each([
@@ -133,5 +135,77 @@ describe('edits on the other requests the studio sends', () => {
     const store = { saveOrder: { begin: () => 0 }, randomizeSeed: () => {}, regenerate: () => {} } as unknown as WorldStudioStore;
     worldStudioStoreNewWorld(store);
     expect(worldRecipeSlice.value).toBeNull();
+  });
+});
+
+describe('showing an edit without rebuilding the map', () => {
+  const edits = [rename(1, 'Aldor', 'Aldmoor')];
+  /** A studio showing its world, with the request it would build that world with. */
+  function shown() {
+    const { store } = studio();
+    worldRecipeSlice.set({ base: settings(), edits });
+    const sent: unknown[] = [];
+    const built: { req: unknown; record: boolean }[] = [];
+    const self = {
+      ...store,
+      nextRequestId: 7,
+      activeEditRequestId: -1,
+      worldSeq: 3,
+      progress: null,
+      worker: { crashed: false },
+      post: (m: unknown) => void sent.push(m),
+      postPipeline: (req: unknown, record = true) => void built.push({ req, record }),
+    } as unknown as EditStore & { worldSeq: number; progress: unknown };
+    return { self, sent, built };
+  }
+
+  it('asks the worker to rename the world it shows, named by what generated it', () => {
+    const { self, sent, built } = shown();
+    postEdit(self, edits);
+    expect(sent).toEqual([
+      { type: 'editInPlace', requestId: 7, cacheKey: generationKey({ base: settings(), edits }), edits },
+    ]);
+    expect(self.activeEditRequestId).toBe(7);
+    expect(built).toEqual([]);
+  });
+
+  it('the reply changes the names shown and nothing else', () => {
+    const { self } = shown();
+    postEdit(self, edits);
+    const before = self.summary;
+    const meta = { finishEdits: edits } as never;
+    const polities = [{ id: 1, name: 'Aldmoor' }] as never;
+    applyEdited(self, { type: 'edited', requestId: 7, summary: { meta, polities, glyphAtlas: {} as never, orphanedEdits: [] } });
+    expect(self.summary).toEqual({ ...before, meta, polities, glyphAtlas: {}, orphanedEdits: [] });
+    expect(self.worldSeq).toBe(3);
+    expect(self.progress).toBeNull();
+  });
+
+  it('a reply to an edit since replaced, or arriving while a world is being made, is dropped', () => {
+    const { self } = shown();
+    postEdit(self, edits);
+    const before = self.summary;
+    const reply = { type: 'edited' as const, summary: { meta: {} as never, polities: [], glyphAtlas: {} as never } };
+    applyEdited(self, { ...reply, requestId: 6 });
+    self.isGenerating = true;
+    applyEdited(self, { ...reply, requestId: 7 });
+    expect(self.summary).toBe(before);
+  });
+
+  it('when the worker cannot rename in place, the world is built with the edits', () => {
+    const { self, built } = shown();
+    postEdit(self, edits);
+    editRefused(self, { type: 'editRefused', requestId: 6 });
+    expect(built).toEqual([]);
+    editRefused(self, { type: 'editRefused', requestId: 7 });
+    expect(built).toEqual([{ req: requestFor('edit', settings(), edits), record: false }]);
+  });
+
+  it('with the worker down, the world is built with the edits straight away', () => {
+    const { self, sent, built } = shown();
+    (self.worker as { crashed: boolean }).crashed = true;
+    postEdit(self, edits);
+    expect(sent).toEqual([]);
+    expect(built).toHaveLength(1);
   });
 });

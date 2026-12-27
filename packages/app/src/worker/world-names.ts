@@ -1,5 +1,5 @@
 import { splitEdits, type WorldEdit, type WorldState } from '@fantasy-maps/core';
-import { finishEditsOf, setFinishEdits } from '@fantasy-maps/worldgen';
+import { setFinishEdits } from '@fantasy-maps/worldgen';
 import { canonicalJson } from './world-stages.js';
 
 /**
@@ -10,13 +10,13 @@ import { canonicalJson } from './world-stages.js';
  */
 export function showNames(state: WorldState, edits: readonly WorldEdit[] | undefined): void {
   const { finish } = splitEdits(edits ?? []);
-  if (canonicalJson(finishEditsOf(state)) === canonicalJson(finish)) return;
+  if (canonicalJson(state.meta.finishEdits ?? []) === canonicalJson(finish)) return;
   setFinishEdits(state, finish);
 }
 
 /** Indexes in `edits` of the renames `state` does not carry: the country is gone or was generated under another name. */
 export function orphanedFinishEdits(state: WorldState, edits: readonly WorldEdit[] | undefined): number[] {
   if (!edits || edits.length === 0) return [];
-  const carried = new Set(finishEditsOf(state).map((e) => canonicalJson(e)));
+  const carried = new Set((state.meta.finishEdits ?? []).map((e) => canonicalJson(e)));
   return edits.flatMap((e, i) => (e.kind === 'rename' && !carried.has(canonicalJson(e)) ? [i] : []));
 }

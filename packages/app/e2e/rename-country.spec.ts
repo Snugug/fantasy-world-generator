@@ -23,7 +23,11 @@ test('a renamed country keeps its name after a reload', async ({ page }) => {
   await expect(input).toHaveValue(generated);
   await input.fill('Aldmoor Reach');
   await input.press('Enter');
-  await waitForWorld(page, WORLD_TIMEOUT);
+
+  // The map is not rebuilt: the inspector stays open on the country, now under its new name.
+  await expect(title).toHaveText('Aldmoor Reach');
+  await expect(page.getByTestId('feature-inspector')).toBeVisible();
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0);
 
   const renamed = page.locator(`button[data-map-feature-id="${realmId}"]`);
   await expect(renamed).toHaveText('Aldmoor Reach');

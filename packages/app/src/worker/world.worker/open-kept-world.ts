@@ -18,6 +18,7 @@ import {
   type PipelineRequest,
   postError,
   postGenerated,
+  shownKey,
   stages,
   timed,
 } from './world-state.js';
@@ -72,6 +73,7 @@ export function openKeptWorld(
         showNames(state, world.edits);
         const glyphAtlas = timed(requestId, 'tile-pipeline', () => worldGlyphAtlas(state));
         installActiveWorld(state);
+        shownKey.now = recipeKey;
         postGenerated(requestId, mode, state, glyphAtlas, world.edits);
         setTimeout(() => {
           if (requestId === latestWorldRequestId.now) {
@@ -101,6 +103,7 @@ export async function buildWorld(msg: PipelineRequest): Promise<void> {
   showNames(state, edits);
   const glyphAtlas = timed(requestId, 'tile-pipeline', () => worldGlyphAtlas(state));
   installActiveWorld(state);
+  shownKey.now = cacheKey ?? null;
   postGenerated(requestId, mode, state, glyphAtlas, edits);
   keepWorld(requestId, cacheKey, state);
   setTimeout(() => {

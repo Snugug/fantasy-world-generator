@@ -1,6 +1,7 @@
 import { hitTestWasm } from '@fantasy-maps/worldgen';
 import type { HitTestResult } from '../../lib/renderer/hit-types.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
+import { editShownWorld, workerEditHost } from './edit-world.js';
 import { buildWorld, openKeptWorld } from './open-kept-world.js';
 import {
   handleAttachCanvas,
@@ -69,6 +70,9 @@ export function handleRequest(msg: WorkerRequest): void {
       return handlePrewarmSettlement(msg);
     case 'restore':
       return handleRestoreWorld(msg);
+    case 'editInPlace':
+      editShownWorld(msg, workerEditHost());
+      return;
     case 'generate':
     case 'rescale':
     case 'recomputeClimate':

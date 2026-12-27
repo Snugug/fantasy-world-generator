@@ -64,6 +64,8 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   /** requestId of the latest generate/rescale/climate; older pipeline replies are ignored. */
   activePipelineRequestId = 0;
+  /** The `editInPlace` request the studio waits on; -1 when none. */
+  activeEditRequestId = -1;
 
   lastPipelineRequest: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null = null;
 

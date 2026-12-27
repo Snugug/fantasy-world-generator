@@ -32,6 +32,8 @@ export type PipelineRequest = Extract<WorkerRequest, { type: WorkerGenerationMod
 export const currentState: { now: WorldState | null } = { now: null };
 export const worldGeneration = { now: 0 };
 export const editRevision = { now: 0 };
+/** The generation key (`cacheKey`) of the request that made the world shown; null when it has none. */
+export const shownKey: { now: string | null } = { now: null };
 export const buildingRequestId = { now: -1 };
 export const latestWorldRequestId = { now: -1 };
 export const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();

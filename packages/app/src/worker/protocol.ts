@@ -73,6 +73,12 @@ export type WorkerRequest =
       /** The recipe's hand edits (a canonical list); absent means none. */
       edits?: WorldEdit[];
     }
+  /**
+   * Show the world on screen with the hand edits `edits`, without building it again: answered
+   * `edited`, or `editRefused` when the world shown is not the one generated under `cacheKey`
+   * (`generationKey`) or cannot be changed where it is.
+   */
+  | { type: 'editInPlace'; requestId: number; cacheKey: string; edits: WorldEdit[] }
   | {
       type: 'attachCanvas';
       canvas: OffscreenCanvas;
@@ -156,6 +162,14 @@ export interface WorldSummary {
 export type WorkerResponse =
   /** A world is built for display, with its rail, airships and teleportation. */
   | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
+  /** The world on screen now carries the names of an `editInPlace` request; nothing else changed. */
+  | {
+      type: 'edited';
+      requestId: number;
+      summary: Pick<WorldSummary, 'meta' | 'polities' | 'glyphAtlas' | 'orphanedEdits'>;
+    }
+  /** An `editInPlace` request was not carried out: the world must be built with its edits. */
+  | { type: 'editRefused'; requestId: number }
   /** No world is kept under a `restore` request's key: it must be built. */
   | { type: 'cacheMiss'; requestId: number }
   /** The world asked for was kept from before and is being opened, not made. */
