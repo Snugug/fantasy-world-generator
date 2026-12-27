@@ -4,6 +4,7 @@
 pub mod bakeoff_runtime;
 pub mod bakeoff_webgl2_gpu;
 mod glyph_atlas;
+mod world_edits;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -64,6 +65,8 @@ pub struct WorldHandle {
     warmup: Option<SceneWarmup>,
     /// This world's glyph atlas, built when first asked for.
     glyph_atlas: Option<Rc<GlyphAtlas>>,
+    /// Indexes of the edits last given to this world that did not apply.
+    orphaned: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -75,22 +78,21 @@ impl WorldHandle {
             slice_cache: None,
             warmup: None,
             glyph_atlas: None,
+            orphaned: Vec::new(),
         })
     }
 
     /// Generates a world and keeps it resident in WASM memory for instant rendering & synthesis.
-    pub fn generate(params: &[u8], on_progress: Option<js_sys::Function>) -> Result<WorldHandle, JsError> {
+    pub fn generate(params: &[u8], on_progress: Option<js_sys::Function>, edits: Option<Vec<u8>>) -> Result<WorldHandle, JsError> {
+        let edits = world_edits::decode_edits(edits.as_deref())?;
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
-        Ok(WorldHandle {
-            world: Arc::new(pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?),
-            slice_cache: None,
-            warmup: None,
-            glyph_atlas: None,
-        })
+        let mut world = pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?;
+        let orphaned = world.set_finish_edits(&edits).orphaned;
+        Ok(WorldHandle { world: Arc::new(world), slice_cache: None, warmup: None, glyph_atlas: None, orphaned })
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool startup with mesh creation.
@@ -100,11 +102,14 @@ impl WorldHandle {
             slice_cache: None,
             warmup: None,
             glyph_atlas: None,
+            orphaned: Vec::new(),
         })
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) after `generate_mesh`.
-    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>) -> Result<(), JsError> {
+    /// Then applies the finish edits among `edits` (JSB of a canonical list), before any warm-up.
+    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>, edits: Option<Vec<u8>>) -> Result<(), JsError> {
+        let edits = world_edits::decode_edits(edits.as_deref())?;
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
@@ -112,7 +117,7 @@ impl WorldHandle {
         };
         let world = Arc::get_mut(&mut self.world)
             .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
-        world.finish_generate(&mut progress);
+        self.orphaned = world.finish_generate_with_edits(&edits, &mut progress).orphaned;
         self.slice_cache = None;
         self.warmup = None;
         self.glyph_atlas = None;

@@ -2,13 +2,10 @@
 //! naming, and city/rural-site synthesis.
 
 use crate::core::WorldState;
-use crate::gen::biomes::generate_biomes;
-use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
-use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use crate::gen::settlement_ontology::generate_routes_and_economies;
-use crate::gen::topology::generate_topology::generate_topology;
+use crate::core::{EditReport, WorldEdit};
+use crate::gen::edits::set_finish_edits;
 use crate::gen::world::remap_world_geometry::initial_world_state;
-use crate::pipeline::{generate_world, GenerateWorldParams};
+use crate::pipeline::{generate_world, GenerateWorldParams, STEPS};
 use crate::jsb;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -76,26 +73,48 @@ impl LoadedWorld {
     /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by
     /// `generate_mesh_jsb`. The tile caches are built on the pool while the last stage runs.
     pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
-        let stages: [fn(&mut WorldState); 4] = [
-            generate_topology,
-            generate_climate_and_hydrology,
-            generate_biomes,
-            generate_settlements_and_polities,
-        ];
-        for (i, run) in stages.iter().enumerate() {
+        let (last, earlier) = STEPS.split_last().expect("generation has steps");
+        for (i, run) in earlier.iter().enumerate() {
             progress(i + 1, false);
             run(&mut self.state);
             progress(i + 1, true);
         }
-        progress(5, false);
+        progress(STEPS.len(), false);
         let early = EarlyTileCaches::start(&self.state);
-        generate_routes_and_economies(&mut self.state);
+        last(&mut self.state);
         crate::pipeline::clear_generation_caches();
-        progress(5, true);
+        progress(STEPS.len(), true);
         self.invalidate_tile_caches();
         if let Some(caches) = early.and_then(EarlyTileCaches::finish) {
             self.install_tile_caches(caches);
         }
+    }
+
+    /// `finish_generate`, then the finish edits among `edits` (the renames) applied to the
+    /// finished world. The tile caches hold no names, so they are kept.
+    pub fn finish_generate_with_edits(&mut self, edits: &[WorldEdit], progress: &mut dyn FnMut(usize, bool)) -> EditReport {
+        self.finish_generate(progress);
+        self.set_finish_edits(edits)
+    }
+
+    /// Moves this world to the finish edits `wanted` (see `gen::edits::set_finish_edits`).
+    pub fn set_finish_edits(&mut self, wanted: &[WorldEdit]) -> EditReport {
+        if wanted.is_empty() && self.state.meta.finish_edits.is_none() {
+            return EditReport::default();
+        }
+        set_finish_edits(&mut self.state, wanted)
+    }
+
+    /// JSB `{ orphaned, meta, polities }`: the parts of the world its finish edits decide, for
+    /// the JS copy to take after they change.
+    pub fn names_patch_jsb(&self, orphaned: &[u32]) -> Result<Vec<u8>, String> {
+        #[derive(Serialize)]
+        struct NamesPatch<'a> {
+            orphaned: &'a [u32],
+            meta: &'a crate::core::WorldMeta,
+            polities: &'a [crate::core::Polity],
+        }
+        encode(&NamesPatch { orphaned, meta: &self.state.meta, polities: &self.state.polities }, "names patch")
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {

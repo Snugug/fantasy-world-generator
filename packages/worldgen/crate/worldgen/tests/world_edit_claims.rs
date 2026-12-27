@@ -8,7 +8,7 @@ use fmg_worldgen::core::{validate_edits, RenameEntity, WorldEdit, WorldState};
 use fmg_worldgen::gen::edits::set_finish_edits;
 use fmg_worldgen::gen::world::recompute_world_climate::rescale_world_state;
 use fmg_worldgen::jsb;
-use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
+use fmg_worldgen::pipeline::{generate_world, generate_world_with_edits, GenerateWorldParams};
 use std::sync::OnceLock;
 
 fn base() -> &'static WorldState {
@@ -149,4 +149,15 @@ fn validate_rejects_bad_paint_cells() {
     assert!(validate_edits(&[paint(&[1, 1], &[2, 2])]).is_err(), "a cell twice");
     assert!(validate_edits(&[paint(&[1, 2], &[2])]).is_err(), "lengths differ");
     assert!(validate_edits(&[paint(&[], &[])]).is_err(), "empty record");
+}
+
+#[test]
+fn generating_with_a_rename_equals_generating_then_renaming() {
+    let params = GenerateWorldParams { world_seed: 4401, target_cell_count: Some(2_000), ..Default::default() };
+    let edits = [rename_nth(0, "Aldmoor"), rename(9_999, "Nobody", "Nowhere")];
+    let (generated, report) = generate_world_with_edits(&params, &edits, &mut |_, _| {});
+    let mut renamed = base().clone();
+    assert_eq!(report, set_finish_edits(&mut renamed, &edits));
+    assert_eq!(report.orphaned, vec![1]);
+    assert_eq!(bytes(&generated), bytes(&renamed));
 }

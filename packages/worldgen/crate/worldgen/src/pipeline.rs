@@ -3,9 +3,10 @@
 
 use crate::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, SettlementCountParam,
-    TransportTechOverrides, WorldGenerationOverrides, WorldState, WorldTone,
+    EditReport, TransportTechOverrides, WorldEdit, WorldGenerationOverrides, WorldState, WorldTone,
 };
 use crate::gen::biomes::generate_biomes;
+use crate::gen::edits::set_finish_edits;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
 use crate::gen::settlement_ontology::generate_routes_and_economies;
@@ -110,6 +111,15 @@ pub(crate) fn clear_generation_caches() {
     rayon::broadcast(|_| flush_tls());
 }
 
+/// The generation steps after the mesh, in order: progress indexes 1 to 5.
+pub const STEPS: [fn(&mut WorldState); 5] = [
+    generate_topology,
+    generate_climate_and_hydrology,
+    generate_biomes,
+    generate_settlements_and_polities,
+    generate_routes_and_economies,
+];
+
 /// `generateWorld(options, { onProgress })`. `progress(stageIndex, isEnd)` is called around every
 /// stage, like `onProgress`.
 pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
@@ -118,22 +128,27 @@ pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usi
     progress(0, false);
     let mut state = initial_world_state(params.world_seed as f64, &params.overrides());
     progress(0, true);
-    let stages: [fn(&mut WorldState); 4] = [
-        generate_topology,
-        generate_climate_and_hydrology,
-        generate_biomes,
-        generate_settlements_and_polities,
-    ];
-    for (i, run) in stages.iter().enumerate() {
+    for (i, run) in STEPS.iter().enumerate() {
         progress(i + 1, false);
         run(&mut state);
+        if i + 1 == STEPS.len() {
+            clear_generation_caches();
+        }
         progress(i + 1, true);
     }
-    progress(5, false);
-    generate_routes_and_economies(&mut state);
-    clear_generation_caches();
-    progress(5, true);
     state
+}
+
+/// `generate_world`, then the finish edits among `edits` (the renames) applied to the finished
+/// world. With no edits it is `generate_world`.
+pub fn generate_world_with_edits(
+    params: &GenerateWorldParams,
+    edits: &[WorldEdit],
+    progress: &mut dyn FnMut(usize, bool),
+) -> (WorldState, EditReport) {
+    let mut state = generate_world(params, progress);
+    let report = if edits.is_empty() { EditReport::default() } else { set_finish_edits(&mut state, edits) };
+    (state, report)
 }
 
 /// The options object of `recomputeWorldClimate`.

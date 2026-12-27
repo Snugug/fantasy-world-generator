@@ -16,6 +16,7 @@ import type {
   RealizedSettlementGeometry,
   RuralSite,
   Settlement,
+  WorldEdit,
   WorldGenerationOverrides,
   WorldState,
 } from '@fantasy-maps/core';
@@ -27,6 +28,7 @@ import {
   type InitWorldgenOptions,
 } from './init-wasm.js';
 import { decodeJsb, encodeJsb } from './jsb.js';
+import { editsJsb } from './world-edits.js';
 import {
   getWorldJsbBytes,
   handleOf,
@@ -90,6 +92,13 @@ export {
   type TerritoryGeographySummary,
 } from './world-summaries.js';
 
+export {
+  finishEditsOf,
+  orphanedEditsOf,
+  setFinishEdits,
+  validateEditsWasm,
+} from './world-edits.js';
+
 export type GenerationStage =
   | 'mesh'
   | 'topology'
@@ -130,6 +139,8 @@ export interface GenerateWorldOptions {
    * to the renderer. For a world that is about to be shown.
    */
   warmRenderer?: boolean;
+  /** The recipe's edits: the finish edits among them (renames) are applied to the finished world. */
+  edits?: readonly WorldEdit[];
 }
 
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
@@ -154,7 +165,7 @@ export function generateWorld(
     ? (index: number, end: boolean) =>
         onProgress({ stage: GENERATION_STAGES[index]!, index, total, phase: end ? 'end' : 'start' })
     : undefined;
-  const handle = getWasm().WorldHandle.generate(encodeJsb(options), progress);
+  const handle = getWasm().WorldHandle.generate(encodeJsb(options), progress, editsJsb(hooks?.edits));
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
@@ -190,7 +201,7 @@ export async function generateWorldAsync(
   progress?.(0, true);
   hooks?.onIdleWhilePoolBoots?.();
   await waitForWasmThreadPool();
-  handle.finish_generate(progress);
+  handle.finish_generate(progress, editsJsb(hooks?.edits));
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
