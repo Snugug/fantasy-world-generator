@@ -4,6 +4,7 @@ use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
 use super::generation_param_types::{WorldGenerationOverrides, WorldGenerationParams};
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
+use super::world_edit::WorldEdit;
 use crate::core::geo::GeoBounds;
 use crate::string_enum;
 use crate::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
@@ -20,6 +21,10 @@ pub struct WorldMeta {
     pub planet_radius_meters: f64,
     pub bounds: GeoBounds,
     pub params: WorldGenerationParams,
+    /// The finish edits this world carries (the renames applied to it); never `Some(empty)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub finish_edits: Option<Vec<WorldEdit>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -280,5 +285,6 @@ pub fn create_world_meta(world_seed: f64, overrides: &WorldGenerationOverrides, 
         planet_radius_meters,
         bounds: params.bounds.clone(),
         params,
+        finish_edits: None,
     }
 }
