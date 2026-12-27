@@ -4,6 +4,8 @@ export * from './ontology.js';
 export * from './tectonics.js';
 export * from './city-geometry.js';
 export * from './world-state.js';
+export * from './world-edits.js';
+export type { WorldEdit } from './generated/index.js';
 export * from './rural-economy.js';
 export * from './rail-stations.js';
 export * from './terrain-surface.js';
