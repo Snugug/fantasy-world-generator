@@ -7,6 +7,8 @@ use fmg_worldgen::core::{validate_edits, WorldEdit};
 use fmg_worldgen::jsb;
 use wasm_bindgen::prelude::*;
 
+use crate::bakeoff_webgl2_gpu::engine_relabel::Renamed;
+use crate::bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
 use crate::{err, WorldHandle};
 
 /// A canonical edit list from its JSB (`None`: no edits).
@@ -36,6 +38,35 @@ impl WorldHandle {
         self.slice_cache = None;
         self.glyph_atlas = None;
         self.patch_jsb()
+    }
+
+    /// `set_finish_edits` for a world that may be attached to `engine`: where only labels change
+    /// they alone are rebuilt and the map stays as drawn; otherwise (names with new characters)
+    /// the world is attached afresh. Returns `patch_jsb()`, or no bytes when nothing changed.
+    pub fn rename_on_renderer(&mut self, engine: &mut BakeoffWebGl2GpuEngine, edits: &[u8]) -> Result<Vec<u8>, JsError> {
+        let edits = decode_edits(Some(edits))?;
+        self.reattached = false;
+        if let Some(report) = self.world.finish_edits_settled(&edits) {
+            self.orphaned = report.orphaned;
+            return Ok(Vec::new());
+        }
+        self.warmup = None;
+        match engine.rename_attached(&mut self.world, &mut self.slice_cache, &edits)? {
+            Renamed::InPlace(report) => self.orphaned = report.orphaned,
+            Renamed::Detached(report) => {
+                self.orphaned = report.orphaned;
+                self.slice_cache = None;
+                self.glyph_atlas = None;
+                self.attach_to_renderer(engine)?;
+                self.reattached = true;
+            }
+        }
+        self.patch_jsb()
+    }
+
+    /// Whether the last `rename_on_renderer` attached the world afresh (the map is drawn again).
+    pub fn reattached_by_rename(&self) -> bool {
+        self.reattached
     }
 
     /// JSB `{ orphaned, meta, polities }`: the parts of the world its finish edits decide.

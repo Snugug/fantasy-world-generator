@@ -67,6 +67,8 @@ pub struct WorldHandle {
     glyph_atlas: Option<Rc<GlyphAtlas>>,
     /// Indexes of the edits last given to this world that did not apply.
     orphaned: Vec<u32>,
+    /// Whether the last `rename_on_renderer` had to attach the world afresh.
+    reattached: bool,
 }
 
 #[wasm_bindgen]
@@ -79,6 +81,7 @@ impl WorldHandle {
             warmup: None,
             glyph_atlas: None,
             orphaned: Vec::new(),
+            reattached: false,
         })
     }
 
@@ -92,7 +95,7 @@ impl WorldHandle {
         };
         let mut world = pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?;
         let orphaned = world.set_finish_edits(&edits).orphaned;
-        Ok(WorldHandle { world: Arc::new(world), slice_cache: None, warmup: None, glyph_atlas: None, orphaned })
+        Ok(WorldHandle { world: Arc::new(world), slice_cache: None, warmup: None, glyph_atlas: None, orphaned, reattached: false })
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool startup with mesh creation.
@@ -103,6 +106,7 @@ impl WorldHandle {
             warmup: None,
             glyph_atlas: None,
             orphaned: Vec::new(),
+            reattached: false,
         })
     }
 

@@ -95,6 +95,7 @@ export {
 export {
   finishEditsOf,
   orphanedEditsOf,
+  renameWorldOnRenderer,
   setFinishEdits,
   validateEditsWasm,
 } from './world-edits.js';

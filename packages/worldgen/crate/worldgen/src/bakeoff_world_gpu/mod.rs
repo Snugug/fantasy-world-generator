@@ -117,6 +117,12 @@ impl WorldGpuCache {
         Self { terrain, scene, labels, overlays: WorldOverlaySlots::new(), cities, rural_sites }
     }
 
+    /// Rebuilds this cache's world labels for `world`, whose names changed; terrain, geometry,
+    /// overlays and compiled cities are kept.
+    pub fn relabel(&mut self, world: &LoadedWorld, slice_cache: &SliceTileCache, atlas: &GlyphMetricsTable) {
+        self.labels = WorldGpuLabels::build(world, slice_cache, atlas);
+    }
+
     /// Lock-free O(1) lookup / single-flight lazy compilation of a world polygon overlay:
     /// `Biomes`, `Provinces`, `Municipalities`, `Religions`, `Languages`, `Cultures`, `LandUse`,
     /// or `SeismicZones`. Returns `None` for non-overlay layers.

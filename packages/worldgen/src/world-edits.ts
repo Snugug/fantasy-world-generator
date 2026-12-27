@@ -4,7 +4,7 @@
  * `meta.finishEdits`.
  */
 import type { WorldEdit, WorldState } from '@fantasy-maps/core';
-import { getWasm } from './init-wasm.js';
+import { getWasm, type WasmRendererEngine } from './init-wasm.js';
 import { decodeJsb, encodeJsb } from './jsb.js';
 import { handleOf, handles, worldJsbBytes } from './tile-accel.js';
 
@@ -60,4 +60,20 @@ export function validateEditsWasm(edits: readonly WorldEdit[]): string | null {
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/**
+ * `setFinishEdits` for a world attached to `engine`: where only labels change, they alone are
+ * rebuilt and the map stays as drawn; names with characters the world's glyph atlas lacks attach
+ * the world afresh (`reattached`), after which the caller restores the engine's camera and style.
+ */
+export function renameWorldOnRenderer(
+  state: WorldState,
+  engine: WasmRendererEngine,
+  edits: readonly WorldEdit[],
+): { orphaned: number[]; reattached: boolean } {
+  const handle = handleOf(state);
+  const patch = handle.rename_on_renderer(engine, encodeJsb(edits));
+  if (patch.length === 0) return { orphaned: Array.from(handle.orphaned_edits()), reattached: false };
+  return { orphaned: applyNamesPatch(state, patch), reattached: handle.reattached_by_rename() };
 }
