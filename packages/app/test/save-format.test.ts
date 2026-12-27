@@ -54,6 +54,7 @@ describe('save format', () => {
   it('a v7 save with edits loads as its final settings, with the version notice', () => {
     const r = parseSave(
       edit((o) => {
+        o.formatVersion = 1;
         o.generator.recipeVersion = 7;
         o.recipe.edits = [
           { type: 'rescale', mapWidthKm: 6000 },

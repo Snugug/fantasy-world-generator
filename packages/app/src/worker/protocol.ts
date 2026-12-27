@@ -44,7 +44,7 @@ export type GenerateParams = Partial<WorldGenerationParams>;
 
 interface KeptUnder {
   /**
-   * The recipe of the world this request builds (`recipeCacheKey`): the worker opens the world kept
+   * The recipe of the world this request builds (`generationKey`): the worker opens the world kept
    * under it if there is one, and keeps the world it builds under it. Unset: the world is not kept.
    */
   cacheKey?: string;

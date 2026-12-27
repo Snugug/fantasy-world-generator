@@ -3,9 +3,9 @@
 //! fingerprint of the land it was made for, and survives the Width and Climate re-runs.
 //!
 //! 2,000-cell worlds: one unpainted and one painted are generated once and shared; the guard
-//! tests generate five more; the re-run tests re-run settlements and climate once each.
+//! tests generate five more and the mixed-list test two; the re-run tests re-run settlements and climate once each.
 
-use fmg_worldgen::core::{Biome, WorldEdit, WorldState, BIOMES, PIN_BIOME};
+use fmg_worldgen::core::{Biome, RenameEntity, WorldEdit, WorldState, BIOMES, PIN_BIOME};
 use fmg_worldgen::gen::edits::land_fingerprint;
 use fmg_worldgen::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use fmg_worldgen::jsb;
@@ -148,4 +148,26 @@ fn paint_with_a_water_or_unknown_biome_is_orphaned() {
         let (_, orphaned) = generate(&[record]);
         assert_eq!(orphaned, vec![0], "biome {b}");
     }
+}
+
+#[test]
+fn a_list_of_paint_and_renames_reports_each_record_by_its_place_in_the_list() {
+    let rename = |id: u32, was: &str, name: &str| WorldEdit::Rename { entity: RenameEntity::Polity, id, was: was.to_owned(), name: name.to_owned() };
+    // The first country renamed (guarded by its name in `world`), and a rename of no country.
+    let renames = |world: &WorldState| {
+        let first = &world.polities[0];
+        [rename(first.id, &first.name, "Aldmoor"), rename(first.id + 1, "No Such Realm", "Nowhere")]
+    };
+
+    let [first, none] = renames(painted());
+    let (world, orphaned) = generate(&[paint(), first, none]);
+    assert_eq!(orphaned, vec![2], "the paint and the first rename apply");
+    assert_paint_held(&world);
+    assert_eq!(world.polities[0].name, "Aldmoor");
+
+    let other_land = WorldEdit::PaintBiome { land: "0123456789abcdef".to_owned(), cells: painted_cells(), biomes: painted_biomes() };
+    let [first, none] = renames(base());
+    let (world, orphaned) = generate(&[other_land, first, none]);
+    assert_eq!(orphaned, vec![0, 2], "paint for other land is dropped; the rename of the unpainted world applies");
+    assert_eq!(world.polities[0].name, "Aldmoor");
 }

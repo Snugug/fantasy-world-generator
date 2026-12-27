@@ -24,20 +24,25 @@ export function renamedFrom(summary: RenameStore['summary'], polityId: number): 
  * Names country `polityId` `rawName` (trimmed): the rename joins the recipe, and the world on
  * screen is shown with it. The country's generated name, or no name, removes its rename.
  * A name that cannot be stored, one that changes nothing, or a rename while a world is being made
- * does nothing. The generated name is read from the world on screen, so a rename the world could
- * not take (its country was generated under another name) is replaced, not kept.
+ * does nothing: a rename the recipe holds that this world could not take (its country was
+ * generated under another name) is then kept, for the world it was made on. The generated name
+ * is read from the world on screen, so a new name replaces such a rename.
  */
 export function renameCountry(self: RenameStore, polityId: number, rawName: string): void {
   const recipe = worldRecipeSlice.value;
   const shown = self.summary?.polities.find((p) => p.id === polityId);
   if (self.isGenerating || !recipe || !shown || !self.builtSettings) return;
-  const was = renamedFrom(self.summary, polityId) ?? shown.name;
+  const generated = renamedFrom(self.summary, polityId);
+  const was = generated ?? shown.name;
   let edits: WorldEdit[];
   if (rawName.trim() === '') {
+    // Nothing to give back to a country that shows its generated name.
+    if (generated === null) return;
     edits = withoutRename(recipe.edits, polityId);
   } else {
     const name = cleanName(rawName);
-    if (name === null) return;
+    // The name it already shows changes nothing: the field was opened and left.
+    if (name === null || name === shown.name) return;
     edits = withRename(recipe.edits, { id: polityId, was, name });
   }
   if (canonicalJson(edits) === canonicalJson(recipe.edits)) return;

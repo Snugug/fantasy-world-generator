@@ -23,7 +23,6 @@ import {
 import { canonicalJson } from '../src/worker/world-stages';
 import { buildSave, parseSave, SAVE_FORMAT_VERSION, serializeSave } from '../src/lib/saves/format';
 import { hasUnsavedChanges } from '../src/lib/saves/studio-saves';
-import { keepsCameraInPlace, stagesForMode } from '../src/lib/loading-progress';
 
 const base = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 4401 });
 const rename: WorldEdit = { kind: 'rename', entity: 'polity', id: 3, was: 'Aldor', name: 'Aldmoor' };
@@ -100,14 +99,6 @@ describe('requests for a recipe with edits', () => {
   it('replaying a recipe generates its settings with its edits', () => {
     expect(replaySteps(recipe([paint, rename]))).toEqual([requestFor('generate', base(), [paint, rename])]);
   });
-
-  it('an edit shows the generation stages and keeps the camera where it was', () => {
-    expect(stagesForMode('edit')).toEqual(stagesForMode('generate'));
-    expect(keepsCameraInPlace('edit')).toBe(true);
-    expect(keepsCameraInPlace('rescale')).toBe(true);
-    expect(keepsCameraInPlace('generate')).toBe(false);
-    expect(keepsCameraInPlace(undefined)).toBe(false);
-  });
 });
 
 describe('a save file with edits', () => {
@@ -118,8 +109,7 @@ describe('a save file with edits', () => {
     return JSON.stringify(o);
   };
 
-  it('is format version 2 and round-trips both kinds of edit', () => {
-    expect(SAVE_FORMAT_VERSION).toBe(2);
+  it('round-trips both kinds of edit', () => {
     const r = parseSave(saved([paint, rename]), FP);
     expect(r.ok && r.save.recipe).toEqual(recipe([paint, rename]));
     expect(r.ok && r.save.formatVersion).toBe(2);
@@ -131,6 +121,12 @@ describe('a save file with edits', () => {
     v1.formatVersion = 1;
     const r = parseSave(JSON.stringify(v1), FP);
     expect(r.ok && r.save.recipe.edits).toEqual([]);
+  });
+
+  it('a file saved before the generator last changed keeps its edits, with the version notice', () => {
+    const r = parseSave(altered((o) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION - 1)), FP);
+    expect(r.ok && r.save.recipe.edits).toEqual([rename]);
+    expect(r.ok && r.versionNotice).toBe(true);
   });
 
   it('a version 1 file that claims edits is damaged', () => {

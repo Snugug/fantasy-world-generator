@@ -21,18 +21,32 @@ export interface EditHost {
   glyphAtlas(state: WorldState): GlyphAtlasMetrics;
   post(reply: WorkerResponse): void;
   redraw(): void;
+  /** Runs `run` after the wait between tries. */
+  later(run: () => void): void;
 }
+
+/** How many times a rename is tried before the world is built instead. */
+export const EDIT_TRIES = 20;
+/** The wait between tries: the town scenes being prepared, which hold the world, take a frame or a few. */
+const EDIT_RETRY_MS = 50;
 
 /**
  * An `editInPlace` request: when the world shown is the one generated under the request's key,
  * its names are changed where it is (the same world object, so everything that holds it still
- * holds the world shown) and `edited` is posted. Otherwise posts `editRefused` and returns false.
+ * holds the world shown) and `edited` is posted. A world that cannot be changed just now (it is
+ * in use by scene preparation) is tried again, `tries` times in all, while it stays the world
+ * shown. Otherwise posts `editRefused`. Returns whether the names were changed in this call.
  */
-export function editShownWorld(msg: Extract<WorkerRequest, { type: 'editInPlace' }>, h: EditHost): boolean {
+export function editShownWorld(msg: Extract<WorkerRequest, { type: 'editInPlace' }>, h: EditHost, tries = EDIT_TRIES): boolean {
   const state = h.state;
   const { finish } = splitEdits(msg.edits);
-  if (!state || h.shownKey !== msg.cacheKey || !h.rename(state, finish)) {
+  if (!state || h.shownKey !== msg.cacheKey) {
     h.post({ type: 'editRefused', requestId: msg.requestId });
+    return false;
+  }
+  if (!h.rename(state, finish)) {
+    if (tries > 1) h.later(() => void editShownWorld(msg, h, tries - 1));
+    else h.post({ type: 'editRefused', requestId: msg.requestId });
     return false;
   }
   h.redraw();
@@ -72,8 +86,12 @@ function renameShown(state: WorldState, finish: readonly WorldEdit[]): boolean {
 /** The worker's own `EditHost`. */
 export function workerEditHost(): EditHost {
   return {
-    shownKey: shownKey.now,
-    state: currentState.now,
+    get shownKey() {
+      return shownKey.now;
+    },
+    get state() {
+      return currentState.now;
+    },
     rename: renameShown,
     glyphAtlas: worldGlyphAtlas,
     post: (reply) => self.postMessage(reply),
@@ -81,5 +99,6 @@ export function workerEditHost(): EditHost {
       editRevision.now++;
       scheduleRenderFrame();
     },
+    later: (run) => void setTimeout(run, EDIT_RETRY_MS),
   };
 }

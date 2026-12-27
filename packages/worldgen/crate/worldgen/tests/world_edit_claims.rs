@@ -2,11 +2,13 @@
 //! docs/superpowers/specs/2026-12-26-editing-base-design.md): a rename is applied after generation,
 //! is guarded by the generated name, sets no pin, and never reaches a generation re-run.
 //!
-//! One 2,000-cell world is generated once and shared; the Width test re-runs settlements twice.
+//! One 2,000-cell world is generated once and shared; the Width and Climate tests each re-run
+//! their stages twice. The validator's rules are held to the shared fixture table through WASM
+//! (`app/test/world-edits-parity.test.ts`); only the two size limits are checked here.
 
-use fmg_worldgen::core::{validate_edits, EditReport, RenameEntity, WorldEdit, WorldState};
+use fmg_worldgen::core::{validate_edits, EditReport, RenameEntity, WorldEdit, WorldState, MAX_PAINTED_CELLS};
 use fmg_worldgen::gen::edits::{finish_edits_settled, set_finish_edits};
-use fmg_worldgen::gen::world::recompute_world_climate::rescale_world_state;
+use fmg_worldgen::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use fmg_worldgen::jsb;
 use fmg_worldgen::pipeline::{generate_world, generate_world_with_edits, GenerateWorldParams};
 use std::sync::OnceLock;
@@ -113,30 +115,6 @@ fn paint(cells: &[u32], biomes: &[u8]) -> WorldEdit {
 }
 
 #[test]
-fn validate_accepts_a_canonical_list() {
-    let edits = [paint(&[1, 4, 9], &[2, 2, 3]), rename(1, "A", "B"), rename(7, "C", "D")];
-    assert_eq!(validate_edits(&edits), Ok(()));
-}
-
-#[test]
-fn validate_rejects_lists_out_of_order_or_with_repeats() {
-    assert!(validate_edits(&[rename(7, "C", "D"), rename(1, "A", "B")]).is_err(), "renames out of id order");
-    assert!(validate_edits(&[rename(1, "A", "B"), rename(1, "A", "C")]).is_err(), "two renames of one country");
-    assert!(validate_edits(&[rename(1, "A", "B"), paint(&[1], &[2])]).is_err(), "paint after a rename");
-    assert!(validate_edits(&[paint(&[1], &[2]), paint(&[2], &[2])]).is_err(), "two paint records");
-}
-
-#[test]
-fn validate_rejects_bad_names() {
-    assert!(validate_edits(&[rename(1, "A", "")]).is_err(), "empty");
-    assert!(validate_edits(&[rename(1, "A", " B")]).is_err(), "untrimmed");
-    assert!(validate_edits(&[rename(1, "A", &"x".repeat(65))]).is_err(), "65 characters");
-    assert_eq!(validate_edits(&[rename(1, "A", &"x".repeat(64))]), Ok(()), "64 characters");
-    assert!(validate_edits(&[rename(1, "A", "B\u{7}C")]).is_err(), "control character");
-    assert!(validate_edits(&[rename(1, "A", "A")]).is_err(), "same as the generated name");
-}
-
-#[test]
 fn validate_rejects_too_many_renames() {
     let many: Vec<WorldEdit> = (0..4097).map(|i| rename(i, "A", "B")).collect();
     assert!(validate_edits(&many).is_err());
@@ -144,11 +122,21 @@ fn validate_rejects_too_many_renames() {
 }
 
 #[test]
-fn validate_rejects_bad_paint_cells() {
-    assert!(validate_edits(&[paint(&[4, 1], &[2, 2])]).is_err(), "cells out of order");
-    assert!(validate_edits(&[paint(&[1, 1], &[2, 2])]).is_err(), "a cell twice");
-    assert!(validate_edits(&[paint(&[1, 2], &[2])]).is_err(), "lengths differ");
-    assert!(validate_edits(&[paint(&[], &[])]).is_err(), "empty record");
+fn validate_rejects_too_many_painted_cells() {
+    let cells: Vec<u32> = (0..=MAX_PAINTED_CELLS as u32).collect();
+    let biomes = vec![2u8; cells.len()];
+    assert!(validate_edits(&[paint(&cells, &biomes)]).is_err());
+    assert_eq!(validate_edits(&[paint(&cells[1..], &biomes[1..])]), Ok(()));
+}
+
+#[test]
+fn climate_rerun_starts_from_generated_names() {
+    let mut renamed = base().clone();
+    set_finish_edits(&mut renamed, &[rename_nth(0, "Free City of Aldmoor")]);
+    recompute_world_climate(&mut renamed, None, Some(4.0));
+    let mut plain = base().clone();
+    recompute_world_climate(&mut plain, None, Some(4.0));
+    assert!(bytes(&renamed) == bytes(&plain), "a renamed world leaves the Climate re-run as the unedited one does");
 }
 
 #[test]

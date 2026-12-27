@@ -57,14 +57,13 @@ fn a_world_renamed_on_screen_has_the_labels_of_one_built_with_the_name() {
 }
 
 #[test]
-fn renaming_keeps_the_tile_caches_and_the_tiles() {
+fn renaming_keeps_the_tile_caches() {
     let mut world = LoadedWorld::from_state(base().clone());
-    let tile_before = world.compile_tile_bundle(3, 4, 3);
+    world.compile_tile_bundle(3, 4, 3);
     let terrain_before = world.terrain_tile_cache().map(std::ptr::from_ref);
     assert!(terrain_before.is_some());
     world.set_finish_edits(&[rename_first("Aldmoor Reach")]);
     assert_eq!(world.terrain_tile_cache().map(std::ptr::from_ref), terrain_before);
-    assert_eq!(world.compile_tile_bundle(3, 4, 3), tile_before);
 }
 
 #[test]

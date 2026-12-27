@@ -7,8 +7,8 @@
  * and countries (`settlementCount: 'auto'`), which is what makes these claims worth checking.
  */
 import { describe, expect, it } from 'vitest';
-import { getDefaultMapWidthKmForTemplate, withRename, type WorldEdit, type WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState, setFinishEdits } from '@fantasy-maps/worldgen';
+import { BIOMES, getDefaultMapWidthKmForTemplate, withRename, type WorldEdit, type WorldState } from '@fantasy-maps/core';
+import { generateWorld, landFingerprintOf, recomputeWorldClimate, rescaleWorldState, setFinishEdits } from '@fantasy-maps/worldgen';
 import { buildWorldForSettings, WorldStages, type GenerateParams, type StageFns } from '../src/worker/world-stages.js';
 import { orphanedFinishEdits, showNames } from '../src/worker/world-names.js';
 import { hashWorldState } from '../../worldgen/test/helpers/hash-world.js';
@@ -132,6 +132,22 @@ describe('what a rename costs', () => {
     stages.build(SEED, at(BASE_KM), [paint(2)]);
     stages.build(SEED, at(BASE_KM), [paint(3)]);
     expect(generated).toBe(2);
+  });
+});
+
+describe('a painted world on the fixed route', () => {
+  it('holds its paint at another width and climate', () => {
+    const plain = buildBase();
+    const isDry = (c: number): boolean => plain.cells.elevationMeters[c]! >= 0 && plain.cells.waterbodyId[c] === -1;
+    const cells = Array.from({ length: plain.mesh.cellCount }, (_, c) => c).filter(isDry).slice(0, 4);
+    const desert = BIOMES.indexOf('desert');
+    const tundra = BIOMES.indexOf('tundra');
+    const biomes = cells.map((c) => (plain.cells.biomeId[c] === desert ? tundra : desert));
+    const paint: WorldEdit = { kind: 'paintBiome', land: landFingerprintOf(plain), cells, biomes };
+
+    const world = buildWorldForSettings(SEED, { ...at(WIDE_KM), climateBand: 'subarctic' }, [paint]);
+    expect(cells.map((c) => world.cells.biomeId[c])).toEqual(biomes);
+    expect(orphanedFinishEdits(world, [paint])).toEqual([]);
   });
 });
 

@@ -32,11 +32,20 @@ test('a renamed country keeps its name after a reload', async ({ page }) => {
   const renamed = page.locator(`button[data-map-feature-id="${realmId}"]`);
   await expect(renamed).toHaveText('Aldmoor Reach');
 
+  // A name with letters the map has not drawn yet: its labels are made again, still no rebuild.
+  await page.getByTestId('inspector-rename').click();
+  await input.fill('Ærømark Ŧing');
+  await input.press('Enter');
+  await expect(title).toHaveText('Ærømark Ŧing');
+  await expect(page.getByTestId('feature-inspector')).toBeVisible();
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0);
+  await expect(page.getByTestId('map-canvas')).toHaveAttribute('data-pending-tiles', '0');
+
   await page.reload();
   await waitForWorld(page, WORLD_TIMEOUT);
-  await expect(renamed).toHaveText('Aldmoor Reach');
+  await expect(renamed).toHaveText('Ærømark Ŧing');
   await renamed.focus();
-  await expect(title).toHaveText('Aldmoor Reach');
+  await expect(title).toHaveText('Ærømark Ŧing');
   await expect(page.getByTestId('inspector-rename')).toHaveAttribute('title', `Renamed from ${generated}`);
 });
 

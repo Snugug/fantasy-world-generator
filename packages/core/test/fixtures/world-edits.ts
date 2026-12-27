@@ -29,5 +29,12 @@ export const EDIT_FIXTURES: readonly { name: string; edits: unknown[]; valid: bo
   { name: 'a negative cell', edits: [paint([-1], [2])], valid: false },
   { name: 'a biome past a byte', edits: [paint([1], [256])], valid: false },
   { name: 'an unknown kind', edits: [{ kind: 'moveSettlement', id: 1, was: 2, cell: 3 }], valid: false },
+  { name: 'a name edged by a byte-order mark', edits: [rename(1, 'A', '\uFEFFB')], valid: false },
+  { name: 'a rename with a field of another kind', edits: [{ ...rename(1, 'A', 'B'), cells: 'x' }], valid: false },
+  { name: 'paint with a field of another kind', edits: [{ ...paint([1], [2]), id: 3 }], valid: false },
+  { name: 'a generated name too long to be one', edits: [rename(1, 'x'.repeat(257), 'B')], valid: false },
+  { name: 'a 256-character generated name', edits: [rename(1, 'x'.repeat(256), 'B')], valid: true },
+  { name: 'land that is not a fingerprint', edits: [{ ...paint([1], [2]), land: 'not-a-fingerprint' }], valid: false },
+  { name: 'land in capitals', edits: [{ ...paint([1], [2]), land: 'ABCDEF0123456789' }], valid: false },
   { name: 'an unknown entity', edits: [{ kind: 'rename', entity: 'culture', id: 1, was: 'A', name: 'B' }], valid: false },
 ];

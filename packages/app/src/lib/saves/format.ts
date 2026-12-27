@@ -171,15 +171,18 @@ function parseSaveRecipe(
   if (!base) return fail('This world file is damaged: its world settings are invalid.');
   // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
   const recorded = { base, edits: rawRecipe.edits };
-  const legacy = generator.recipeVersion < WORLD_RECIPE_VERSION;
-  const handEdits = !legacy && formatVersion >= 2;
+  // A version 2 file's edits are hand edits whatever generator wrote it; they are guarded by the
+  // names and land they were made for, so a file from an older generator keeps them.
+  const handEdits = formatVersion >= 2;
+  const legacy = !handEdits && generator.recipeVersion < WORLD_RECIPE_VERSION;
   const valid = handEdits ? isWorldEdits(rawRecipe.edits) : legacy ? isV7WorldRecipe(recorded) : rawRecipe.edits.length === 0;
   if (!valid) {
     return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
   }
   if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
   const edits = handEdits && isWorldEdits(rawRecipe.edits) ? rawRecipe.edits : [];
-  return { ok: true, base, edits, versionNotice: legacy && rawRecipe.edits.length > 0 };
+  const older = generator.recipeVersion < WORLD_RECIPE_VERSION;
+  return { ok: true, base, edits, versionNotice: older && rawRecipe.edits.length > 0 };
 }
 
 /** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */

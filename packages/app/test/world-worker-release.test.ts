@@ -1,5 +1,5 @@
 import type { WorldState } from '@fantasy-maps/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockReleaseWorld = vi.fn();
 const mockAttachWorldToRenderer = vi.fn();
@@ -43,6 +43,9 @@ vi.mock('../src/worker/world-cache.js', () => ({
 }));
 
 const makeState = (id: number) => ({ meta: { seed: id } }) as unknown as WorldState;
+
+// Test files share a worker: the worker modules another file loaded would not have these mocks.
+beforeEach(() => vi.resetModules());
 
 afterEach(() => {
   vi.clearAllMocks();

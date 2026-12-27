@@ -13,6 +13,17 @@ export type PaintBiomeEdit = Extract<WorldEdit, { kind: 'paintBiome' }>;
 export const MAX_RENAME_EDITS = 4096;
 /** The longest name a rename may give, in characters. */
 export const MAX_NAME_LENGTH = 64;
+/** The longest generated name (`was`) a rename may record, in characters. */
+export const MAX_GENERATED_NAME_LENGTH = 256;
+/** The most cells one paint record may paint. */
+export const MAX_PAINTED_CELLS = 4_194_304;
+
+const LAND = /^[0-9a-f]{16}$/;
+const RENAME_KEYS = ['kind', 'entity', 'id', 'was', 'name'];
+const PAINT_KEYS = ['kind', 'land', 'cells', 'biomes'];
+/** Whether `v` holds exactly the fields `keys`: a record carries nothing of another kind. */
+const hasOnly = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(v).length === keys.length && keys.every((k) => k in v);
 
 const CONTROL = /\p{Cc}/u;
 const isUint = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
@@ -26,9 +37,11 @@ export function cleanName(raw: string): string | null {
 
 function isRename(v: Record<string, unknown>): boolean {
   return (
+    hasOnly(v, RENAME_KEYS) &&
     v.entity === 'polity' &&
     isUint(v.id, 0xffffffff) &&
     typeof v.was === 'string' &&
+    [...v.was].length <= MAX_GENERATED_NAME_LENGTH &&
     typeof v.name === 'string' &&
     cleanName(v.name) === v.name &&
     v.name !== v.was
@@ -37,8 +50,9 @@ function isRename(v: Record<string, unknown>): boolean {
 
 function isPaint(v: Record<string, unknown>): boolean {
   const { cells, biomes } = v;
-  if (typeof v.land !== 'string' || !Array.isArray(cells) || !Array.isArray(biomes)) return false;
-  if (cells.length === 0 || cells.length !== biomes.length) return false;
+  if (!hasOnly(v, PAINT_KEYS) || typeof v.land !== 'string' || !LAND.test(v.land)) return false;
+  if (!Array.isArray(cells) || !Array.isArray(biomes)) return false;
+  if (cells.length === 0 || cells.length > MAX_PAINTED_CELLS || cells.length !== biomes.length) return false;
   if (!biomes.every((b) => isUint(b, 0xff))) return false;
   return cells.every((c, i) => isUint(c, 0xffffffff) && (i === 0 || (cells[i - 1] as number) < c));
 }

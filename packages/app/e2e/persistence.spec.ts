@@ -531,7 +531,7 @@ test('download then upload makes an identical save', async ({ page }) => {
     page.getByTestId(`save-row-${id}`).getByTestId('download-save').click(),
   );
   expect(first.name).toBe('round-trip.fantasymap.json');
-  expect(JSON.parse(first.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
+  expect(JSON.parse(first.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 2 });
 
   await buildWith(page, () =>
     page.getByTestId('upload-save').setInputFiles({
@@ -778,6 +778,6 @@ for (const [label, init] of [
     // Even without OPFS, the user can still download or upload a world file directly in memory.
     await expect(page.getByTestId('upload-save')).toBeEnabled();
     const file = await downloaded(page, () => page.getByTestId('download-current').click());
-    expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
+    expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 2 });
   });
 }

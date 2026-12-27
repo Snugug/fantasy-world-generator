@@ -24,7 +24,8 @@ pub(crate) enum Renamed {
 impl BakeoffWebGl2GpuEngine {
     /// Moves `world` to the finish edits `edits` (see `LoadedWorld::set_finish_edits`). The
     /// engine gives up its references to the world for the change, so the caller's `world` and
-    /// `slice` must be the only others; an error leaves everything as it was.
+    /// `slice` must be the only others. An error (the world is in use elsewhere) leaves the world,
+    /// and whatever the engine has attached, as they were.
     pub(crate) fn rename_attached(
         &mut self,
         world: &mut Arc<LoadedWorld>,
@@ -32,7 +33,8 @@ impl BakeoffWebGl2GpuEngine {
         edits: &[WorldEdit],
     ) -> Result<Renamed, JsError> {
         let attached_here = self.attached.as_ref().is_some_and(|att| Arc::ptr_eq(&att.world, world));
-        let Some(att) = self.attached.take().filter(|_| attached_here) else {
+        let Some(att) = self.attached.take_if(|_| attached_here) else {
+            // Not this engine's world (it may hold another, which stays attached).
             let exclusive = Arc::get_mut(world).ok_or_else(|| JsError::new("world is shared; it cannot be renamed"))?;
             return Ok(Renamed::Detached(exclusive.set_finish_edits(edits)));
         };

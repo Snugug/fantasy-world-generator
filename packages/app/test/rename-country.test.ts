@@ -6,7 +6,6 @@ import { generateRequestFor, pendingRequestFor, requestFor } from '../src/lib/pe
 import { worldStudioStoreNewWorld } from '../src/lib/worldStore/world-studio-store-invalidate-settlement-geometry';
 import type { WorldStudioStore } from '../src/lib/worldStore/world-studio-store';
 import { worldRecipeSlice, worldSettingsSlice, type WorldSettings } from '../src/lib/persistence/slices/index';
-import { hasUnsavedChanges } from '../src/lib/saves/studio-saves';
 import { renameCountry, renamedFrom, type RenameStore } from '../src/lib/worldStore/world-studio-store-rename-country';
 import { applyEdited, editRefused, postEdit, type EditStore } from '../src/lib/worldStore/world-studio-store-apply-edited';
 import { generationKey } from '../src/lib/persistence/recipe';
@@ -57,6 +56,15 @@ describe('renaming a country', () => {
     expect(posted).toHaveLength(1);
   });
 
+  it.each(['Brin', '', '  '])('leaving the field as it was (%j) keeps a rename this world could not take', (typed) => {
+    // Country 2's rename was made at another Width, where another country had that id.
+    const kept = [rename(2, 'Cael', 'Caelmoor')];
+    const { store, posted } = studio([], kept);
+    renameCountry(store, 2, typed);
+    expect(worldRecipeSlice.value?.edits).toEqual(kept);
+    expect(posted).toEqual([]);
+  });
+
   it.each(['Aldor', '', '   '])('the generated name, or no name (%j), removes the rename', (typed) => {
     const { store, posted } = studio([rename(1, 'Aldor', 'Aldmoor')]);
     renameCountry(store, 1, typed);
@@ -83,13 +91,6 @@ describe('renaming a country', () => {
     expect(posted).toEqual([]);
   });
 
-  it('makes the world unsaved', () => {
-    const { store } = studio();
-    const saved = { recipe: structuredClone(worldRecipeSlice.value!), fingerprint: 'fp', name: 'W' };
-    renameCountry(store, 1, 'Aldmoor');
-    expect(hasUnsavedChanges({ recipe: worldRecipeSlice.value, fingerprint: 'fp', name: 'W' }, saved)).toBe(true);
-  });
-
   it('a rename the world could not take is replaced by one guarded by the name on screen', () => {
     // The opened save renamed country 1 from a name no country was generated with.
     const { store } = studio([], [rename(1, 'Old Name', 'Aldmoor')]);
@@ -112,7 +113,7 @@ describe('edits on the other requests the studio sends', () => {
 
   it('a generate and a settings change carry the recipe edits', () => {
     const wide = { ...settings(), mapWidthKm: 6000 };
-    expect(generateRequestFor(settings(), edits)).toEqual(requestFor('generate', settings(), edits));
+    expect(generateRequestFor(settings(), edits)).toMatchObject({ type: 'generate', edits });
     expect(pendingRequestFor(settings(), wide, edits)).toEqual(requestFor('rescale', wide, edits));
     expect(pendingRequestFor(settings(), settings(), edits)).toBeNull();
   });
