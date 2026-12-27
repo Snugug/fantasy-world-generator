@@ -7,6 +7,7 @@ pub mod climate;
 mod climate_grid;
 pub mod cultures;
 pub mod economy_trade;
+pub mod edits;
 pub mod hydrology;
 pub mod land_network;
 pub mod land_routes;

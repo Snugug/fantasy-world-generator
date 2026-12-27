@@ -70,7 +70,7 @@ pub struct SliceTileCache {
     pub city_labels: Vec<LabelAnchor>,
     pub grids: SliceSpatialGrids,
     capital_coord: (f64, f64),
-    extra_chars: String,
+    pub(super) extra_chars: String,
     settlement_geom: Vec<RayonOnceCell<Option<Arc<RealizedSettlementGeometry>>>>,
 }
 
@@ -136,7 +136,7 @@ fn pick_capital_settlement(settlements: &[IndexedSettlement]) -> Option<&Indexed
         .or_else(|| best_by(|_| true))
 }
 
-fn build_country_labels(state: &WorldState) -> Vec<LabelAnchor> {
+pub(super) fn build_country_labels(state: &WorldState) -> Vec<LabelAnchor> {
     let anchors: FxHashMap<u32, [f64; 2]> = polity_label_anchors(state).into_iter().collect();
     let mut out = Vec::with_capacity(state.polities.len());
     for p in &state.polities {

@@ -4,6 +4,8 @@ import type { PipelineRequestBody } from '../persistence/recipe.js';
 import { perfStageTimingsSlice } from '../persistence/slices/index.js';
 import { DEFAULT_TRAVEL_SPEEDS_KMH, type TravelMode } from '../studioHelpers.js';
 import { WorldStudioStoreActions1 } from './world-studio-store-actions1.js';
+import { postEdit } from './world-studio-store-apply-edited.js';
+import { renameCountry } from './world-studio-store-rename-country.js';
 import {
   worldStudioStoreSelectBuiltInStyle,
   worldStudioStoreToggleLayer,
@@ -35,7 +37,7 @@ import {
   worldStudioStoreStartFirstTiles,
 } from './world-studio-store-save-world.js';
 import type { WorldStudioStore } from './world-studio-store.js';
-import type { GeoBounds } from '@fantasy-maps/core';
+import type { GeoBounds, WorldEdit } from '@fantasy-maps/core';
 
 /** Methods of `WorldStudioStore` (2 of 3); each hands its work to a function of its own. */
 export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
@@ -64,6 +66,16 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
   /** Starts a pipeline request: resets hit state, starts progress, posts with a fresh requestId. */
   postPipeline(this: WorldStudioStore, req: PipelineRequestBody, record = true): void {
     return worldStudioStorePostPipeline(this, req, record);
+  }
+
+  /** Names country `polityId` `rawName`; its generated name, or no name, undoes the rename. */
+  renameCountry(this: WorldStudioStore, polityId: number, rawName: string): void {
+    return renameCountry(this, polityId, rawName);
+  }
+
+  /** Shows the recipe's world with the hand edits `edits`, without rebuilding the map where it can. */
+  postEdit(this: WorldStudioStore, edits: readonly WorldEdit[]): void {
+    return postEdit(this, edits);
   }
 
   /** Re-runs the failed run (after an error). */

@@ -1,7 +1,9 @@
 import {
   computeWorldBounds,
   getDefaultMapWidthKmForTemplate,
+  splitEdits,
   type ClimateBandId,
+  type WorldEdit,
   type WorldGenerationParams,
   type WorldState,
 } from '@fantasy-maps/core';
@@ -11,6 +13,7 @@ import {
   rescaleWorldState,
 } from '@fantasy-maps/worldgen';
 import type { GenerateParams } from './protocol.js';
+import { showNames } from './world-names.js';
 
 export type { GenerateParams };
 
@@ -21,9 +24,9 @@ export type StageGenerateParams = Partial<WorldGenerationParams>;
 
 /** What each stage of the route does; the worker passes progress-wrapped fns, tests may count calls. */
 export interface StageFns {
-  /** The base world. */
-  generate(seed: number, params: StageGenerateParams): WorldState;
-  generateAsync?(seed: number, params: StageGenerateParams): Promise<WorldState>;
+  /** The base world, born with the recipe's `edits` (so it has its names before anything reads it). */
+  generate(seed: number, params: StageGenerateParams, edits?: readonly WorldEdit[]): WorldState;
+  generateAsync?(seed: number, params: StageGenerateParams, edits?: readonly WorldEdit[]): Promise<WorldState>;
   rescale(state: WorldState, mapWidthKm: number): void;
   climate(state: WorldState, o: { climateBand: ClimateBandId; temperatureOffsetC: number }): void;
   clone(state: WorldState): WorldState;
@@ -96,6 +99,11 @@ interface Kept {
  * identical settings give the identical world, whatever order they were changed in. The latest
  * world of each stage is kept, keyed by the settings it depends on, and a build resumes from the
  * deepest kept stage that still holds.
+ *
+ * The recipe's hand edits ride along. The ones generation reads (paint) are part of the base's
+ * key. Renames are in no key: a kept stage may carry any names, the Width and Climate stages start
+ * from the generated names, and the caller brings the world handed out to the recipe's names
+ * (`showNames`).
  */
 export class WorldStages {
   private readonly kept = new Map<StageName, Kept>();
@@ -103,8 +111,8 @@ export class WorldStages {
   constructor(private readonly fns: StageFns) {}
 
   /** The world for `params`; never returns a kept stage object itself. */
-  build(seed: number, params: StageGenerateParams): Built {
-    const { baseParams, baseKey, route } = this.routeOf(seed, params);
+  build(seed: number, params: StageGenerateParams, edits?: readonly WorldEdit[]): Built {
+    const { baseParams, baseKey, route } = this.routeOf(seed, params, edits);
 
     let resumeAt = route.length;
     while (resumeAt > 0 && this.kept.get(route[resumeAt - 1]!.name)?.key !== route[resumeAt - 1]!.key) {
@@ -123,7 +131,7 @@ export class WorldStages {
       // A new base: the stages kept are of another base, and are dropped before it is made.
       this.kept.clear();
       resumedFrom = null;
-      state = this.fns.generate(seed, baseParams);
+      state = this.fns.generate(seed, baseParams, edits);
       this.keepStage('base', baseKey, state);
     }
 
@@ -135,9 +143,14 @@ export class WorldStages {
   }
 
   /** Async variant allowing `generateAsync` to overlap Rayon thread-pool boot with single-threaded `mesh`. */
-  async buildAsync(seed: number, params: StageGenerateParams, opts: BuildOptions = {}): Promise<Built> {
-    if (!this.fns.generateAsync) return this.build(seed, params);
-    const { baseParams, baseKey, route } = this.routeOf(seed, params);
+  async buildAsync(
+    seed: number,
+    params: StageGenerateParams,
+    opts: BuildOptions = {},
+    edits?: readonly WorldEdit[],
+  ): Promise<Built> {
+    if (!this.fns.generateAsync) return this.build(seed, params, edits);
+    const { baseParams, baseKey, route } = this.routeOf(seed, params, edits);
 
     let resumeAt = route.length;
     while (resumeAt > 0 && this.kept.get(route[resumeAt - 1]!.name)?.key !== route[resumeAt - 1]!.key) {
@@ -155,7 +168,7 @@ export class WorldStages {
     } else {
       this.kept.clear();
       resumedFrom = null;
-      state = await this.fns.generateAsync(seed, baseParams);
+      state = await this.fns.generateAsync(seed, baseParams, edits);
       if (!(opts.deferKeepLast === true && route.length === 0)) {
         this.keepStage('base', baseKey, state);
       }
@@ -172,8 +185,8 @@ export class WorldStages {
    * Keeps `state`, the world of `params` (one kept from before, or one whose keeping was deferred),
    * as the last stage of their route, for builds that resume from it.
    */
-  keep(seed: number, params: StageGenerateParams, state: WorldState): void {
-    const { baseKey, route } = this.routeOf(seed, params);
+  keep(seed: number, params: StageGenerateParams, state: WorldState, edits?: readonly WorldEdit[]): void {
+    const { baseKey, route } = this.routeOf(seed, params, edits);
     const last = route[route.length - 1];
     this.keepStage(last?.name ?? 'base', last?.key ?? baseKey, state);
   }
@@ -198,7 +211,7 @@ export class WorldStages {
   }
 
   /** The base params and key of `params`, and the stages after the base, each keyed by all it depends on. */
-  private routeOf(seed: number, params: StageGenerateParams) {
+  private routeOf(seed: number, params: StageGenerateParams, edits?: readonly WorldEdit[]) {
     const baseWidthKm = getDefaultMapWidthKmForTemplate(params.template);
     const mapWidthKm = params.mapWidthKm ?? baseWidthKm;
     const climateBand = params.climateBand ?? BASE_CLIMATE_BAND;
@@ -206,7 +219,10 @@ export class WorldStages {
     const baseParams = baseParamsOf(params);
 
     // Each stage's key covers everything it depends on, so a key that matches means the stage holds.
-    const baseKey = canonicalJson({ seed, params: baseParams });
+    const { generation } = splitEdits(edits ?? []);
+    const baseKey = canonicalJson(
+      generation.length > 0 ? { seed, params: baseParams, edits: generation } : { seed, params: baseParams },
+    );
     const route: { name: StageName; key: string; run: (state: WorldState) => void }[] = [];
     let key = baseKey;
     if (mapWidthKm !== baseWidthKm) {
@@ -227,14 +243,21 @@ export class WorldStages {
 
 /**
  * Canonical settings-to-world entry point shared by the studio worker, tests, and exports:
- * identical settings always produce the identical world via the fixed base → width → climate route.
+ * identical settings and edits always produce the identical world via the fixed base → width →
+ * climate route, then the recipe's names.
  */
-export function buildWorldForSettings(seed: number, params: StageGenerateParams = {}): WorldState {
+export function buildWorldForSettings(
+  seed: number,
+  params: StageGenerateParams = {},
+  edits?: readonly WorldEdit[],
+): WorldState {
   const stages = new WorldStages({
-    generate: (s, p) => generateWorld({ worldSeed: s, ...p }),
+    generate: (s, p, e) => generateWorld({ worldSeed: s, ...p }, { edits: e }),
     rescale: (state, mapWidthKm) => void rescaleWorldState(state, mapWidthKm),
     climate: (state, o) => void recomputeWorldClimate(state, o),
     clone: (state) => structuredClone(state),
   });
-  return stages.build(seed, params).state;
+  const { state } = stages.build(seed, params, edits);
+  showNames(state, edits);
+  return state;
 }

@@ -28,9 +28,14 @@ export const STAGE_LABELS: Record<LoadStage, string> = {
 
 const TAIL_STAGES: LoadStage[] = ['tile-pipeline', 'first-tiles'];
 
+/** Whether a world made by a `mode` request is the same map as the one before it, so the camera stays put. */
+export function keepsCameraInPlace(mode: WorkerGenerationMode | undefined): boolean {
+  return mode === 'rescale' || mode === 'recomputeClimate' || mode === 'edit';
+}
+
 export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   const head: LoadStage[] =
-    mode === 'generate'
+    mode === 'generate' || mode === 'edit'
       ? [...GENERATION_STAGES]
       : mode === 'recomputeClimate'
         ? ['climate']

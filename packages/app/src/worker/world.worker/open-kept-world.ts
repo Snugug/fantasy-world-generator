@@ -4,8 +4,10 @@ import {
   waitForWasmThreadPool,
   worldGlyphAtlas,
 } from '@fantasy-maps/worldgen';
+import type { WorldEdit } from '@fantasy-maps/core';
 import type { GenerateParams, WorkerGenerationMode, WorkerResponse } from '../protocol.js';
 import { loadCachedWorld } from '../world-cache.js';
+import { showNames } from '../world-names.js';
 import {
   buildingRequestId,
   cacheKeyOf,
@@ -16,6 +18,7 @@ import {
   type PipelineRequest,
   postError,
   postGenerated,
+  shownKey,
   stages,
   timed,
 } from './world-state.js';
@@ -23,13 +26,14 @@ import {
 /**
  * Opens the finished world kept under `recipeKey` (the world of `world`'s settings) as the answer
  * to request `requestId`, if one is kept; otherwise (or with no key) calls `otherwise`, unless a
- * newer world request has come in.
+ * newer world request has come in. The kept world may carry other names than the recipe's
+ * (`world.edits`): it is brought to them before it is shown.
  */
 export function openKeptWorld(
   requestId: number,
   recipeKey: string | undefined,
   mode: WorkerGenerationMode,
-  world: { worldSeed: number; params: GenerateParams },
+  world: { worldSeed: number; params: GenerateParams; edits?: readonly WorldEdit[] },
   otherwise: () => void | Promise<void>,
 ): void {
   const fallBack = (): void => {
@@ -66,12 +70,14 @@ export function openKeptWorld(
           releaseWorld(state);
           return;
         }
+        showNames(state, world.edits);
         const glyphAtlas = timed(requestId, 'tile-pipeline', () => worldGlyphAtlas(state));
         installActiveWorld(state);
-        postGenerated(requestId, mode, state, glyphAtlas);
+        shownKey.now = recipeKey;
+        postGenerated(requestId, mode, state, glyphAtlas, world.edits);
         setTimeout(() => {
           if (requestId === latestWorldRequestId.now) {
-            stages.keep(world.worldSeed, world.params, state);
+            stages.keep(world.worldSeed, world.params, state, world.edits);
           }
         }, 600);
       } catch (err) {
@@ -85,20 +91,24 @@ export function openKeptWorld(
  * single pass before uploading GPU world buffers and revealing the map.
  */
 export async function buildWorld(msg: PipelineRequest): Promise<void> {
-  const { requestId, worldSeed, params, cacheKey, type: mode } = msg;
+  const { requestId, worldSeed, params, cacheKey, type: mode, edits } = msg;
   buildingRequestId.now = requestId;
-  const { state } = await stages.buildAsync(worldSeed, params, { deferKeepLast: true });
+  const { state } = await stages.buildAsync(worldSeed, params, { deferKeepLast: true }, edits);
   if (requestId !== latestWorldRequestId.now) {
     releaseWorld(state);
     return;
   }
+  // A fresh base is born with its names; one resumed from a kept stage, or out of the Width or
+  // Climate stage, is brought to them here.
+  showNames(state, edits);
   const glyphAtlas = timed(requestId, 'tile-pipeline', () => worldGlyphAtlas(state));
   installActiveWorld(state);
-  postGenerated(requestId, mode, state, glyphAtlas);
+  shownKey.now = cacheKey ?? null;
+  postGenerated(requestId, mode, state, glyphAtlas, edits);
   keepWorld(requestId, cacheKey, state);
   setTimeout(() => {
     if (requestId === latestWorldRequestId.now) {
-      stages.keep(worldSeed, params, state);
+      stages.keep(worldSeed, params, state, edits);
     }
   }, 1500);
 }

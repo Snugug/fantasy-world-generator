@@ -6,6 +6,7 @@
 //! lock-free lazy city synthesis, and cooperative cancellation.
 
 pub mod cache;
+mod cache_relabel;
 pub(crate) mod city_codes;
 pub mod city_layers;
 pub(crate) mod city_macro_ctx;

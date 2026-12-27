@@ -2,13 +2,10 @@
 //! naming, and city/rural-site synthesis.
 
 use crate::core::WorldState;
-use crate::gen::biomes::generate_biomes;
-use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
-use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use crate::gen::settlement_ontology::generate_routes_and_economies;
-use crate::gen::topology::generate_topology::generate_topology;
+use crate::core::{EditReport, WorldEdit};
+use crate::gen::edits::{apply_paint, finish_edits_settled, set_finish_edits};
 use crate::gen::world::remap_world_geometry::initial_world_state;
-use crate::pipeline::{generate_world, GenerateWorldParams};
+use crate::pipeline::{generate_world, generate_world_with_edits, GenerateWorldParams, BIOME_STEP, STEPS};
 use crate::jsb;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -67,6 +64,17 @@ impl LoadedWorld {
         Ok(Self::from_state(generate_world(&params, progress)))
     }
 
+    /// `generate_jsb` with `edits` (`pipeline::generate_world_with_edits`), and what they found.
+    pub fn generate_jsb_with_edits(
+        params: &[u8],
+        edits: &[WorldEdit],
+        progress: &mut dyn FnMut(usize, bool),
+    ) -> Result<(Self, EditReport), String> {
+        let params: GenerateWorldParams = decode(params, "generateWorld options")?;
+        let (state, report) = generate_world_with_edits(&params, edits, progress);
+        Ok((Self::from_state(state), report))
+    }
+
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool boot with mesh generation.
     pub fn generate_mesh_jsb(params: &[u8]) -> Result<Self, String> {
         let params: GenerateWorldParams = decode(params, "generateWorld options")?;
@@ -76,26 +84,70 @@ impl LoadedWorld {
     /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by
     /// `generate_mesh_jsb`. The tile caches are built on the pool while the last stage runs.
     pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
-        let stages: [fn(&mut WorldState); 4] = [
-            generate_topology,
-            generate_climate_and_hydrology,
-            generate_biomes,
-            generate_settlements_and_polities,
-        ];
-        for (i, run) in stages.iter().enumerate() {
+        self.finish_generate_painted(&[], progress);
+    }
+
+    /// `finish_generate` with the paint record among `edits` applied before the biome step.
+    fn finish_generate_painted(&mut self, edits: &[WorldEdit], progress: &mut dyn FnMut(usize, bool)) -> EditReport {
+        let (last, earlier) = STEPS.split_last().expect("generation has steps");
+        let mut report = EditReport::default();
+        for (i, run) in earlier.iter().enumerate() {
             progress(i + 1, false);
+            if i == BIOME_STEP {
+                report = apply_paint(&mut self.state, edits);
+            }
             run(&mut self.state);
             progress(i + 1, true);
         }
-        progress(5, false);
+        progress(STEPS.len(), false);
         let early = EarlyTileCaches::start(&self.state);
-        generate_routes_and_economies(&mut self.state);
+        last(&mut self.state);
         crate::pipeline::clear_generation_caches();
-        progress(5, true);
+        progress(STEPS.len(), true);
         self.invalidate_tile_caches();
         if let Some(caches) = early.and_then(EarlyTileCaches::finish) {
             self.install_tile_caches(caches);
         }
+        report
+    }
+
+    /// `finish_generate` with `edits`: the paint record applied before the biome step, the
+    /// finish edits (the renames) to the finished world. The tile caches hold no names, so
+    /// they are kept.
+    pub fn finish_generate_with_edits(&mut self, edits: &[WorldEdit], progress: &mut dyn FnMut(usize, bool)) -> EditReport {
+        let mut report = self.finish_generate_painted(edits, progress);
+        report.orphaned.extend(self.set_finish_edits(edits).orphaned);
+        report
+    }
+
+    /// `gen::edits::land_fingerprint` of this world.
+    pub fn land_fingerprint(&self) -> String {
+        crate::gen::edits::land_fingerprint(&self.state)
+    }
+
+    /// The report of `set_finish_edits(wanted)` when it would change nothing, else `None`.
+    pub fn finish_edits_settled(&self, wanted: &[WorldEdit]) -> Option<EditReport> {
+        finish_edits_settled(&self.state, wanted)
+    }
+
+    /// Moves this world to the finish edits `wanted` (see `gen::edits::set_finish_edits`).
+    pub fn set_finish_edits(&mut self, wanted: &[WorldEdit]) -> EditReport {
+        match self.finish_edits_settled(wanted) {
+            Some(report) => report,
+            None => set_finish_edits(&mut self.state, wanted),
+        }
+    }
+
+    /// JSB `{ orphaned, meta, polities }`: the parts of the world its finish edits decide, for
+    /// the JS copy to take after they change.
+    pub fn names_patch_jsb(&self, orphaned: &[u32]) -> Result<Vec<u8>, String> {
+        #[derive(Serialize)]
+        struct NamesPatch<'a> {
+            orphaned: &'a [u32],
+            meta: &'a crate::core::WorldMeta,
+            polities: &'a [crate::core::Polity],
+        }
+        encode(&NamesPatch { orphaned, meta: &self.state.meta, polities: &self.state.polities }, "names patch")
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {

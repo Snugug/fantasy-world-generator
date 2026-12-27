@@ -17,7 +17,7 @@ use fmg_worldgen::core::rural_economy::{RealizedRuralSiteGeometry, RuralSite, Ru
 use fmg_worldgen::core::tectonics::{TectonicBoundary, TectonicPlate, Volcano};
 use fmg_worldgen::core::world_state::{
     MeshGraph, RailService, RailShortWorking, RailThroughPortion, SettlementCountParam, TransportTechOverrides,
-    TransportTechParams, Waterbody, WorldCells, WorldGenerationOverrides, WorldGenerationParams, WorldMeta, WorldState,
+    TransportTechParams, Waterbody, WorldCells, WorldGenerationOverrides, WorldEdit, WorldGenerationParams, WorldMeta, WorldState,
 };
 use fmg_worldgen::spatial_hit::{
     HitBuildingDetails, HitCultureShare, HitLandmarkDetails, HitLanguageShare, HitRailServiceSummary, HitReligionShare,
@@ -152,6 +152,7 @@ pub(crate) fn build_world_state(cfg: &Config) -> String {
     push::<TransportTechOverrides>(&mut out, cfg);
     push::<WorldGenerationOverrides>(&mut out, cfg);
     push::<WorldGenerationParams>(&mut out, cfg);
+    push::<WorldEdit>(&mut out, cfg);
     push::<WorldMeta>(&mut out, cfg);
     push::<MeshGraph>(&mut out, cfg);
     push::<WorldCells>(&mut out, cfg);

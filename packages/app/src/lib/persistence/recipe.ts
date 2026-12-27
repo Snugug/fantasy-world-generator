@@ -1,8 +1,9 @@
-import { computeWorldBounds, resolveAspectId } from '@fantasy-maps/core';
+import { computeWorldBounds, resolveAspectId, splitEdits, type WorldEdit } from '@fantasy-maps/core';
 import { canonicalJson } from '../../worker/world-stages';
 import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol';
 import {
   isV7WorldRecipe,
+  isWorldRecipe,
   settingsAfterV7Edits,
   WORLD_RECIPE_VERSION,
   type V7WorldRecipe,
@@ -19,9 +20,14 @@ export type PipelineRequestBody = DistributiveOmit<
 
 /**
  * The pipeline request that builds the world of `s`, shown in progress as `type`. Every type
- * carries the same body: the whole settings, never a change relative to the world shown.
+ * carries the same body: the whole settings and the hand edits, never a change relative to the
+ * world shown. With no edits the request has no `edits` field.
  */
-export function requestFor(type: WorkerGenerationMode, s: WorldSettings): PipelineRequestBody {
+export function requestFor(
+  type: WorkerGenerationMode,
+  s: WorldSettings,
+  edits: readonly WorldEdit[] = [],
+): PipelineRequestBody {
   const aspectPreset = resolveAspectId(s.formatId, s.orientation);
   return {
     type,
@@ -49,24 +55,25 @@ export function requestFor(type: WorkerGenerationMode, s: WorldSettings): Pipeli
       transportTech: { ...s.transportTech },
       worldTone: s.worldTone,
     },
+    ...(edits.length > 0 ? { edits: [...edits] } : {}),
   };
 }
 
-/** The full generate request for `s`. */
-export function generateRequestFor(s: WorldSettings): PipelineRequestBody {
-  return requestFor('generate', s);
+/** The full generate request for `s` with the hand edits `edits`. */
+export function generateRequestFor(s: WorldSettings, edits: readonly WorldEdit[] = []): PipelineRequestBody {
+  return requestFor('generate', s, edits);
 }
 
 /**
- * The recipe after a request is posted: the settings it builds (`settings`), whatever the request.
- * Identical settings make the identical world, so how they were reached is not recorded.
+ * The recipe after a request is posted: the settings it builds (`settings`), whatever the request,
+ * with the hand edits the recipe had. How the settings were reached is not recorded.
  */
 export function recordPipelineRequest(
-  _recipe: WorldRecipe | null,
+  recipe: WorldRecipe | null,
   _req: PipelineRequestBody,
   settings: WorldSettings,
 ): WorldRecipe {
-  return { base: structuredClone(settings), edits: [] };
+  return { base: structuredClone(settings), edits: structuredClone(recipe?.edits ?? []) };
 }
 
 /**
@@ -85,16 +92,26 @@ export function retryRequest(
 /**
  * The key the world `req` makes is kept under, or undefined with no recipe. Every request builds
  * its world by one fixed route from its settings, so whatever its label, the world it makes is
- * the world of the recipe's settings.
+ * the world of the recipe's settings. The kept world carries its own finish edits (renames) and is
+ * moved to the recipe's when it is opened, so the key leaves them out.
  */
 export function keptWorldKey(_req: PipelineRequestBody, recipe: WorldRecipe | null): string | undefined {
-  return recipe ? recipeCacheKey(recipe) : undefined;
+  return recipe ? generationKey(recipe) : undefined;
 }
 
 /**
- * The key the finished world of `recipe` is kept under (with the generator's fingerprint, added by
- * the worker): the same settings under the same recipe version, and nothing else, give the same
- * key, so bumping `WORLD_RECIPE_VERSION` stops every older kept world from opening.
+ * What decides the generated world of `recipe`: its settings and the edits generation reads
+ * (paint), under the recipe version. Renames are applied to the finished world, so two recipes
+ * that differ only in renames share it.
+ */
+export function generationKey(recipe: WorldRecipe): string {
+  return canonicalJson([WORLD_RECIPE_VERSION, recipe.base, splitEdits(recipe.edits).generation]);
+}
+
+/**
+ * The identity of the world of `recipe`: the same settings and edits under the same recipe
+ * version, and nothing else, give the same key. It decides whether the world shown is the saved
+ * one. Bumping `WORLD_RECIPE_VERSION` changes every key, so no older kept world opens.
  */
 export function recipeCacheKey(recipe: WorldRecipe): string {
   return canonicalJson([WORLD_RECIPE_VERSION, recipe.base, recipe.edits]);
@@ -105,21 +122,26 @@ export function recipeCacheKey(recipe: WorldRecipe): string {
  * (in-place edits after its generate) gives its base after its edits, in order.
  */
 export function builtSettingsOf(recipe: WorldRecipe | V7WorldRecipe | null): WorldSettings | null {
+  if (isWorldRecipe(recipe)) return recipe.base;
   return isV7WorldRecipe(recipe) ? settingsAfterV7Edits(recipe) : null;
 }
 
 /**
  * The request that takes the world built with `built` to `wanted`, or null when they make the
- * same world. It always builds `wanted`; it is labelled as the width or climate change where only
+ * same world. It always builds `wanted`, with the recipe's hand edits `edits`; it is labelled as the width or climate change where only
  * that changed, else as a full generate (a rotation is a generation input, owner 2026-11-27).
  */
-export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): PipelineRequestBody | null {
+export function pendingRequestFor(
+  built: WorldSettings,
+  wanted: WorldSettings,
+  edits: readonly WorldEdit[] = [],
+): PipelineRequestBody | null {
   if (worldFingerprint(built) === worldFingerprint(wanted)) return null;
   const changed = (Object.keys(wanted) as (keyof WorldSettings)[]).filter(
     (k) => k !== 'landmassLocked' && JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
   );
   const only = (...keys: (keyof WorldSettings)[]) => changed.every((k) => keys.includes(k));
-  if (only('mapWidthKm')) return requestFor('rescale', wanted);
-  if (only('climateBand', 'temperatureOffsetC')) return requestFor('recomputeClimate', wanted);
-  return requestFor('generate', wanted);
+  if (only('mapWidthKm')) return requestFor('rescale', wanted, edits);
+  if (only('climateBand', 'temperatureOffsetC')) return requestFor('recomputeClimate', wanted, edits);
+  return requestFor('generate', wanted, edits);
 }

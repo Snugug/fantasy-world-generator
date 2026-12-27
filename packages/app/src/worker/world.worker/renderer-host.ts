@@ -13,7 +13,8 @@ import {
 const EMPTY_RING = new Float64Array(0);
 /** Workers have `requestAnimationFrame` wherever an `OffscreenCanvas` draws; tests may not. */
 const HAS_RAF = typeof requestAnimationFrame === 'function';
-const host = createRendererHostState();
+/** The renderer's state, for `edit-world.ts`, which renames the attached world in place. */
+export const host = createRendererHostState();
 
 function recordFrameSeq(seq?: number): void {
   if (seq !== undefined && seq > host.latestFrameSeq) host.latestFrameSeq = seq;
@@ -30,7 +31,7 @@ function clearRetryTimer(): void {
   }
 }
 
-function scheduleRenderFrame(): void {
+export function scheduleRenderFrame(): void {
   if (host.rafId !== null) return;
   if (host.continueTimer !== null) {
     clearTimeout(host.continueTimer);

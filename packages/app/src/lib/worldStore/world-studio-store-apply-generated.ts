@@ -1,5 +1,6 @@
 // `worldStudioStoreApplyGenerated`.
 import type { WorkerResponse } from '../../worker/protocol.js';
+import { keepsCameraInPlace } from '../loading-progress.js';
 import { markLoad } from '../perf-marks.js';
 import { renderedWorldFingerprint } from '../persistence/camera-restore.js';
 import { worldSettingsOf } from '../persistence/studio-session.svelte.js';
@@ -66,8 +67,7 @@ function frameWorld(self: WorldStudioStore, msg: Generated, prevBounds: GeoBound
   renderer.setPlanetRadiusMeters(msg.summary.meta.planetRadiusMeters);
 
   const isNonDestructiveReframe =
-    (msg.mode === 'rescale' || msg.mode === 'recomputeClimate') &&
-    prevBounds !== null &&
+    keepsCameraInPlace(msg.mode) && prevBounds !== null &&
     !self.frameNextWorldAfresh;
   self.frameNextWorldAfresh = false;
 

@@ -64,6 +64,7 @@ describe('opening a save', () => {
     const save = buildSave({ name: 'Old', recipe: recipe(), fingerprint: 'fp' });
     const v7 = {
       ...save,
+      formatVersion: 1,
       generator: { ...save.generator, recipeVersion: 7 },
       recipe: {
         base: base(),

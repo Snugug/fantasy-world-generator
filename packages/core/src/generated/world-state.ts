@@ -30,11 +30,22 @@ export type WorldGenerationOverrides = { targetCellCount?: number, template?: La
 
 export type WorldGenerationParams = { targetCellCount: number, template: LandmassTemplate, polityCount: number, settlementCount: SettlementCountParam, seaLevelOffsetMeters: number, rainfallMultiplier: number, worldTone?: WorldTone, transportTech: TransportTechParams, aspectPreset?: MapAspectId, formatId?: MapFormatId, orientation?: MapOrientation, landmassOrientation?: MapOrientation, rotationQuarterTurns?: 0 | 1 | 2 | 3, flipHorizontal?: boolean, flipVertical?: boolean, mapWidthKm?: number, climateBand?: ClimateBandId, temperatureOffsetC?: number, bounds: GeoBounds, };
 
+export type WorldEdit = { kind: "paintBiome", land: string, cells: Array<number>, biomes: Array<number>, } | { kind: "rename", entity: "polity", id: number, was: string, name: string, };
+
 export type WorldMeta = { 
 /**
  * `worldSeed >>> 0`.
  */
-worldSeed: number, generatorVersion: string, planetRadiusMeters: number, bounds: GeoBounds, params: WorldGenerationParams, };
+worldSeed: number, generatorVersion: string, planetRadiusMeters: number, bounds: GeoBounds, params: WorldGenerationParams, 
+/**
+ * The finish edits this world carries (the renames applied to it); never `Some(empty)`.
+ */
+finishEdits?: Array<WorldEdit>, 
+/**
+ * The land fingerprint (`WorldEdit::PaintBiome::land`) of the paint record this world was
+ * generated with; `None` when it was generated without paint.
+ */
+paintedLand?: string, };
 
 export type MeshGraph = { cellCount: number, vertexCount: number, cellLon: Float32Array, cellLat: Float32Array, vertexLon: Float32Array, vertexLat: Float32Array, cellVertexOffsets: Uint32Array, cellVertexIds: Uint32Array, cellNeighborOffsets: Uint32Array, cellNeighborIds: Uint32Array, cellBoundaryFlags: Uint8Array, canonicalCellU?: Float32Array, canonicalCellV?: Float32Array, };
 

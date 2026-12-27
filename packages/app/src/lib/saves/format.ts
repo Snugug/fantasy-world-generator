@@ -1,4 +1,4 @@
-import { MAX_MERCATOR_LAT } from '@fantasy-maps/core';
+import { isWorldEdits, MAX_MERCATOR_LAT, type WorldEdit } from '@fantasy-maps/core';
 import pkg from '../../../package.json';
 import {
   isV7WorldRecipe,
@@ -13,15 +13,23 @@ import {
   type WorldSettings,
 } from '../persistence/slices/world-settings';
 import { isViewStyle, type ViewStyle } from '../persistence/slices/view-style';
+import { hasPaint, packEdits, unpackEdits } from './packed-edits';
 
 export const SAVE_FORMAT = 'fantasy-maps-world';
-export const SAVE_FORMAT_VERSION = 1;
+/**
+ * The newest file version read. 2: a recipe's `edits` are hand edits (`WorldEdit[]`); in a version
+ * 1 file the list is always empty. 3: biome paint is packed (`packed-edits`). A save is written as
+ * version 3 only when it holds paint, so a save without it still opens in a build that reads 2.
+ */
+export const SAVE_FORMAT_VERSION = 3;
+const PACKED_PAINT_VERSION = 3;
+const versionFor = (edits: readonly WorldEdit[]): 2 | 3 => (hasPaint(edits) ? PACKED_PAINT_VERSION : 2);
 
 export const NEWER_SAVE_MESSAGE = 'This world was saved with a newer version of Fantasy Maps.';
 
 export interface WorldSave {
   format: typeof SAVE_FORMAT;
-  formatVersion: 1;
+  formatVersion: 1 | 2 | 3;
   name: string;
   savedAt: string;
   generator: { fingerprint: string; appVersion: string; recipeVersion: number; settingsVersion: number };
@@ -53,7 +61,7 @@ export function buildSave(input: {
 }): WorldSave {
   const save: WorldSave = {
     format: SAVE_FORMAT,
-    formatVersion: SAVE_FORMAT_VERSION,
+    formatVersion: versionFor(input.recipe.edits),
     name: input.name,
     savedAt: (input.now ?? new Date()).toISOString(),
     generator: {
@@ -69,7 +77,9 @@ export function buildSave(input: {
 }
 
 export function serializeSave(save: WorldSave): string {
-  return JSON.stringify(save, null, 2) + '\n';
+  const edits = save.recipe.edits;
+  const file = { ...save, formatVersion: versionFor(edits), recipe: { base: save.recipe.base, edits: packEdits(edits) } };
+  return JSON.stringify(file, null, 2) + '\n';
 }
 
 function parseView(v: unknown): WorldSave['view'] | undefined {
@@ -94,6 +104,7 @@ type ParsedHeader =
       name: string;
       savedAt: string;
       generator: WorldSave['generator'];
+      formatVersion: number;
       raw: Record<string, unknown>;
     }
   | { ok: false; message: string };
@@ -141,6 +152,7 @@ function parseSaveHeader(text: string): ParsedHeader {
       recipeVersion: gen.recipeVersion,
       settingsVersion: gen.settingsVersion,
     },
+    formatVersion: raw.formatVersion,
     raw,
   };
 }
@@ -148,11 +160,15 @@ function parseSaveHeader(text: string): ParsedHeader {
 function parseSaveRecipe(
   rawRecipe: unknown,
   generator: WorldSave['generator'],
-): { ok: true; base: WorldSettings; versionNotice: boolean } | { ok: false; message: string } {
+  formatVersion: number,
+): { ok: true; base: WorldSettings; edits: WorldEdit[]; versionNotice: boolean } | { ok: false; message: string } {
   const fail = (message: string) => ({ ok: false as const, message });
   if (!isObject(rawRecipe) || !Array.isArray(rawRecipe.edits)) {
     return fail('This world file is damaged: its world recipe is missing or invalid.');
   }
+  const DAMAGED_EDITS = 'This world file is damaged: its edit history is invalid or uses an edit this version does not know.';
+  const rawEdits = formatVersion >= PACKED_PAINT_VERSION ? unpackEdits(rawRecipe.edits) : rawRecipe.edits;
+  if (!rawEdits) return fail(DAMAGED_EDITS);
   let base: WorldSettings | undefined;
   try {
     base =
@@ -166,13 +182,19 @@ function parseSaveRecipe(
   }
   if (!base) return fail('This world file is damaged: its world settings are invalid.');
   // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
-  const recorded = { base, edits: rawRecipe.edits };
-  const legacy = generator.recipeVersion < WORLD_RECIPE_VERSION;
-  if (legacy ? !isV7WorldRecipe(recorded) : rawRecipe.edits.length !== 0) {
-    return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
+  const recorded = { base, edits: rawEdits };
+  // A version 2 file's edits are hand edits whatever generator wrote it; they are guarded by the
+  // names and land they were made for, so a file from an older generator keeps them.
+  const handEdits = formatVersion >= 2;
+  const legacy = !handEdits && generator.recipeVersion < WORLD_RECIPE_VERSION;
+  const valid = handEdits ? isWorldEdits(rawEdits) : legacy ? isV7WorldRecipe(recorded) : rawEdits.length === 0;
+  if (!valid) {
+    return fail(DAMAGED_EDITS);
   }
   if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
-  return { ok: true, base, versionNotice: legacy && rawRecipe.edits.length > 0 };
+  const edits = handEdits && isWorldEdits(rawEdits) ? rawEdits : [];
+  const older = generator.recipeVersion < WORLD_RECIPE_VERSION;
+  return { ok: true, base, edits, versionNotice: older && rawEdits.length > 0 };
 }
 
 /** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */
@@ -180,16 +202,16 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
   const header = parseSaveHeader(text);
   if (!header.ok) return header;
 
-  const recipe = parseSaveRecipe(header.raw.recipe, header.generator);
+  const recipe = parseSaveRecipe(header.raw.recipe, header.generator, header.formatVersion);
   if (!recipe.ok) return recipe;
 
   const save: WorldSave = {
     format: SAVE_FORMAT,
-    formatVersion: SAVE_FORMAT_VERSION,
+    formatVersion: versionFor(recipe.edits),
     name: header.name,
     savedAt: header.savedAt,
     generator: header.generator,
-    recipe: { base: recipe.base, edits: [] },
+    recipe: { base: recipe.base, edits: recipe.edits },
   };
   const view = parseView(header.raw.view);
   if (view) save.view = view;

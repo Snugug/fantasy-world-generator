@@ -2,7 +2,9 @@ import {
   CLIMATE_BAND_IDS,
   MAX_MAP_WIDTH_KM,
   MIN_MAP_WIDTH_KM,
+  isWorldEdits,
   type ClimateBandId,
+  type WorldEdit,
 } from '@fantasy-maps/core';
 import { defineSlice, type SliceDefinition } from '../registry';
 import { isWorldSettings, migrateWorldSettings, type WorldSettings } from './world-settings';
@@ -20,12 +22,12 @@ export interface V7WorldRecipe {
 }
 
 /**
- * How the on-screen world is made. Identical settings make the identical world, so the recipe is
- * the settings the world was built with; `edits` is reserved for user overrides and always empty.
+ * How the on-screen world is made: the settings it is built with and the hand edits made to it (a
+ * canonical list, see `isWorldEdits`). Identical settings and edits make the identical world.
  */
 export interface WorldRecipe {
   base: WorldSettings;
-  edits: [];
+  edits: WorldEdit[];
 }
 
 /** A v7 recipe with more edits than this was never recorded, so it is not read. */
@@ -69,7 +71,7 @@ export function isV7WorldRecipe(v: unknown): v is V7WorldRecipe {
 }
 
 export function isWorldRecipe(v: unknown): v is WorldRecipe {
-  return isObject(v) && isWorldSettings(v.base) && Array.isArray(v.edits) && v.edits.length === 0;
+  return isObject(v) && isWorldSettings(v.base) && isWorldEdits(v.edits);
 }
 
 /** The settings a v7 recipe's world was built with: its base after its edits, in order. */
@@ -123,6 +125,8 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v20 records fold any recorded
  * in-place edits into their final settings (filling `worldTone` / landmass lock / flip fields where absent).
  * Older or corrupt records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
+ * From v21 a record's `edits` are hand edits (`WorldEdit[]`), not the v7 in-place edits read here:
+ * the next version bump must carry a v21+ record's `edits` through `isWorldEdits`, not fold them.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
   if (stored === null) return null;

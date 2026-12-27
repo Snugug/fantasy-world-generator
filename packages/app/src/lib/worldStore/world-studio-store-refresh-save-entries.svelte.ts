@@ -1,7 +1,7 @@
 // `worldStudioStoreConsumeSuppressFocusCenter`, `worldStudioStoreConsumePendingFocusFeatureId`, `worldStudioStoreClearFocusedFeature`, `worldStudioStorePanByKeyboard`, `worldStudioStoreZoomByKeyboard` and what goes with them.
 import { cellBucket, startProgress, weightsFromTimings } from '../loading-progress.js';
 import { resolveInitialCamera } from '../persistence/camera-restore.js';
-import { builtSettingsOf, generateRequestFor, recipeCacheKey } from '../persistence/recipe.js';
+import { builtSettingsOf, generateRequestFor, generationKey } from '../persistence/recipe.js';
 import {
   perfStageTimingsSlice,
   uiPanelsSlice,
@@ -221,8 +221,16 @@ export function worldStudioStoreRestoreWorld(self: WorldStudioStore): void {
   self.builtSettings = built;
   const { weights, hasHistory } = weightsFromTimings(perfStageTimingsSlice.value, cellBucket(self.targetCellCount));
   self.progress = startProgress(requestId, 'generate', weights, performance.now(), hasHistory);
-  const { worldSeed, params } = generateRequestFor(built);
-  self.post({ type: 'restore', requestId, cacheKey: recipeCacheKey(recipe), worldSeed, params });
+  const { worldSeed, params, edits } = generateRequestFor(built, recipe.edits);
+  // Kept under the generation key: the kept world is brought to the recipe's names when it opens.
+  self.post({
+    type: 'restore',
+    requestId,
+    cacheKey: generationKey(recipe),
+    worldSeed,
+    params,
+    ...(edits ? { edits } : {}),
+  });
 }
 
 /** Learns the running fingerprint, lists the saves, and reads what the current save holds. */

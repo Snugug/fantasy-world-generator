@@ -13,6 +13,7 @@ pub mod draw_cmd;
 mod engine_attach;
 mod engine_invalidate;
 mod engine_ops;
+pub(crate) mod engine_relabel;
 pub mod gl_context;
 pub mod gl_helpers;
 pub mod glsl_city_line_pull;

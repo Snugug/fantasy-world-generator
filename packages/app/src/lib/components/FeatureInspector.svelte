@@ -8,6 +8,7 @@
   import StreetInspectorBody from './inspector/StreetInspectorBody.svelte';
   import TerritoryInspectorBody from './inspector/TerritoryInspectorBody.svelte';
   import WaterfallInspectorBody from './inspector/WaterfallInspectorBody.svelte';
+  import { renamedFrom } from '../worldStore/world-studio-store-rename-country.js';
 
   let {
     store,
@@ -84,6 +85,42 @@
     if (!customPos) placedHeight = null;
     else if (placedHeight === null && el) placedHeight = el.getBoundingClientRect().height;
   });
+
+  /** The country shown, which can be renamed; null for anything else. */
+  const renameId = $derived(view.activeTerritory?.kind === 'realm' ? view.activeTerritory.id : null);
+  const generatedName = $derived(renameId === null ? null : renamedFrom(store.summary, renameId));
+  let renaming = $state(false);
+  let draft = $state('');
+  $effect(() => {
+    // Another subject: a name being typed for the last one is dropped.
+    void renameId;
+    renaming = false;
+  });
+
+  function startRename(): void {
+    draft = view.subject.title;
+    renaming = true;
+  }
+
+  function commitRename(): void {
+    if (!renaming) return;
+    renaming = false;
+    if (renameId !== null) store.renameCountry(renameId, draft);
+  }
+
+  function onRenameKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    // Escape here cancels the rename; it must not also close the inspector.
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.key === 'Enter') commitRename();
+    else renaming = false;
+  }
+
+  function focusAndSelect(node: HTMLInputElement): void {
+    node.focus();
+    node.select();
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -124,8 +161,33 @@
       </span>
     {/if}
     <h2 id="inspector-title" class="head-title">
-      {#if view.subject.swatchHex}<span class="terrain-dot" style:background={view.subject.swatchHex} aria-hidden="true"></span>{/if}<span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker && view.subject.kicker !== view.subject.title}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
+      {#if view.subject.swatchHex}<span class="terrain-dot" style:background={view.subject.swatchHex} aria-hidden="true"></span>{/if}{#if renaming}<input
+          class="title-input"
+          data-testid="inspector-title-input"
+          aria-label="Country name"
+          maxlength="64"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={draft}
+          onkeydown={onRenameKeydown}
+          onblur={commitRename}
+          use:focusAndSelect
+        />{:else}<span data-testid="inspector-title">{view.subject.title}</span>{/if}{#if view.subject.kicker && view.subject.kicker !== view.subject.title}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
     </h2>
+    {#if renameId !== null}
+      <button
+        type="button"
+        class="close-btn rename-btn"
+        class:renamed={generatedName !== null}
+        data-testid="inspector-rename"
+        aria-label="Rename country"
+        title={generatedName === null ? 'Rename country' : `Renamed from ${generatedName}`}
+        disabled={store.isGenerating || renaming}
+        onclick={startRename}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+      </button>
+    {/if}
     <FeatureInspectorMoveMenu {view} />
     <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
       <span class="material-symbols-outlined" aria-hidden="true">close</span>

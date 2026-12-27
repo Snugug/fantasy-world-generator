@@ -6,6 +6,7 @@ import {
   saveFileName,
   serializeSave,
   worldSlug,
+  SAVE_FORMAT_VERSION,
 } from '../src/lib/saves/format';
 import {
   WORLD_SETTINGS_VERSION,
@@ -54,6 +55,7 @@ describe('save format', () => {
   it('a v7 save with edits loads as its final settings, with the version notice', () => {
     const r = parseSave(
       edit((o) => {
+        o.formatVersion = 1;
         o.generator.recipeVersion = 7;
         o.recipe.edits = [
           { type: 'rescale', mapWidthKm: 6000 },
@@ -84,7 +86,7 @@ describe('save format', () => {
   it('rejects a newer save with the newer-version message', () => {
     const msg = 'This world was saved with a newer version of Fantasy Maps.';
     for (const fn of [
-      (o: any) => (o.formatVersion = 2),
+      (o: any) => (o.formatVersion = SAVE_FORMAT_VERSION + 1),
       (o: any) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION + 1),
       (o: any) => (o.generator.settingsVersion = WORLD_SETTINGS_VERSION + 1),
     ]) {

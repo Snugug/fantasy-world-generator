@@ -4,6 +4,7 @@ import { applyProgress, failProgress, markMadeBefore } from '../loading-progress
 import { STREET_A11Y_MIN_ZOOM } from '../map-a11y/model.js';
 import { markLoad, measureLoad } from '../perf-marks.js';
 import { routePipelineReply } from '../pipeline-replies.js';
+import { applyEdited, editRefused } from './world-studio-store-apply-edited.js';
 import { worldStudioStoreApplyGenerated } from './world-studio-store-apply-generated.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 
@@ -30,6 +31,10 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
       return;
     case 'generated':
       return worldStudioStoreApplyGenerated(self, msg);
+    case 'edited':
+      return applyEdited(self, msg);
+    case 'editRefused':
+      return editRefused(self, msg);
     case 'frameRendered':
       return onFrameRendered(self, msg);
     case 'capturedRgba':
