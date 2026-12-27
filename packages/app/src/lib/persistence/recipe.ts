@@ -59,9 +59,9 @@ export function requestFor(
   };
 }
 
-/** The full generate request for `s`. */
-export function generateRequestFor(s: WorldSettings): PipelineRequestBody {
-  return requestFor('generate', s);
+/** The full generate request for `s` with the hand edits `edits`. */
+export function generateRequestFor(s: WorldSettings, edits: readonly WorldEdit[] = []): PipelineRequestBody {
+  return requestFor('generate', s, edits);
 }
 
 /**
@@ -128,16 +128,20 @@ export function builtSettingsOf(recipe: WorldRecipe | V7WorldRecipe | null): Wor
 
 /**
  * The request that takes the world built with `built` to `wanted`, or null when they make the
- * same world. It always builds `wanted`; it is labelled as the width or climate change where only
+ * same world. It always builds `wanted`, with the recipe's hand edits `edits`; it is labelled as the width or climate change where only
  * that changed, else as a full generate (a rotation is a generation input, owner 2026-11-27).
  */
-export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): PipelineRequestBody | null {
+export function pendingRequestFor(
+  built: WorldSettings,
+  wanted: WorldSettings,
+  edits: readonly WorldEdit[] = [],
+): PipelineRequestBody | null {
   if (worldFingerprint(built) === worldFingerprint(wanted)) return null;
   const changed = (Object.keys(wanted) as (keyof WorldSettings)[]).filter(
     (k) => k !== 'landmassLocked' && JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
   );
   const only = (...keys: (keyof WorldSettings)[]) => changed.every((k) => keys.includes(k));
-  if (only('mapWidthKm')) return requestFor('rescale', wanted);
-  if (only('climateBand', 'temperatureOffsetC')) return requestFor('recomputeClimate', wanted);
-  return requestFor('generate', wanted);
+  if (only('mapWidthKm')) return requestFor('rescale', wanted, edits);
+  if (only('climateBand', 'temperatureOffsetC')) return requestFor('recomputeClimate', wanted, edits);
+  return requestFor('generate', wanted, edits);
 }

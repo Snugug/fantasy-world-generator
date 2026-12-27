@@ -150,7 +150,8 @@ export function worldStudioStoreRegenerate(self: WorldStudioStore): void {
   self.commitSeed();
   const wanted = worldSettingsOf(self);
   const built = self.builtSettings;
-  const req = (built && pendingRequestFor(built, wanted)) ?? generateRequestFor(wanted);
+  const edits = worldRecipeSlice.value?.edits;
+  const req = (built && pendingRequestFor(built, wanted, edits)) ?? generateRequestFor(wanted, edits);
   if (req.type === 'generate') {
     const landMoves =
       !built ||

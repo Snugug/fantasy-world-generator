@@ -4,6 +4,7 @@ import type { PipelineRequestBody } from '../persistence/recipe.js';
 import { perfStageTimingsSlice } from '../persistence/slices/index.js';
 import { DEFAULT_TRAVEL_SPEEDS_KMH, type TravelMode } from '../studioHelpers.js';
 import { WorldStudioStoreActions1 } from './world-studio-store-actions1.js';
+import { renameCountry } from './world-studio-store-rename-country.js';
 import {
   worldStudioStoreSelectBuiltInStyle,
   worldStudioStoreToggleLayer,
@@ -64,6 +65,11 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
   /** Starts a pipeline request: resets hit state, starts progress, posts with a fresh requestId. */
   postPipeline(this: WorldStudioStore, req: PipelineRequestBody, record = true): void {
     return worldStudioStorePostPipeline(this, req, record);
+  }
+
+  /** Names country `polityId` `rawName`; its generated name, or no name, undoes the rename. */
+  renameCountry(this: WorldStudioStore, polityId: number, rawName: string): void {
+    return renameCountry(this, polityId, rawName);
   }
 
   /** Re-runs the failed run (after an error). */

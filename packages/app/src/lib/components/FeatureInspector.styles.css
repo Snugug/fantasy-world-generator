@@ -124,6 +124,33 @@
   cursor: text;
 }
 
+.title-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-xs);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--studio-bg);
+  border: 1px solid var(--accent-brass);
+  border-radius: 0.25rem;
+  pointer-events: auto;
+}
+
+.title-input:focus-visible {
+  outline: 2px solid var(--accent-brass-strong);
+  outline-offset: 1px;
+}
+
+/* A country whose name was typed by hand shows its pencil in brass. */
+.rename-btn.renamed {
+  color: var(--accent-brass);
+}
+
+.rename-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .terrain-dot {
   display: inline-block;
   width: 0.5rem;

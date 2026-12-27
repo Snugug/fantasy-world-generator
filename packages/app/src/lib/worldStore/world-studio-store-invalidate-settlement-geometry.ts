@@ -2,7 +2,7 @@
 import { tickProgress } from '../loading-progress.js';
 import { type MapA11yFeature, STREET_A11Y_MIN_ZOOM } from '../map-a11y/model.js';
 import { generateRequestFor } from '../persistence/recipe.js';
-import { worldCurrentSaveSlice, worldNameSlice } from '../persistence/slices/index.js';
+import { worldCurrentSaveSlice, worldNameSlice, worldRecipeSlice } from '../persistence/slices/index.js';
 import { worldSettingsOf } from '../persistence/studio-session.svelte.js';
 import { crashProgress, retryPlan } from '../pipeline-replies.js';
 import {
@@ -37,6 +37,9 @@ export function worldStudioStoreNewWorld(self: WorldStudioStore): void {
   worldNameSlice.set({ name: null });
   worldCurrentSaveSlice.set(null);
   self.savedWorld = null;
+  // A different world: the hand edits of the one shown do not come with it.
+  const recipe = worldRecipeSlice.value;
+  if (recipe && recipe.edits.length > 0) worldRecipeSlice.set({ base: recipe.base, edits: [] });
   self.regenerate();
 }
 
@@ -134,7 +137,7 @@ export function worldStudioStoreGenerate(self: WorldStudioStore): void {
   self.worldSeed =
     Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
 
-  self.postPipeline(generateRequestFor(worldSettingsOf(self)));
+  self.postPipeline(generateRequestFor(worldSettingsOf(self), worldRecipeSlice.value?.edits));
 }
 
 /**
