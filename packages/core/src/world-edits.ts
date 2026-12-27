@@ -79,6 +79,39 @@ export function withRename(edits: readonly WorldEdit[], rename: { id: number; wa
   return at < 0 ? [...rest, record] : [...rest.slice(0, at), record, ...rest.slice(at)];
 }
 
+/** `edits` with its paint record replaced by one painting `painted` (cell → biome); none when `painted` is empty. */
+function withPaintRecord(edits: readonly WorldEdit[], land: string, painted: ReadonlyMap<number, number>): WorldEdit[] {
+  const rest = edits.filter((e) => e.kind !== 'paintBiome');
+  if (painted.size === 0) return rest;
+  const cells = [...painted.keys()].sort((a, b) => a - b);
+  return [{ kind: 'paintBiome', land, cells, biomes: cells.map((c) => painted.get(c)!) }, ...rest];
+}
+
+/** The paint in `edits` as cell → biome, when it is for `land` (any land when not given). */
+function paintOf(edits: readonly WorldEdit[], land?: string): { land: string; painted: Map<number, number> } | null {
+  const record = edits.find((e): e is PaintBiomeEdit => e.kind === 'paintBiome');
+  if (!record || (land !== undefined && record.land !== land)) return null;
+  return { land: record.land, painted: new Map(record.cells.map((c, i) => [c, record.biomes[i]!])) };
+}
+
+/**
+ * `edits` with `cells` of the land fingerprinted `land` painted `biome`, over whatever paint
+ * those cells had. Paint the list holds for other land is replaced: it cannot apply to this one.
+ */
+export function withPaint(edits: readonly WorldEdit[], land: string, cells: readonly number[], biome: number): WorldEdit[] {
+  const painted = paintOf(edits, land)?.painted ?? new Map<number, number>();
+  for (const c of cells) painted.set(c, biome);
+  return withPaintRecord(edits, land, painted);
+}
+
+/** `edits` with the paint on `cells` removed; the paint record goes with its last cell. */
+export function withoutPaint(edits: readonly WorldEdit[], cells: readonly number[]): WorldEdit[] {
+  const paint = paintOf(edits);
+  if (!paint) return [...edits];
+  for (const c of cells) paint.painted.delete(c);
+  return withPaintRecord(edits, paint.land, paint.painted);
+}
+
 /** The edits generation needs (paint) and the ones applied to the finished world (renames). */
 export function splitEdits(edits: readonly WorldEdit[]): { generation: WorldEdit[]; finish: WorldEdit[] } {
   return { generation: edits.filter((e) => e.kind === 'paintBiome'), finish: edits.filter((e) => e.kind === 'rename') };

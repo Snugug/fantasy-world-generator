@@ -25,6 +25,11 @@ pub struct WorldMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub finish_edits: Option<Vec<WorldEdit>>,
+    /// The land fingerprint (`WorldEdit::PaintBiome::land`) of the paint record this world was
+    /// generated with; `None` when it was generated without paint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub painted_land: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -286,5 +291,6 @@ pub fn create_world_meta(world_seed: f64, overrides: &WorldGenerationOverrides, 
         bounds: params.bounds.clone(),
         params,
         finish_edits: None,
+        painted_land: None,
     }
 }

@@ -94,6 +94,7 @@ export {
 
 export {
   finishEditsOf,
+  landFingerprintOf,
   orphanedEditsOf,
   renameWorldOnRenderer,
   setFinishEdits,
@@ -140,7 +141,7 @@ export interface GenerateWorldOptions {
    * to the renderer. For a world that is about to be shown.
    */
   warmRenderer?: boolean;
-  /** The recipe's edits: the finish edits among them (renames) are applied to the finished world. */
+  /** The recipe's edits: paint is applied before biomes are classified, renames to the finished world. */
   edits?: readonly WorldEdit[];
 }
 

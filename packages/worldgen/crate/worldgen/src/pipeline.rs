@@ -6,7 +6,7 @@ use crate::core::{
     EditReport, TransportTechOverrides, WorldEdit, WorldGenerationOverrides, WorldState, WorldTone,
 };
 use crate::gen::biomes::generate_biomes;
-use crate::gen::edits::set_finish_edits;
+use crate::gen::edits::{apply_paint, set_finish_edits};
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
 use crate::gen::settlement_ontology::generate_routes_and_economies;
@@ -111,6 +111,9 @@ pub(crate) fn clear_generation_caches() {
     rayon::broadcast(|_| flush_tls());
 }
 
+/// The index in `STEPS` of the biome step: a paint record is applied just before it.
+pub const BIOME_STEP: usize = 2;
+
 /// The generation steps after the mesh, in order: progress indexes 1 to 5.
 pub const STEPS: [fn(&mut WorldState); 5] = [
     generate_topology,
@@ -125,29 +128,44 @@ pub const STEPS: [fn(&mut WorldState); 5] = [
 pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
     // `createWorldMeta` runs before the 'mesh' stage starts, but it is pure: reporting the start
     // first changes no output.
+    generate_painted(params, &[], progress).0
+}
+
+/// `generate_world` with the paint record among `edits` applied before the biome step.
+fn generate_painted(
+    params: &GenerateWorldParams,
+    edits: &[WorldEdit],
+    progress: &mut dyn FnMut(usize, bool),
+) -> (WorldState, EditReport) {
     progress(0, false);
     let mut state = initial_world_state(params.world_seed as f64, &params.overrides());
     progress(0, true);
+    let mut report = EditReport::default();
     for (i, run) in STEPS.iter().enumerate() {
         progress(i + 1, false);
+        if i == BIOME_STEP {
+            report = apply_paint(&mut state, edits);
+        }
         run(&mut state);
         if i + 1 == STEPS.len() {
             clear_generation_caches();
         }
         progress(i + 1, true);
     }
-    state
+    (state, report)
 }
 
-/// `generate_world`, then the finish edits among `edits` (the renames) applied to the finished
-/// world. With no edits it is `generate_world`.
+/// `generate_world` with `edits`: the paint record is applied before the biome step, and the
+/// finish edits (the renames) to the finished world. With no edits it is `generate_world`.
 pub fn generate_world_with_edits(
     params: &GenerateWorldParams,
     edits: &[WorldEdit],
     progress: &mut dyn FnMut(usize, bool),
 ) -> (WorldState, EditReport) {
-    let mut state = generate_world(params, progress);
-    let report = if edits.is_empty() { EditReport::default() } else { set_finish_edits(&mut state, edits) };
+    let (mut state, mut report) = generate_painted(params, edits, progress);
+    if !edits.is_empty() {
+        report.orphaned.extend(set_finish_edits(&mut state, edits).orphaned);
+    }
     (state, report)
 }
 

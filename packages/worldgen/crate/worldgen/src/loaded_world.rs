@@ -3,9 +3,9 @@
 
 use crate::core::WorldState;
 use crate::core::{EditReport, WorldEdit};
-use crate::gen::edits::{finish_edits_settled, set_finish_edits};
+use crate::gen::edits::{apply_paint, finish_edits_settled, set_finish_edits};
 use crate::gen::world::remap_world_geometry::initial_world_state;
-use crate::pipeline::{generate_world, GenerateWorldParams, STEPS};
+use crate::pipeline::{generate_world, generate_world_with_edits, GenerateWorldParams, BIOME_STEP, STEPS};
 use crate::jsb;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -64,6 +64,17 @@ impl LoadedWorld {
         Ok(Self::from_state(generate_world(&params, progress)))
     }
 
+    /// `generate_jsb` with `edits` (`pipeline::generate_world_with_edits`), and what they found.
+    pub fn generate_jsb_with_edits(
+        params: &[u8],
+        edits: &[WorldEdit],
+        progress: &mut dyn FnMut(usize, bool),
+    ) -> Result<(Self, EditReport), String> {
+        let params: GenerateWorldParams = decode(params, "generateWorld options")?;
+        let (state, report) = generate_world_with_edits(&params, edits, progress);
+        Ok((Self::from_state(state), report))
+    }
+
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool boot with mesh generation.
     pub fn generate_mesh_jsb(params: &[u8]) -> Result<Self, String> {
         let params: GenerateWorldParams = decode(params, "generateWorld options")?;
@@ -73,9 +84,18 @@ impl LoadedWorld {
     /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by
     /// `generate_mesh_jsb`. The tile caches are built on the pool while the last stage runs.
     pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
+        self.finish_generate_painted(&[], progress);
+    }
+
+    /// `finish_generate` with the paint record among `edits` applied before the biome step.
+    fn finish_generate_painted(&mut self, edits: &[WorldEdit], progress: &mut dyn FnMut(usize, bool)) -> EditReport {
         let (last, earlier) = STEPS.split_last().expect("generation has steps");
+        let mut report = EditReport::default();
         for (i, run) in earlier.iter().enumerate() {
             progress(i + 1, false);
+            if i == BIOME_STEP {
+                report = apply_paint(&mut self.state, edits);
+            }
             run(&mut self.state);
             progress(i + 1, true);
         }
@@ -88,13 +108,21 @@ impl LoadedWorld {
         if let Some(caches) = early.and_then(EarlyTileCaches::finish) {
             self.install_tile_caches(caches);
         }
+        report
     }
 
-    /// `finish_generate`, then the finish edits among `edits` (the renames) applied to the
-    /// finished world. The tile caches hold no names, so they are kept.
+    /// `finish_generate` with `edits`: the paint record applied before the biome step, the
+    /// finish edits (the renames) to the finished world. The tile caches hold no names, so
+    /// they are kept.
     pub fn finish_generate_with_edits(&mut self, edits: &[WorldEdit], progress: &mut dyn FnMut(usize, bool)) -> EditReport {
-        self.finish_generate(progress);
-        self.set_finish_edits(edits)
+        let mut report = self.finish_generate_painted(edits, progress);
+        report.orphaned.extend(self.set_finish_edits(edits).orphaned);
+        report
+    }
+
+    /// `gen::edits::land_fingerprint` of this world.
+    pub fn land_fingerprint(&self) -> String {
+        crate::gen::edits::land_fingerprint(&self.state)
     }
 
     /// The report of `set_finish_edits(wanted)` when it would change nothing, else `None`.

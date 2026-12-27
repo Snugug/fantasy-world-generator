@@ -77,3 +77,11 @@ export function renameWorldOnRenderer(
   if (patch.length === 0) return { orphaned: Array.from(handle.orphaned_edits()), reattached: false };
   return { orphaned: applyNamesPatch(state, patch), reattached: handle.reattached_by_rename() };
 }
+
+/**
+ * The fingerprint of `state`'s land: what a paint record made for this world carries as `land`.
+ * The world must be resident in WASM.
+ */
+export function landFingerprintOf(state: WorldState): string {
+  return handleOf(state).land_fingerprint();
+}

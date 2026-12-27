@@ -14,9 +14,14 @@ export function showNames(state: WorldState, edits: readonly WorldEdit[] | undef
   setFinishEdits(state, finish);
 }
 
-/** Indexes in `edits` of the renames `state` does not carry: the country is gone or was generated under another name. */
+/**
+ * Indexes in `edits` of the records `state` does not carry: a rename whose country is gone or was
+ * generated under another name, or paint made for land other than the world's.
+ */
 export function orphanedFinishEdits(state: WorldState, edits: readonly WorldEdit[] | undefined): number[] {
   if (!edits || edits.length === 0) return [];
   const carried = new Set((state.meta.finishEdits ?? []).map((e) => canonicalJson(e)));
-  return edits.flatMap((e, i) => (e.kind === 'rename' && !carried.has(canonicalJson(e)) ? [i] : []));
+  const isCarried = (e: WorldEdit): boolean =>
+    e.kind === 'rename' ? carried.has(canonicalJson(e)) : state.meta.paintedLand === e.land;
+  return edits.flatMap((e, i) => (isCarried(e) ? [] : [i]));
 }

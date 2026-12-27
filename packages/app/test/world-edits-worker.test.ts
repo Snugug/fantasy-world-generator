@@ -134,3 +134,18 @@ describe('what a rename costs', () => {
     expect(generated).toBe(2);
   });
 });
+
+describe('paint a world does not carry', () => {
+  const paint: WorldEdit = { kind: 'paintBiome', land: 'a'.repeat(16), cells: [1], biomes: [2] };
+  const rename: WorldEdit = { kind: 'rename', entity: 'polity', id: 1, was: 'Aldor', name: 'Aldmoor' };
+  const carrying = (paintedLand?: string) => ({ meta: { paintedLand, finishEdits: [rename] } }) as unknown as WorldState;
+
+  it('is reported when the world was generated without it, or with paint for other land', () => {
+    expect(orphanedFinishEdits(carrying(), [paint, rename])).toEqual([0]);
+    expect(orphanedFinishEdits(carrying('b'.repeat(16)), [paint, rename])).toEqual([0]);
+  });
+
+  it('is not reported when the world was generated with paint for that land', () => {
+    expect(orphanedFinishEdits(carrying('a'.repeat(16)), [paint, rename])).toEqual([]);
+  });
+});

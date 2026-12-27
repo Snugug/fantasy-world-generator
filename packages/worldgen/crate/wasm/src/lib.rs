@@ -93,9 +93,8 @@ impl WorldHandle {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
-        let mut world = pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?;
-        let orphaned = world.set_finish_edits(&edits).orphaned;
-        Ok(WorldHandle { world: Arc::new(world), slice_cache: None, warmup: None, glyph_atlas: None, orphaned, reattached: false })
+        let (world, report) = pipeline::LoadedWorld::generate_jsb_with_edits(params, &edits, &mut progress).map_err(err)?;
+        Ok(WorldHandle { world: Arc::new(world), slice_cache: None, warmup: None, glyph_atlas: None, orphaned: report.orphaned, reattached: false })
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool startup with mesh creation.

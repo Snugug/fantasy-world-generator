@@ -3,7 +3,9 @@ import {
   cleanName,
   isWorldEdits,
   splitEdits,
+  withoutPaint,
   withoutRename,
+  withPaint,
   withRename,
   MAX_RENAME_EDITS,
   type WorldEdit,
@@ -56,5 +58,32 @@ describe('canonical world edit lists', () => {
     expect(cleanName('   ')).toBeNull();
     expect(cleanName('x'.repeat(65))).toBeNull();
     expect(cleanName('Ald\u0007moor')).toBeNull();
+  });
+});
+
+describe('painting biomes into an edit list', () => {
+  const land = 'a'.repeat(16);
+  const rename: WorldEdit = { kind: 'rename', entity: 'polity', id: 2, was: 'Two', name: 'Dyad' };
+
+  it('starts the one paint record, first in the list, cells ascending', () => {
+    expect(withPaint([rename], land, [9, 4], 3)).toEqual([{ kind: 'paintBiome', land, cells: [4, 9], biomes: [3, 3] }, rename]);
+  });
+
+  it('paints over earlier paint: the later biome wins, and other cells keep theirs', () => {
+    const twice = withPaint(withPaint([rename], land, [4, 9], 3), land, [9, 1], 5);
+    expect(twice).toEqual([{ kind: 'paintBiome', land, cells: [1, 4, 9], biomes: [5, 3, 5] }, rename]);
+    expect(isWorldEdits(twice)).toBe(true);
+  });
+
+  it('paint for other land replaces the paint there was', () => {
+    const other = 'b'.repeat(16);
+    expect(withPaint(withPaint([], land, [4], 3), other, [7], 5)).toEqual([{ kind: 'paintBiome', land: other, cells: [7], biomes: [5] }]);
+  });
+
+  it('unpainting cells drops them, and the record with its last cell', () => {
+    const painted = withPaint([rename], land, [1, 4, 9], 3);
+    expect(withoutPaint(painted, [4, 12])).toEqual([{ kind: 'paintBiome', land, cells: [1, 9], biomes: [3, 3] }, rename]);
+    expect(withoutPaint(painted, [1, 4, 9])).toEqual([rename]);
+    expect(withoutPaint([rename], [1])).toEqual([rename]);
   });
 });

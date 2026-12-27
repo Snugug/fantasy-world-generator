@@ -2,5 +2,7 @@
 //! finished world.
 
 pub mod finish;
+pub mod paint;
 
 pub use finish::{finish_edits_settled, set_finish_edits};
+pub use paint::{apply_paint, land_fingerprint};

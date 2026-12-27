@@ -40,7 +40,12 @@ worldSeed: number, generatorVersion: string, planetRadiusMeters: number, bounds:
 /**
  * The finish edits this world carries (the renames applied to it); never `Some(empty)`.
  */
-finishEdits?: Array<WorldEdit>, };
+finishEdits?: Array<WorldEdit>, 
+/**
+ * The land fingerprint (`WorldEdit::PaintBiome::land`) of the paint record this world was
+ * generated with; `None` when it was generated without paint.
+ */
+paintedLand?: string, };
 
 export type MeshGraph = { cellCount: number, vertexCount: number, cellLon: Float32Array, cellLat: Float32Array, vertexLon: Float32Array, vertexLat: Float32Array, cellVertexOffsets: Uint32Array, cellVertexIds: Uint32Array, cellNeighborOffsets: Uint32Array, cellNeighborIds: Uint32Array, cellBoundaryFlags: Uint8Array, canonicalCellU?: Float32Array, canonicalCellV?: Float32Array, };
 

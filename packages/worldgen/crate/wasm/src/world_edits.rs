@@ -64,6 +64,12 @@ impl WorldHandle {
         self.patch_jsb()
     }
 
+    /// The fingerprint of this world's land (`gen::edits::land_fingerprint`): what a paint record
+    /// made for it carries as `land`.
+    pub fn land_fingerprint(&self) -> String {
+        self.world.land_fingerprint()
+    }
+
     /// Whether the last `rename_on_renderer` attached the world afresh (the map is drawn again).
     pub fn reattached_by_rename(&self) -> bool {
         self.reattached

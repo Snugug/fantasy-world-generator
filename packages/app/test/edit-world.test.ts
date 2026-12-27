@@ -9,7 +9,8 @@ const rename: WorldEdit = { kind: 'rename', entity: 'polity', id: 1, was: 'Aldor
 const paint: WorldEdit = { kind: 'paintBiome', land: '0'.repeat(16), cells: [1], biomes: [2] };
 
 function host(over: Partial<EditHost> = {}) {
-  const state = { meta: {}, polities: [{ id: 1, name: 'Aldor' }] } as unknown as WorldState;
+  // A world generated with `paint`, not yet renamed.
+  const state = { meta: { paintedLand: '0'.repeat(16) }, polities: [{ id: 1, name: 'Aldor' }] } as unknown as WorldState;
   const posted: WorkerResponse[] = [];
   const renamed: (readonly WorldEdit[])[] = [];
   let redrawn = 0;

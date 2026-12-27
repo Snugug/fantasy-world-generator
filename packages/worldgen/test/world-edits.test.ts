@@ -3,15 +3,18 @@
  * the Rust world stay the same world through a rename, and a world generated with its edits is the
  * world generated and then edited.
  *
- * Worlds: one 2,000-cell world from the shared store, plus one generation in the last test.
+ * Worlds: one 2,000-cell world from the shared store, plus one generation in the last rename
+ * test and four in the paint tests.
  */
 import { describe, expect, it } from 'vitest';
-import type { WorldEdit, WorldState } from '@fantasy-maps/core';
+import { BIOMES, type WorldEdit, type WorldState } from '@fantasy-maps/core';
 import {
   decodeWorldFromJsb,
   finishEditsOf,
   generateWorld,
+  generateWorldAsync,
   getWorldJsbBytes,
+  landFingerprintOf,
   orphanedEditsOf,
   setFinishEdits,
 } from '../src/index.js';
@@ -82,5 +85,43 @@ describe('finish edits on a world in WASM', () => {
     const generated = generateWorld(OPTIONS, { edits: [edit] });
     expect(orphanedEditsOf(generated)).toEqual([]);
     expect(hashWorldState(generated)).toBe(hashWorldState(edited));
+  });
+});
+
+describe('biome paint through WASM', () => {
+  const isDry = (state: WorldState, c: number): boolean => state.cells.elevationMeters[c]! >= 0 && state.cells.waterbodyId[c] === -1;
+  /** Paint for the shared world: its first three dry cells take a land biome they do not have. */
+  const paintFor = (state: WorldState, land: string): WorldEdit => {
+    const cells = Array.from({ length: state.mesh.cellCount }, (_, c) => c).filter((c) => isDry(state, c)).slice(0, 3);
+    const desert = BIOMES.indexOf('desert');
+    const tundra = BIOMES.indexOf('tundra');
+    return { kind: 'paintBiome', land, cells, biomes: cells.map((c) => (state.cells.biomeId[c] === desert ? tundra : desert)) };
+  };
+
+  it('a world generated with paint for its land holds the painted biomes', () => {
+    const plain = world();
+    const paint = paintFor(plain, landFingerprintOf(plain));
+    const painted = generateWorld(OPTIONS, { edits: [paint] });
+    if (paint.kind !== 'paintBiome') throw new Error('unreachable');
+    expect(paint.cells.map((c) => painted.cells.biomeId[c])).toEqual(paint.biomes);
+    expect(painted.meta.paintedLand).toBe(paint.land);
+    expect(orphanedEditsOf(painted)).toEqual([]);
+    expect(landFingerprintOf(painted)).toBe(paint.land);
+  });
+
+  it('the staged build the worker uses paints the same world', async () => {
+    const plain = world();
+    const paint = paintFor(plain, landFingerprintOf(plain));
+    const staged = await generateWorldAsync(OPTIONS, { edits: [paint] });
+    expect(orphanedEditsOf(staged)).toEqual([]);
+    expect(hashWorldState(staged)).toBe(hashWorldState(generateWorld(OPTIONS, { edits: [paint] })));
+    expect(hashWorldState(staged)).not.toBe(hashWorldState(plain));
+  });
+
+  it('paint made for other land is reported and changes nothing', () => {
+    const plain = world();
+    const painted = generateWorld(OPTIONS, { edits: [paintFor(plain, '0'.repeat(16))] });
+    expect(orphanedEditsOf(painted)).toEqual([0]);
+    expect(hashWorldState(painted)).toBe(hashWorldState(plain));
   });
 });
