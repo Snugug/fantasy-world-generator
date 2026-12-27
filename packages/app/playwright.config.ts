@@ -6,9 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   workers: process.env.CI ? 2 : 5,
   timeout: 60_000,
-  // The test browser draws the map in software, and the page answers nothing while it draws: a
-  // camera move can hold it for several seconds. A check made just before such a redraw gets its
-  // next look only after it, so every check waits as long as a redraw can take.
+  // The test browser draws in software, which takes several processor cores; with other tests
+  // running beside it the page can be slow to answer. A check that is going to pass passes as
+  // soon as it can, so a long wait costs time only when a test fails.
   expect: { timeout: 30_000 },
   globalSetup: './e2e/global-setup.ts',
   use: {

@@ -1,60 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
+import { latestKeptWorldTime } from './helpers.js';
 import {
   CHROMIUM_LAUNCH_ARGS,
   getWarmProfileDir,
   PLAYWRIGHT_BASE_URL,
   WARM_CACHE_ROOT,
 } from './warm-cache.js';
-
-async function waitForIdbWarm(page: import('@playwright/test').Page): Promise<void> {
-  const deadline = Date.now() + 20_000;
-  let seen = '';
-  while (Date.now() < deadline) {
-    const counts = await page.evaluate(async () => {
-      // Opening a database that does not exist yet creates it empty, and the app, opening it
-      // afterwards at the same version, never gets to add its stores. So only databases the app
-      // has already made are opened here.
-      const made = new Set((await indexedDB.databases()).map((d) => d.name));
-      const countStore = (dbName: string, storeName: string): Promise<number> =>
-        new Promise((resolve) => {
-          if (!made.has(dbName)) {
-            resolve(0);
-            return;
-          }
-          const req = indexedDB.open(dbName);
-          req.onerror = () => resolve(0);
-          req.onsuccess = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains(storeName)) {
-              db.close();
-              resolve(0);
-              return;
-            }
-            const tx = db.transaction(storeName, 'readonly');
-            const c = tx.objectStore(storeName).count();
-            c.onsuccess = () => {
-              const n = c.result;
-              db.close();
-              resolve(n);
-            };
-            c.onerror = () => {
-              db.close();
-              resolve(0);
-            };
-          };
-        });
-      return { worlds: await countStore('fantasy-maps-world-cache', 'worlds') };
-    });
-    if (counts.worlds >= 1) return;
-    seen = `${counts.worlds} worlds`;
-    await page.waitForTimeout(200);
-  }
-  throw new Error(
-    `Timed out waiting for the IndexedDB world cache to flush (need 1 world; saw ${seen})`,
-  );
-}
 
 function removeSingletonLocks(dir: string): void {
   for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'RunningChromeVersion']) {
@@ -98,7 +51,8 @@ export default async function globalSetup(): Promise<void> {
     await page
       .locator('[data-testid="map-canvas"][data-pending-tiles="0"]')
       .waitFor({ state: 'attached', timeout: 30_000 });
-    await waitForIdbWarm(page);
+    // The world is kept a moment after it is shown; the profile is copied only once it is there.
+    await expect.poll(() => latestKeptWorldTime(page), { timeout: 20_000 }).toBeGreaterThan(0);
 
     // Clear session slices so every test using the warm cache starts from a clean default session.
     // Navigate to an empty same-origin document so the app's pagehide handler doesn't re-write slices.
