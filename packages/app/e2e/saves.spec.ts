@@ -169,14 +169,16 @@ test('a save changed in another tab is followed when moved, and never written ov
   await page.getByTestId('save-world').click();
   await expect.poll(() => savedFiles(page)).toEqual(['elder-coast.fantasymap.json']);
 
-  // Tab B opens that save, renames it to Other, then saves a changed world as a new Elder Coast,
-  // so the file tab A saved to now holds a different world.
+  // Tab A goes to the background, as it does when a second tab opens in front of it: that is when
+  // a tab writes down its session. (A test tab is never hidden, so it is told it was.)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+
+  // Tab B opens on the same world, tied to the same save. It renames the save to Other, then saves
+  // a changed world as a new Elder Coast, so the file tab A saved to now holds a different world.
   const b = await context.newPage();
   await openStudio(b);
-  await b.getByTestId('open-saves').click();
-  await row(b, 'elder-coast').getByTestId('load-save').click();
-  await buildWith(b, () => b.getByTestId('confirm-load').click());
   await expect(b.getByTestId('world-name')).toHaveText('Elder Coast');
+  await expect(b.getByTestId('save-copy')).toBeVisible();
   await nameWorld(b, 'Other');
   await b.getByTestId('save-world').click();
   await expect.poll(() => savedFiles(b)).toEqual(['other.fantasymap.json']);
