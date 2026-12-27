@@ -31,6 +31,12 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
+/// The JSB bytes of the world held by a snapshot from `WorldHandle::encode_world_snapshot`.
+#[wasm_bindgen]
+pub fn world_snapshot_to_jsb(snapshot: &[u8]) -> Result<Vec<u8>, JsError> {
+    pipeline::LoadedWorld::snapshot_to_jsb(snapshot).map_err(err)
+}
+
 /// `rescaleWorldState(state, mapWidthKm)`.
 #[wasm_bindgen]
 pub fn rescale_world_state(state: &[u8], map_width_km: f64) -> Result<Vec<u8>, JsError> {
@@ -164,6 +170,11 @@ impl WorldHandle {
     /// Encodes the resident world to JSB bytes.
     pub fn encode_world_jsb(&self) -> Result<Vec<u8>, JsError> {
         self.world.to_jsb().map_err(err)
+    }
+
+    /// The resident world as a snapshot (`fmg_worldgen::snapshot`): packed, not yet compressed.
+    pub fn encode_world_snapshot(&self) -> Result<Vec<u8>, JsError> {
+        self.world.to_snapshot().map_err(err)
     }
 
     /// Encodes the resident world without heavy vector geometry (`landmassPolygons`,

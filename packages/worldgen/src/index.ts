@@ -100,6 +100,13 @@ export {
   setFinishEdits,
   validateEditsWasm,
 } from './world-edits.js';
+export {
+  decodeWorldSnapshot,
+  encodeWorldSnapshot,
+  looksLikeWorldSnapshot,
+  MAX_SNAPSHOT_PACKED_BYTES,
+  SnapshotError,
+} from './world-snapshot.js';
 
 export type GenerationStage =
   | 'mesh'

@@ -310,3 +310,11 @@ impl RingSmoother<'_> {
         }
     }
 }
+
+/// The coastline polygons of `state`: the contour around its cells that are not water. They are
+/// a function of the world's seed, mesh and waterbody ids alone, so a snapshot rebuilds them.
+pub fn landmass_polygons(state: &crate::core::WorldState) -> Vec<Vec<[f64; 2]>> {
+    let hydro_seed = crate::core::derive_seed(state.meta.world_seed as f64, "stage:hydrology");
+    let wb = &state.cells.waterbody_id;
+    extract_contour_polygons(&state.meta, &state.mesh, |id| wb[id] != 0, crate::core::derive_seed(hydro_seed as f64, "landmass"))
+}

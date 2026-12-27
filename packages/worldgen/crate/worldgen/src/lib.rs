@@ -16,6 +16,7 @@ pub mod math;
 pub mod memo;
 pub mod pipeline;
 pub mod polygon_fill;
+pub mod snapshot;
 pub mod spatial_hit;
 pub mod summaries;
 pub mod terrain_tile;
