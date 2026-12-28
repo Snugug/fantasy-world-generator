@@ -4,67 +4,8 @@ use super::get_blob_power::{clamp, GRID_DIM};
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};
 
 use rustc_hash::FxHashSet;
-use std::f64::consts::PI;
 
 impl<'m> HeightmapGenerator<'m> {
-    /// `HeightmapGenerator.sculptAtollRing`.
-    pub fn sculpt_atoll_ring(&mut self) {
-        self.has_data = true;
-        let gap_a = self.rng.range(0.0, PI * 2.0);
-        let gap_b = gap_a + self.rng.range(2.2, 3.9);
-        let ellip_x = self.rng.range(0.27, 0.33);
-        let ellip_y = self.rng.range(0.27, 0.33);
-        let tilt = self.rng.range(-0.45, 0.45);
-        let cos_t = f64::cos(tilt);
-        let sin_t = f64::sin(tilt);
-
-        let (sx, sy) = (self.span_x, self.span_y);
-        for c in 0..self.mesh.cell_count as usize {
-            let dx = (self.cell_nx(c) - 0.5) * sx;
-            let dy = (self.cell_ny(c) - 0.5) * sy;
-            let ux = (dx * cos_t + dy * sin_t) / ellip_x;
-            let uy = (-dx * sin_t + dy * cos_t) / ellip_y;
-            let rx = self.raw_nx[c] as f64;
-            let ry = self.raw_ny[c] as f64;
-            let warp_r = 0.16 * self.warp_noise.fbm(rx * 5.2 + 1.9, ry * 5.2 - 2.7, 3);
-            let r = crate::math::len2(ux, uy) + warp_r;
-            let theta = f64::atan2(uy, ux);
-            let d_a = f64::atan2(f64::sin(theta - gap_a), f64::cos(theta - gap_a)).abs();
-            let d_b = f64::atan2(f64::sin(theta - gap_b), f64::cos(theta - gap_b)).abs();
-            let in_pass = d_a < 0.22 || d_b < 0.16;
-
-            if r < 0.62 {
-                self.h[c] = clamp(8.0 + r * 9.0, 4.0, 15.0) as f32;
-            } else if r <= 1.24 && !in_pass {
-                let crest = 1.0 - (r - 0.93).abs() / 0.31;
-                let motu_mod = 0.72 + 0.55 * self.warp_noise.fbm(rx * 11.5 - 4.1, ry * 11.5 + 3.3, 3);
-                self.h[c] = clamp(14.0 + crest * 22.0 * motu_mod, 10.0, 42.0) as f32;
-            } else if in_pass && r <= 1.32 {
-                self.h[c] = 9.0;
-            } else {
-                let outer = clamp((r - 1.24) / 0.6, 0.0, 1.0);
-                self.h[c] = clamp(13.0 * (1.0 - outer) + 3.0, 2.0, 14.0) as f32;
-            }
-        }
-
-        let ring_count = 18;
-        for i in 0..ring_count {
-            let theta = (i as f64 / ring_count as f64) * PI * 2.0 + self.rng.range(-0.08, 0.08);
-            let d_a = f64::atan2(f64::sin(theta - gap_a), f64::cos(theta - gap_a)).abs();
-            let d_b = f64::atan2(f64::sin(theta - gap_b), f64::cos(theta - gap_b)).abs();
-            if d_a < 0.28 || d_b < 0.22 {
-                continue;
-            }
-            let lx = f64::cos(theta) * ellip_x * 0.93;
-            let ly = f64::sin(theta) * ellip_y * 0.93;
-            let cx = clamp(0.5 + (lx * cos_t - ly * sin_t) / sx, 0.14, 0.86);
-            let cy = clamp(0.5 + (lx * sin_t + ly * cos_t) / sy, 0.14, 0.86);
-            let cell = self.find_cell_at_norm(cx, cy);
-            let peak = self.rng.range(10.0, 20.0);
-            self.add_one_hill_at_cell(cell, peak, false);
-        }
-    }
-
     /// Greedy Delaunay walk in canonical `[0, span_x] × [0, span_y]` space.
     pub fn find_canonical_cell(&self, u_target: f64, v_target: f64, hint_cell: i64) -> usize {
         let (sx, sy) = (self.span_x, self.span_y);
