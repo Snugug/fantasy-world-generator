@@ -110,6 +110,7 @@ fn push_borders_and_roads(out: &mut Vec<StudioPassSpec>, p: &StudioThemePalette)
             params0: [1.0, 1.0, road_pass, 0.0],
             color_a: p.route_stroke,
             color_b: p.route_sea_stroke,
+            color_c: p.route_casing,
             ..base_studio_pass(StudioLayerId::Routes, ShaderFamily::Line, StencilMode::None, 0.0, p.route_opacity)
         });
     }

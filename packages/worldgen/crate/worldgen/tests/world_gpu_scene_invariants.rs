@@ -152,6 +152,10 @@ fn world_gpu_scene_chunks_and_rtc_precision_are_valid() {
     assert!(!scene.polities.indices.is_empty());
     assert!(!scene.coastlines.segments.is_empty());
 
+    let has_full_trails = scene.routes.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|s| s[7] < 1.5);
+    let has_overview_trails = scene.overview.routes.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|s| s[7] < 1.5);
+    assert_eq!(has_overview_trails, has_full_trails, "overview.routes must preserve trails (cat == 1)");
+
     let [x0, y0, x1, y1] = scene.world_merc_bounds;
     let all_vis = scene.visible_chunks(x0, y0, x1, y1);
     assert!(!all_vis.is_empty());

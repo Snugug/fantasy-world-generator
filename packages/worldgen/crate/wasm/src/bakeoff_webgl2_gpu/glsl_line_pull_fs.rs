@@ -154,24 +154,41 @@ void main() {
     bool pass_deck = road_pass > 1.5;
     bool is_bridge = cat <= 3.5 && v_tunnel.x > 2.5 && v_tunnel.x < 3.5;
     bool is_ferry = cat <= 3.5 && v_tunnel.x > 3.5;
+    vec3 road_casing = tile.color_c.a > 0.001 ? tile.color_c.rgb : vec3(0.98, 0.96, 0.91);
+    float road_casing_a = tile.color_c.a > 0.001 ? tile.color_c.a : 0.94;
     if (cat > 3.5) {
-      if (pass_deck) discard;
-      stroke = tile.color_b.a > 0.001 ? tile.color_b : vec4(0.88, 0.94, 1.0, 0.62);
-      if (fract(s_px / 12.0) > 0.48) discard;
+      vec4 sea_col = tile.color_b.a > 0.001 ? tile.color_b : vec4(0.95, 0.98, 1.0, 0.92);
+      float sea_lum = dot(sea_col.rgb, vec3(0.2126, 0.7152, 0.0722));
+      vec3 sea_casing = sea_lum > 0.5 ? vec3(0.10, 0.21, 0.36) : road_casing;
+      float sea_casing_a = sea_lum > 0.5 ? 0.68 : 0.84;
+      LineEval ev = eval_cased_dash(
+        sea_casing, sea_col.rgb, sea_casing_a, max(sea_col.a, 0.90),
+        14.0, 7.2, 0.75, 0.52, false,
+        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+      );
+      if (ev.aa < 0.02) discard;
+      stroke = ev.stroke;
+      aa = ev.aa;
     } else if (is_ferry) {
-      if (pass_deck) discard;
-      vec3 ferry_col = tile.color_b.a > 0.001
-        ? mix(tile.color_b.rgb, vec3(0.96, 0.98, 1.0), 0.35)
-        : vec3(0.92, 0.96, 1.0);
-      if (fract(s_px / 9.5) > 0.54) discard;
-      stroke = vec4(ferry_col, 0.88);
+      vec4 sea_col = tile.color_b.a > 0.001 ? tile.color_b : vec4(0.95, 0.98, 1.0, 0.92);
+      float sea_lum = dot(sea_col.rgb, vec3(0.2126, 0.7152, 0.0722));
+      vec3 ferry_col = sea_lum > 0.5 ? mix(sea_col.rgb, vec3(0.97, 0.99, 1.0), 0.35) : sea_col.rgb;
+      vec3 ferry_casing = sea_lum > 0.5 ? vec3(0.10, 0.21, 0.36) : road_casing;
+      LineEval ev = eval_cased_dash(
+        ferry_casing, ferry_col, sea_lum > 0.5 ? 0.72 : 0.86, 0.94,
+        9.5, 5.0, 0.65, 0.52, false,
+        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+      );
+      if (ev.aa < 0.02) discard;
+      stroke = ev.stroke;
+      aa = ev.aa;
     } else if (is_bridge) {
       float casing_mask = 1.0 - smoothstep(0.92 - aa_y, 1.0, abs_y);
       float coping_mask = 1.0 - smoothstep(0.72 - aa_y, 0.72 + aa_y, abs_y);
       float deck_mask = 1.0 - smoothstep(0.54 - aa_y, 0.54 + aa_y, abs_y);
       vec3 parapet = vec3(0.14, 0.08, 0.05);
       vec3 coping = cat > 2.5 ? vec3(0.92, 0.88, 0.80) : vec3(0.84, 0.78, 0.68);
-      vec3 deck_col = cat > 2.5 ? vec3(0.88, 0.62, 0.30) : vec3(0.78, 0.65, 0.46);
+      vec3 deck_col = cat > 2.5 ? vec3(0.92, 0.62, 0.22) : vec3(0.78, 0.65, 0.46);
       float plank_period = max(9.0, half_w * 0.85);
       float plank_half = max(0.75, plank_period * 0.085);
       float plank = (1.0 - smoothstep(plank_half, plank_half + 0.70, abs(mod(s_px, plank_period) - plank_period * 0.5))) * smoothstep(2.0, 3.6, half_w);
@@ -188,23 +205,36 @@ void main() {
       aa = ev.aa;
     } else if (cat > 2.5) {
       if (dash_period > 0.5 && fract(s_px / (dash_period * 1.8)) > 0.78) discard;
-      float core_edge = mix(0.48, 0.56, smoothstep(8.0, 12.0, frame.zoom));
-      float casing_mask = 1.0 - smoothstep(0.88 - aa_y, 1.0, abs_y);
+      float core_edge = mix(0.56, 0.62, smoothstep(8.0, 12.0, frame.zoom));
+      float casing_mask = 1.0 - smoothstep(0.92 - aa_y, 1.0, abs_y);
       float core_mask = 1.0 - smoothstep(core_edge - aa_y, core_edge + aa_y, abs_y);
-      vec3 kerb_col = vec3(0.26, 0.13, 0.06);
-      vec3 road_fill = mix(stroke.rgb, vec3(0.85, 0.53, 0.20), mix(0.72, 1.0, smoothstep(8.0, 12.0, frame.zoom)));
-      LineEval ev = eval_two_pass_road(kerb_col, road_fill, casing_mask, core_mask, max(stroke.a, 0.96), pass_casing, pass_deck);
+      vec3 kerb_col = vec3(0.22, 0.10, 0.04);
+      vec3 road_fill = mix(stroke.rgb, vec3(0.92, 0.62, 0.22), mix(0.78, 1.0, smoothstep(8.0, 12.0, frame.zoom)));
+      LineEval ev = eval_two_pass_road(kerb_col, road_fill, casing_mask, core_mask, max(stroke.a, 0.98), pass_casing, pass_deck);
       if (ev.aa < 0.02) discard;
       stroke = ev.stroke;
       aa = ev.aa;
     } else if (cat > 1.5) {
-      if (pass_deck) discard;
-      if (fract(s_px / (dash_period > 0.5 ? dash_period : 11.0)) > 0.60) discard;
-      stroke.a *= 0.85;
+      float period = dash_period > 0.5 ? dash_period : 14.0;
+      LineEval ev = eval_cased_dash(
+        road_casing, stroke.rgb, road_casing_a, max(stroke.a, 0.96),
+        period, period * 0.60, 0.0, 0.58, true,
+        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+      );
+      if (ev.aa < 0.02) discard;
+      stroke = ev.stroke;
+      aa = ev.aa;
     } else {
-      if (pass_deck) discard;
-      if (fract(s_px / (dash_period > 0.5 ? (dash_period * 0.75) : 6.5)) > 0.45) discard;
-      stroke.a *= 0.66;
+      float period = dash_period > 0.5 ? (dash_period * 0.75) : 9.0;
+      vec3 trail_ink = mix(stroke.rgb, vec3(0.11, 0.06, 0.03), 0.50);
+      LineEval ev = eval_cased_dash(
+        road_casing, trail_ink, max(road_casing_a, 0.94), 0.98,
+        period, period * 0.46, 0.72, 0.56, false,
+        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+      );
+      if (ev.aa < 0.02) discard;
+      stroke = ev.stroke;
+      aa = ev.aa;
     }
   } else if (taper_by_scalar_a > 0.5 && !is_border && route_mode < 0.5) {
     float px_half_w = max(v_aaBand.y > 0.001 ? v_aaBand.x : v_lineMetrics.y, 0.70);

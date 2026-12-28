@@ -138,23 +138,27 @@ void main() {
       ? max(line_width_px, 3.4) * pow(1.26, clamp(frame.zoom - 4.5, -0.8, 5.5))
       : max(line_width_px * 0.72, 2.8) * pow(1.22, clamp(frame.zoom - 4.5, -0.7, 5.5));
   } else if (route_mode > 0.5) {
-    float cat_width = cat > 3.5 ? 0.95 : (cat > 2.5 ? 2.45 : (cat > 1.5 ? 1.12 : 0.70));
-    float route_zoom = cat > 3.5
-      ? pow(1.14, clamp(frame.zoom - 4.8, -1.1, 4.5))
-      : mix(1.28, 1.0, smoothstep(5.5, 7.8, frame.zoom));
-    desired_width_px = cat_width * max(line_width_px, 0.5) * route_zoom;
-    if (cat < 1.5) visibility = smoothstep(4.1, 5.5, frame.zoom);
-    else if (cat < 2.5) visibility = smoothstep(2.6, 3.6, frame.zoom);
+    float zoom_t = smoothstep(3.0, 7.0, frame.zoom);
+    float base_route_px = cat > 3.5
+      ? mix(2.25, 2.80, zoom_t)
+      : (cat > 2.5
+        ? mix(4.10, 4.95, zoom_t)
+        : (cat > 1.5 ? mix(2.70, 3.30, zoom_t) : mix(2.20, 2.75, zoom_t)));
+    desired_width_px = base_route_px * max(line_width_px, 0.5);
+    if (cat < 1.5) visibility = smoothstep(2.6, 3.4, frame.zoom);
+    else if (cat < 2.5) visibility = smoothstep(2.2, 3.0, frame.zoom);
     if (cat < 3.5 && frame.px_per_meter > 0.0) {
-      float road_meters = cat > 2.5 ? 12.0 : (cat > 1.5 ? 7.5 : 4.0);
+      float road_meters = cat > 2.5 ? 12.0 : (cat > 1.5 ? 7.5 : 4.5);
       float city_floor_px = cat > 2.5
-        ? mix(2.75, 4.4, smoothstep(7.2, 13.5, frame.zoom))
-        : (cat > 1.5 ? mix(1.20, 2.6, smoothstep(7.2, 14.0, frame.zoom))
-                     : mix(0.75, 1.8, smoothstep(7.2, 15.0, frame.zoom)));
+        ? mix(4.80, 5.80, smoothstep(7.2, 13.5, frame.zoom))
+        : (cat > 1.5 ? mix(3.25, 3.90, smoothstep(7.2, 14.0, frame.zoom))
+                     : mix(2.70, 3.25, smoothstep(7.2, 15.0, frame.zoom)));
       desired_width_px = mix(desired_width_px, max(road_meters * frame.px_per_meter, city_floor_px), smoothstep(7.0, 8.2, frame.zoom));
     }
-    if (cat <= 3.5 && pv.fmeta.w > 2.5 && pv.fmeta.w < 3.5) {
-      desired_width_px = max(desired_width_px * 1.18, 3.2);
+    if (cat <= 3.5 && pv.fmeta.w > 3.5) {
+      desired_width_px = max(desired_width_px, 2.75);
+    } else if (cat <= 3.5 && pv.fmeta.w > 2.5 && pv.fmeta.w < 3.5) {
+      desired_width_px = max(desired_width_px * 1.18, 3.6);
     }
   }
 

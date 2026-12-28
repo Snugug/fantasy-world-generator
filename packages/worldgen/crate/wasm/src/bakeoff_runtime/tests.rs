@@ -238,3 +238,30 @@ fn routes_and_rails_have_no_zoom_dead_zone_and_routes_are_two_pass_everywhere() 
     assert_eq!(muni_passes.len(), 2);
     assert!(muni_passes.iter().all(|p| !p.visible_at_zoom(5.79) && p.visible_at_zoom(5.8)));
 }
+
+#[test]
+fn all_themes_provide_high_contrast_cased_route_palettes() {
+    use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+
+    let rel_lum = |c: [f32; 4]| -> f32 {
+        let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    };
+    let contrast = |a: [f32; 4], b: [f32; 4]| -> f32 {
+        let (la, lb) = (rel_lum(a), rel_lum(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    };
+
+    for theme in ThemeId::ALL {
+        let plan = studio_draw_plan_ref(theme);
+        let route_passes: Vec<_> = plan.iter().filter(|p| p.layer == StudioLayerId::Routes).collect();
+        assert_eq!(route_passes.len(), 2, "{theme:?} routes must have 2 passes");
+        for pass in route_passes {
+            assert!(pass.opacity >= 0.92, "{theme:?} route opacity must stay crisp: {}", pass.opacity);
+            assert!(pass.color_a[3] >= 0.95, "{theme:?} route ink alpha too low");
+            assert!(pass.color_c[3] >= 0.90, "{theme:?} route casing alpha too low");
+            let cr = contrast(pass.color_a, pass.color_c);
+            assert!(cr >= 8.0, "{theme:?} route ink-to-casing contrast too low: {cr:.2}:1");
+        }
+    }
+}

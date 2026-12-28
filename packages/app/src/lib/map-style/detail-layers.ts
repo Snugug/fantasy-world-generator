@@ -19,6 +19,7 @@ export interface ThemeLinesConfig {
   routesVisible: boolean;
   routesOpacity: number;
   routesStroke: Rgba4;
+  routesAccent: Rgba4;
   routesSeaStroke: Rgba4;
   coastOpacity: number;
   coastWidthPx: number;
@@ -89,7 +90,7 @@ function createBorderAndRouteLayers(cfg: ThemeLinesConfig): MapLayerSpec[] {
       visible: cfg.routesVisible, opacity: cfg.routesOpacity,
       uniforms: {
         u_lineWidthPx: 1.0, u_taperByScalarA: 0, u_routeMode: 1,
-        u_strokeColor: cfg.routesStroke, u_seaStrokeColor: cfg.routesSeaStroke, u_dashPeriod: 0,
+        u_strokeColor: cfg.routesStroke, u_accentColor: cfg.routesAccent, u_seaStrokeColor: cfg.routesSeaStroke, u_dashPeriod: 0,
       },
     },
   ];

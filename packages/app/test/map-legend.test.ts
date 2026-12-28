@@ -1,5 +1,11 @@
 import { BIOMES, type TransportTechParams } from '@fantasy-maps/core';
-import { CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE, type MapStyleSpec } from '../src/lib/map-style/index.js';
+import {
+  BIOMES_CLIMATE_STYLE,
+  CLEAN_ATLAS_STYLE,
+  FANTASY_PARCHMENT_STYLE,
+  HYPSOMETRIC_RELIEF_STYLE,
+  type MapStyleSpec,
+} from '../src/lib/map-style/index.js';
 import { describe, expect, it } from 'vitest';
 import { mapLegend, type LegendSection } from '../src/lib/map-legend';
 
@@ -181,5 +187,66 @@ describe('the map key', () => {
     expect(cultSection).toBeDefined();
     expect(cultSection!.entries.map((e) => e.label)).toEqual(['Tirilmi']);
     expect(cultSection!.entries[0]!.description).toBe('Greco-Roman.');
+  });
+
+  it('gives every road tier and sea lane distinct cased styling with >= 3:1 WCAG AA contrast across all 4 styles', () => {
+    const relLum = (cssRgb: string): number => {
+      const m = cssRgb.match(/rgb\((\d+)\s+(\d+)\s+(\d+)/);
+      expect(m, `expected rgb() string, got ${cssRgb}`).not.toBeNull();
+      const ch = [Number(m![1]) / 255, Number(m![2]) / 255, Number(m![3]) / 255].map((c) =>
+        c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+    };
+    const contrast = (a: string, b: string): number => {
+      const la = relLum(a);
+      const lb = relLum(b);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+
+    for (const style of [CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE, HYPSOMETRIC_RELIEF_STYLE, BIOMES_CLIMATE_STYLE]) {
+      const sections = mapLegend(style, tech({}));
+      const paved = entry(sections, 'paved-road')!.sample;
+      const cart = entry(sections, 'unpaved-road')!.sample;
+      const trail = entry(sections, 'trail')!.sample;
+      const sea = entry(sections, 'sea-lane')!.sample;
+
+      expect(paved.kind === 'line' && paved.pattern).toBe('cased');
+      expect(cart.kind === 'line' && cart.pattern).toBe('cased-dashed');
+      expect(cart.kind === 'line' && cart.continuousCasing).toBe(true);
+      expect(trail.kind === 'line' && trail.pattern).toBe('cased-dashed');
+      expect(trail.kind === 'line' && trail.continuousCasing).toBe(false);
+      expect(sea.kind === 'line' && sea.pattern).toBe('cased-dashed');
+
+      if (paved.kind === 'line' && cart.kind === 'line' && trail.kind === 'line' && sea.kind === 'line') {
+        expect(contrast(paved.color, paved.accent!)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(cart.color, cart.accent!)).toBeGreaterThanOrEqual(7.0);
+        expect(contrast(trail.color, trail.accent!)).toBeGreaterThanOrEqual(9.0);
+        expect(contrast(sea.color, sea.accent!)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(sea.color, sea.backdrop!)).toBeGreaterThanOrEqual(3.5);
+
+        // Lock clear visual width ladder matching the WebGL2 line shader (paved >= 1.4x cart >= 1.15x trail).
+        expect(paved.widthPx! / cart.widthPx!).toBeGreaterThanOrEqual(1.4);
+        expect(cart.widthPx! / trail.widthPx!).toBeGreaterThanOrEqual(1.15);
+
+        // Lock 1:1 round-cap dash fidelity against `eval_cased_dash` (cart 8.4/5.6, trail 4.14/4.86, sea 7.2/6.8).
+        const drawnOnOff = (s: Extract<typeof cart, { kind: 'line' }>) => {
+          const coreW = s.widthPx! * s.coreRatio!;
+          return [s.dash![0] + coreW, s.dash![1] - coreW] as const;
+        };
+        const [cartOn, cartOff] = drawnOnOff(cart);
+        expect(cartOn).toBeCloseTo(8.4, 1);
+        expect(cartOff).toBeCloseTo(5.6, 1);
+        expect(cart.casingOpacity).toBeCloseTo(0.78, 2);
+
+        const [trailOn, trailOff] = drawnOnOff(trail);
+        expect(trailOn).toBeCloseTo(4.14, 1);
+        expect(trailOff).toBeCloseTo(4.86, 1);
+
+        const [seaOn, seaOff] = drawnOnOff(sea);
+        expect(seaOn).toBeCloseTo(7.2, 1);
+        expect(seaOff).toBeCloseTo(6.8, 1);
+      }
+    }
   });
 });
