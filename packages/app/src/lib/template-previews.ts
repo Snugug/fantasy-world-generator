@@ -6,21 +6,74 @@ import {
 } from '@fantasy-maps/core';
 import type { TemplatePreviewSheetSpec } from '../worker/protocol.js';
 import type { CanonicalLandmassTemplate } from './studioHelpers.js';
+import {
+  clearTemplatePreviewCache,
+  getCachedPreviewUrl,
+  getCachedTemplatePreviews,
+  previewCacheKey,
+  previewSpecKey,
+  setCachedPreviewUrl,
+  type PersistentPreviewStore,
+} from './template-preview-cache.js';
+import {
+  runLegacyTemplatePreviewLoader,
+  scheduleIdleTask,
+  type PreviewLoaderDeps,
+  type RenderPreviewUrl,
+} from './template-preview-legacy.js';
 import { rgbaToPngDataUrl } from './template-preview-png.js';
+
+export {
+  clearTemplatePreviewCache,
+  getCachedTemplatePreviews,
+  previewCacheKey,
+  previewSpecKey,
+  type PersistentPreviewStore,
+  type PreviewLoaderDeps,
+  type RenderPreviewUrl,
+};
 
 export const PREVIEW_WIDTH = 192;
 export const PREVIEW_HEIGHT = 108;
+/** Fixed canonical seed used for template picker thumbnails so seed rolls never regenerate them. */
+export const TEMPLATE_PREVIEW_SEED = 2026;
 const TARGET_PREVIEW_PIXELS = PREVIEW_WIDTH * PREVIEW_HEIGHT;
-const LEGACY_PREVIEW_WIDTH = 96;
-const LEGACY_PREVIEW_HEIGHT = 54;
-const PREVIEW_SEED = 2026;
 const BATCH_CHUNK_SIZE = 4;
-const MAX_CACHE_ENTRIES = 84;
 
 export interface PreviewDimensions {
   width: number;
   height: number;
   ratio: number;
+}
+
+/** Sheet framing properties that affect template thumbnail geometry (intentionally excludes `worldSeed`). */
+export interface TemplatePreviewSheetFraming {
+  formatId: MapFormatId;
+  orientation: MapOrientation;
+  landmassOrientation: MapOrientation;
+  rotationQuarterTurns: 0 | 1 | 2 | 3;
+  flipHorizontal: boolean;
+  flipVertical: boolean;
+}
+
+/**
+ * Builds the canonical full-resolution (`DEFAULT_TARGET_CELL_COUNT`) template preview spec for a
+ * sheet framing. Always stamps `TEMPLATE_PREVIEW_SEED` so rolling or typing a new `worldSeed`
+ * triggers zero thumbnail regenerations.
+ */
+export function templatePreviewSpecFor(
+  framing: TemplatePreviewSheetFraming,
+): TemplatePreviewSheetSpec {
+  return {
+    seed: TEMPLATE_PREVIEW_SEED,
+    formatId: framing.formatId,
+    orientation: framing.orientation,
+    landmassOrientation: framing.landmassOrientation,
+    rotationQuarterTurns: framing.rotationQuarterTurns,
+    flipHorizontal: framing.flipHorizontal,
+    flipVertical: framing.flipVertical,
+    targetCellCount: DEFAULT_TARGET_CELL_COUNT,
+  };
 }
 
 /**
@@ -41,79 +94,14 @@ export function previewDimensionsFor(
   return { width, height, ratio };
 }
 
-export function previewSpecKey(spec: TemplatePreviewSheetSpec): string {
-  return [
-    spec.seed >>> 0,
-    spec.formatId,
-    spec.orientation,
-    spec.landmassOrientation,
-    spec.rotationQuarterTurns,
-    spec.flipHorizontal ? 1 : 0,
-    spec.flipVertical ? 1 : 0,
-    spec.targetCellCount >>> 0,
-  ].join('|');
-}
-
-export function previewCacheKey(
-  id: CanonicalLandmassTemplate,
-  spec: TemplatePreviewSheetSpec,
-): string {
-  return `${id}|${previewSpecKey(spec)}`;
-}
-
-const DEFAULT_LEGACY_SPEC: TemplatePreviewSheetSpec = {
-  seed: PREVIEW_SEED,
+const DEFAULT_LEGACY_SPEC: TemplatePreviewSheetSpec = templatePreviewSpecFor({
   formatId: '16:9',
   orientation: 'landscape',
   landmassOrientation: 'landscape',
   rotationQuarterTurns: 0,
   flipHorizontal: false,
   flipVertical: false,
-  targetCellCount: DEFAULT_TARGET_CELL_COUNT,
-};
-
-/** Bounded LRU cache of PNG data URLs keyed by `(template, full sheet spec)`. */
-const cache = new Map<string, string>();
-
-function cacheGet(key: string): string | undefined {
-  const val = cache.get(key);
-  if (val === undefined) return undefined;
-  cache.delete(key);
-  cache.set(key, val);
-  return val;
-}
-
-function cacheSet(key: string, url: string): void {
-  if (cache.has(key)) cache.delete(key);
-  cache.set(key, url);
-  while (cache.size > MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
-  }
-}
-
-/** Returns already-cached preview URLs for `ids` under `spec` synchronously (zero flicker). */
-export function getCachedTemplatePreviews(
-  ids: readonly CanonicalLandmassTemplate[],
-  spec: TemplatePreviewSheetSpec,
-): Partial<Record<CanonicalLandmassTemplate, string>> {
-  const found: Partial<Record<CanonicalLandmassTemplate, string>> = {};
-  for (const id of ids) {
-    const url = cacheGet(previewCacheKey(id, spec));
-    if (url !== undefined) found[id] = url;
-  }
-  return found;
-}
-
-function scheduleIdle(task: () => void): () => void {
-  if (typeof requestIdleCallback === 'function') {
-    const handle = requestIdleCallback(task, { timeout: 1000 });
-    return () => cancelIdleCallback(handle);
-  }
-  const handle = setTimeout(task, 16);
-  return () => clearTimeout(handle);
-}
+});
 
 /** Yields to the browser input/paint queue using `scheduler.yield()` when available. */
 async function yieldToMain(): Promise<void> {
@@ -136,6 +124,7 @@ export interface SpecPreviewLoaderOptions {
   renderBatch: WorkerBatchRenderer;
   priority: 'idle' | 'eager';
   debounceMs?: number;
+  persistentStore?: PersistentPreviewStore | null;
   scheduleIdle?: (task: () => void) => () => void;
   yieldStep?: () => Promise<void>;
 }
@@ -159,12 +148,14 @@ function buildPreviewChunks(
 
 class SpecPreviewRunner implements PreviewLoadHandle {
   private readonly dims: PreviewDimensions;
-  private readonly chunks: CanonicalLandmassTemplate[][];
+  private chunks: CanonicalLandmassTemplate[][] = [];
   private readonly idleFn: (task: () => void) => () => void;
   private readonly yieldFn: () => Promise<void>;
+  private readonly persistentStore: PersistentPreviewStore | null;
   private priority: 'idle' | 'eager';
   private stopped = false;
   private warned = false;
+  private hydrating = false;
   private cancelWait: () => void = () => {};
   private running = false;
 
@@ -175,15 +166,43 @@ class SpecPreviewRunner implements PreviewLoadHandle {
     private readonly options: SpecPreviewLoaderOptions,
   ) {
     this.dims = previewDimensionsFor(spec.formatId, spec.orientation);
-    this.chunks = buildPreviewChunks(pending);
-    this.idleFn = options.scheduleIdle ?? scheduleIdle;
+    this.idleFn = options.scheduleIdle ?? scheduleIdleTask;
     this.yieldFn = options.yieldStep ?? yieldToMain;
+    this.persistentStore = options.persistentStore ?? null;
     this.priority = options.priority;
-    this.scheduleNext(options.debounceMs ?? 0);
+    if (this.persistentStore) {
+      this.hydrating = true;
+      void this.hydrateThenSchedule(pending, options.debounceMs ?? 0);
+    } else {
+      this.chunks = buildPreviewChunks(pending);
+      this.scheduleNext(options.debounceMs ?? 0);
+    }
+  }
+
+  private async hydrateThenSchedule(
+    pending: readonly CanonicalLandmassTemplate[],
+    debounceMs: number,
+  ): Promise<void> {
+    const persisted = await this.persistentStore!.load(pending, this.spec);
+    this.hydrating = false;
+    if (this.stopped) return;
+    const remaining: CanonicalLandmassTemplate[] = [];
+    for (const id of pending) {
+      const url = persisted[id];
+      if (url !== undefined) {
+        setCachedPreviewUrl(previewCacheKey(id, this.spec), url);
+        this.onReady(id, url);
+      } else {
+        remaining.push(id);
+      }
+    }
+    if (remaining.length === 0 || this.stopped) return;
+    this.chunks = buildPreviewChunks(remaining);
+    this.scheduleNext(debounceMs);
   }
 
   private scheduleNext(delayMs: number): void {
-    if (this.stopped || this.running || this.chunks.length === 0) return;
+    if (this.stopped || this.running || this.hydrating || this.chunks.length === 0) return;
     this.cancelWait();
     if (delayMs > 0) {
       const handle = setTimeout(() => {
@@ -212,12 +231,17 @@ class SpecPreviewRunner implements PreviewLoadHandle {
       const res = await this.options.renderBatch(chunk, this.dims.width, this.dims.height, this.spec);
       if (this.stopped) return;
       const frameBytes = res.width * res.height * 4;
+      const persistedBatch: Array<{ id: CanonicalLandmassTemplate; url: string }> = [];
       for (let i = 0; i < chunk.length; i++) {
         const id = chunk[i]!;
         const slice = res.rgba.subarray(i * frameBytes, (i + 1) * frameBytes);
         const url = rgbaToPngDataUrl(slice, res.width, res.height);
-        cacheSet(previewCacheKey(id, this.spec), url);
+        setCachedPreviewUrl(previewCacheKey(id, this.spec), url);
+        persistedBatch.push({ id, url });
         this.onReady(id, url);
+      }
+      if (this.persistentStore && persistedBatch.length > 0) {
+        void this.persistentStore.save(persistedBatch, this.spec);
       }
     } catch (err) {
       if (!this.warned && !this.stopped) {
@@ -238,14 +262,14 @@ class SpecPreviewRunner implements PreviewLoadHandle {
   promoteToEager(): void {
     if (this.stopped || this.priority === 'eager') return;
     this.priority = 'eager';
-    if (!this.running && this.chunks.length > 0) this.scheduleNext(0);
+    if (!this.running && !this.hydrating && this.chunks.length > 0) this.scheduleNext(0);
   }
 }
 
 /**
  * Loads full-resolution template previews matching `spec` off the main thread via the world
- * worker. Cached entries are reported synchronously; uncached entries stream in chunks (active
- * template first, then Rayon parallel batches of 4), yielding between batches so UI stays smooth.
+ * worker. In-memory cached entries are reported synchronously; persistent-cache hits hydrate
+ * without invoking the worker; only uncached entries stream in Rayon parallel chunks.
  */
 export function loadTemplatePreviewsForSpec(
   ids: readonly CanonicalLandmassTemplate[],
@@ -255,39 +279,13 @@ export function loadTemplatePreviewsForSpec(
 ): PreviewLoadHandle {
   const pending: CanonicalLandmassTemplate[] = [];
   for (const id of new Set(ids)) {
-    const url = cacheGet(previewCacheKey(id, spec));
+    const url = getCachedPreviewUrl(previewCacheKey(id, spec));
     if (url !== undefined) onReady(id, url);
     else pending.push(id);
   }
   if (pending.length === 0) return { cancel: () => {}, promoteToEager: () => {} };
   return new SpecPreviewRunner(pending, spec, onReady, options);
 }
-
-export type RenderPreviewUrl = (
-  id: CanonicalLandmassTemplate,
-  width: number,
-  height: number,
-  seed: number,
-) => string;
-
-export interface PreviewLoaderDeps {
-  /** Loads the renderer; by default a dynamic import, so it is not in the main chunk. */
-  loadRenderer: () => Promise<RenderPreviewUrl>;
-  /** Runs `task` when the main thread is idle; returns a cancel function. */
-  scheduleIdle: (task: () => void) => () => void;
-}
-
-const defaultDeps: PreviewLoaderDeps = {
-  loadRenderer: async () => {
-    const [{ initWorldgen }, { renderTemplatePreviewUrl }] = await Promise.all([
-      import('@fantasy-maps/worldgen'),
-      import('./template-preview-render.js'),
-    ]);
-    await initWorldgen();
-    return renderTemplatePreviewUrl;
-  },
-  scheduleIdle,
-};
 
 /**
  * Legacy single-item idle preview loader (kept for backward-compatible unit tests and direct
@@ -296,53 +294,7 @@ const defaultDeps: PreviewLoaderDeps = {
 export function loadTemplatePreviews(
   ids: readonly CanonicalLandmassTemplate[],
   onReady: (id: CanonicalLandmassTemplate, url: string) => void,
-  deps: PreviewLoaderDeps = defaultDeps,
+  deps?: PreviewLoaderDeps,
 ): () => void {
-  const pending: CanonicalLandmassTemplate[] = [];
-  for (const id of new Set(ids)) {
-    const url = cacheGet(previewCacheKey(id, DEFAULT_LEGACY_SPEC));
-    if (url !== undefined) onReady(id, url);
-    else pending.push(id);
-  }
-  let stopped = false;
-  let warned = false;
-  let cancelScheduled: () => void = () => {};
-  if (pending.length === 0) return () => {};
-
-  const step = (render: RenderPreviewUrl) => {
-    if (stopped) return;
-    const id = pending.shift();
-    if (id === undefined) return;
-    const key = previewCacheKey(id, DEFAULT_LEGACY_SPEC);
-    let url = cacheGet(key);
-    if (url === undefined) {
-      try {
-        url = render(id, LEGACY_PREVIEW_WIDTH, LEGACY_PREVIEW_HEIGHT, PREVIEW_SEED);
-      } catch (err) {
-        if (!warned) console.warn(`[template-previews] preview "${id}" failed to render`, err);
-        warned = true;
-        url = '';
-      }
-      if (url) cacheSet(key, url);
-    }
-    if (url) onReady(id, url);
-    if (pending.length > 0) cancelScheduled = deps.scheduleIdle(() => step(render));
-  };
-
-  cancelScheduled = deps.scheduleIdle(() => {
-    deps.loadRenderer().then(
-      (render) => step(render),
-      (err) => console.warn('[template-previews] preview renderer failed to load', err),
-    );
-  });
-
-  return () => {
-    stopped = true;
-    cancelScheduled();
-  };
-}
-
-/** Test hook: forget rendered previews. */
-export function clearTemplatePreviewCache(): void {
-  cache.clear();
+  return runLegacyTemplatePreviewLoader(ids, DEFAULT_LEGACY_SPEC, TEMPLATE_PREVIEW_SEED, onReady, deps);
 }
