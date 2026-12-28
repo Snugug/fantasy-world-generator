@@ -55,16 +55,11 @@ fn sculpt_basin_and_rim(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, plan:
     let n = ctx.n;
     let is_rift = plan.archetype == MediterraneanArchetype::RiftTroughSea;
     for c in 0..n {
-        let u = ctx.cell_u[c] as f64;
-        let v = ctx.cell_v[c] as f64;
         let cx = ctx.cell_x[c] as f64;
         let cy = ctx.cell_y[c] as f64;
         let d = warped_basin_sdf(ctx, plan, c);
         let rolling = ctx.noise.fbm(cx * 3.0 - 2.4, cy * 3.0 + 4.1, 3) * 4.5
             + ctx.detail_noise.fbm(cx * 6.8 + 1.2, cy * 6.8 - 3.5, 2) * 1.8;
-
-        let edge_dist = u.min(1.0 - u).min(v).min(1.0 - v);
-        let rim_boost = smoothstep(0.08, 0.01, edge_dist) * 3.2;
 
         let h = if d < 1.18 {
             let shelf = smoothstep(0.45, 1.18, d);
@@ -78,7 +73,7 @@ fn sculpt_basin_and_rim(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, plan:
             } else {
                 0.0
             };
-            let base = 12.4 + coast_t * 11.2 + inland_rise + rim_boost * coast_t + rift_shoulder;
+            let base = 12.4 + coast_t * 11.2 + inland_rise + rift_shoulder;
             base + rolling * (0.28 + 0.52 * coast_t)
         };
         ctx.args.gen.h[c] = clamp(h, 2.0, 48.0) as f32;

@@ -161,20 +161,28 @@ impl MoistureGrid {
     }
 
     /// Humidity carried into bin (`gx`, `gy`) by eddies and by the prevailing wind, and the mean
-    /// elevation upwind; off the grid, air comes in at `inflow` over this bin's own height.
+    /// elevation upwind; off the grid, upwind and oceanic boundaries use `inflow`, while dry
+    /// continental outflow/lateral boundaries use zero-gradient Neumann continuation so eddy
+    /// mixing never pumps artificial maritime moisture backward onto clipped dry map borders.
     fn bin_flow(&self, grid_hum: &[f32], inflow: f64, gx: i64, gy: i64) -> BinFlow {
         let g = (gy * GRID_X as i64 + gx) as usize;
         let [wx, wy] = prevailing_wind_vector(self.lat[g] as f64);
+        let o_frac = self.ocean_frac[g] as f64;
+        let self_hum = grid_hum[g] as f64;
+        let self_elev = f64::max(0.0, self.elev[g] as f64);
         let (mut adv_weighted_hum, mut adv_weight_sum, mut upwind_elev_sum) = (0.0, 0.0, 0.0);
         let (mut eddy_hum_sum, mut eddy_weight_sum) = (0.0, 0.0);
         for &(ox, oy, inv_dist) in &NEIGHBOR_OFFSETS {
+            let align = (-(ox as f64) * wx - oy as f64 * wy) * inv_dist;
             let (nb_hum, nb_elev) = match bin_at(gx + ox, gy + oy) {
                 Some(ng) => (grid_hum[ng] as f64, f64::max(0.0, self.elev[ng] as f64)),
-                None => (inflow, f64::max(0.0, self.elev[g] as f64)),
+                None => {
+                    let off_hum = if align > 0.02 { inflow } else { o_frac * inflow + (1.0 - o_frac) * self_hum };
+                    (off_hum, self_elev)
+                }
             };
             eddy_hum_sum += nb_hum * inv_dist;
             eddy_weight_sum += inv_dist;
-            let align = (-(ox as f64) * wx - oy as f64 * wy) * inv_dist;
             if align > 0.02 {
                 adv_weighted_hum += nb_hum * align;
                 upwind_elev_sum += nb_elev * align;
@@ -183,7 +191,7 @@ impl MoistureGrid {
         }
         let eddy_hum = eddy_hum_sum / eddy_weight_sum;
         let adv_hum = if adv_weight_sum > 0.0 { adv_weighted_hum / adv_weight_sum } else { eddy_hum };
-        let up_elev = if adv_weight_sum > 0.0 { upwind_elev_sum / adv_weight_sum } else { f64::max(0.0, self.elev[g] as f64) };
+        let up_elev = if adv_weight_sum > 0.0 { upwind_elev_sum / adv_weight_sum } else { self_elev };
         BinFlow { eddy_hum, adv_hum, up_elev }
     }
 

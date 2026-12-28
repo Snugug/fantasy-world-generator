@@ -7,14 +7,20 @@ use super::types::{NaturalLandmark, NaturalLandmarkKind};
 use super::{neighbors, LandmarkBuild};
 use crate::core::{haversine_meters, VolcanoActivity};
 
-/// Unoccupied dry cells of at least 1200 m that no neighbour overtops, at least 35 km from any volcano.
+/// Unoccupied interior dry cells of at least 1200 m that no neighbour overtops, at least 35 km
+/// from any volcano. Clipped map-frame cells (`cell_boundary_flags == 1`) are excluded because
+/// their off-map neighbours are absent and rising border slopes otherwise create false peaks.
 fn peak_candidates(ctx: &LandmarkContext) -> Vec<u32> {
     let state = ctx.state;
     let elev = &state.cells.elevation_meters;
     let mut out = Vec::new();
     for c in 0..state.mesh.cell_count as usize {
         let e = elev[c];
-        if ctx.occupied[c] || e < 1_200.0 || state.cells.waterbody_id[c] != -1 {
+        if ctx.occupied[c]
+            || e < 1_200.0
+            || state.cells.waterbody_id[c] != -1
+            || state.mesh.cell_boundary_flags[c] == 1
+        {
             continue;
         }
         if neighbors(&state.mesh, c).iter().any(|&nb| elev[nb as usize] > e) {
