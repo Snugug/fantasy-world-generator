@@ -20,6 +20,10 @@ mod preview_cache;
 mod preview_ramp;
 mod preview_shade;
 pub mod run_template_script;
+mod taklamakan;
+mod taklamakan_archetypes;
+mod taklamakan_field;
+mod taklamakan_layout;
 
 pub use get_blob_power::is_boundary_open;
 pub use preview::{

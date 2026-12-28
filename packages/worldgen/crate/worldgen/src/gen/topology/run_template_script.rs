@@ -3,6 +3,7 @@
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, StraitDirection};
 use super::inland_sea::template_script_inland_sea;
 use super::isthmus::template_script_isthmus;
+use super::taklamakan::template_script_taklamakan;
 use crate::core::LandmassTemplate as T;
 
 /// `continents` and `continent`: two landmasses either side of a strait.
@@ -181,33 +182,6 @@ fn atoll_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     [0.08, 0.22]
 }
 
-/// `taklamakan`: a dry basin walled in by mountains on every side.
-fn taklamakan_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
-    gen.invert(0.5, InvertAxes::XY);
-    gen.add_hill(1, [20.0, 28.0], [0.30, 0.70], [0.30, 0.70], false);
-
-    gen.add_hill(5, [42.0, 60.0], [0.0, 0.12], [0.04, 0.96], false);
-    gen.add_hill(5, [42.0, 60.0], [0.88, 1.0], [0.04, 0.96], false);
-    gen.add_hill(6, [42.0, 60.0], [0.04, 0.96], [0.0, 0.14], false);
-    gen.add_hill(6, [42.0, 60.0], [0.04, 0.96], [0.86, 1.0], false);
-
-    gen.add_range(3, [58.0, 86.0], [0.0, 0.12], [0.06, 0.94], false);
-    gen.add_range(3, [58.0, 86.0], [0.88, 1.0], [0.06, 0.94], false);
-    gen.add_range(3, [58.0, 86.0], [0.06, 0.94], [0.0, 0.14], false);
-    gen.add_range(3, [58.0, 86.0], [0.06, 0.94], [0.86, 1.0], false);
-
-    gen.mask(-1.0);
-    let k = gen.rng.int(2.0, 3.0) as u32;
-    gen.add_pit(k, [8.0, 14.0], [0.44, 0.66], [0.36, 0.64]);
-    gen.smooth(2.2);
-    for h in gen.h.iter_mut() {
-        if (*h as f64) < 21.2 {
-            *h = (21.2 + *h as f64 * 0.12) as f32;
-        }
-    }
-    [0.85, 1.0]
-}
-
 /// Runs the height script of the world's template; returns its target land fraction range.
 pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     match gen.meta.params.template {
@@ -224,6 +198,6 @@ pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
         T::LowIsland => low_island_script(gen),
         T::Volcano => volcano_script(gen),
         T::Atoll => atoll_script(gen),
-        T::Taklamakan => taklamakan_script(gen),
+        T::Taklamakan => template_script_taklamakan(gen),
     }
 }
