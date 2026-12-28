@@ -5,7 +5,7 @@ import { compileTileBundleWasm, generateWorld } from '../src/index.js';
 const terrainOf = (state: WorldState, coord: { z: number; x: number; y: number }) => compileTileBundleWasm(state, coord)!.terrainField;
 
 describe('volcanic relief worldgen invariants', () => {
-  it.each<LandmassTemplate>(['continents', 'pangea', 'shattered', 'fractious'])(
+  it.each<LandmassTemplate>(['continents', 'pangea', 'shattered', 'fractious', 'volcano'])(
     '%s generates volcanoes whose relief raises the drawn terrain',
     (template) => {
       // Terrain claims only: no rail, airships or teleportation to plan.

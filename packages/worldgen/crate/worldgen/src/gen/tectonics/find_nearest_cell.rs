@@ -5,6 +5,8 @@ use super::build_warp_grid::{build_warp_grid, tectonic_regime, Hotspot, Internal
 use super::extract_tectonic_boundaries::eval_plate_partition;
 use super::generate_tectonic_topology::GenerateTectonicTopologyArgs;
 use super::plate_boundaries::{plate_boundary_fields, BoundaryFields, PlateLayout};
+use super::sculpt_volcano::VolcanoAnchor;
+use super::volcano_plates::VolcanoRegime;
 use crate::core::{create_prng, derive_seed, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
 use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans};
 use crate::gen::noise::{create_noise_2d, Noise2D};
@@ -48,6 +50,9 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
     bfs_run_id: u32,
     /// Mask of cells blocking strait crossings during continental ridge sculpting.
     pub continents_strait_block: Option<Vec<u8>>,
+    /// Geomorphic regime and sculpted edifice anchors for the `volcano` template.
+    pub volcano_regime: Option<VolcanoRegime>,
+    pub volcano_anchors: Vec<VolcanoAnchor>,
 }
 
 /// Each cell's canonical position: `(cell_u, cell_v)` in the unit square (flipped as the plates
@@ -132,7 +137,7 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-noise"));
     let detail_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-detail"));
     let warp = build_warp_grid(span_x, span_y, &noise);
-    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, .. } = build_regime_plates(tpl, span_x, span_y, &mut rng);
+    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, volcano_regime, .. } = build_regime_plates(tpl, span_x, span_y, &mut rng);
     let frame = cell_frame(&args.gen.raw_nx, &args.gen.raw_ny, n, span_x, span_y, flip_x, flip_y);
     for hs in hotspots.iter_mut() {
         hs.plate_idx = eval_plate_partition(hs.x, hs.y, &plates, &warp).best_idx;
@@ -181,6 +186,7 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
         bfs_change: vec![0f32; n],
         bfs_run_id: 0,
         continents_strait_block: None,
+        volcano_regime, volcano_anchors: Vec::new(),
     }
 }
 
