@@ -235,4 +235,36 @@ describe('open-boundary edge crowding prevention (#63)', () => {
       expect(strip5Ratio(m.s5Rural - m.s2Rural, m.totRural, m.s5Dry - m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.25);
     }
   }, 60_000);
+
+  it('prevents collinear per-side edge picket-fence lineups on 782171 mediterranean and unseen 32k seeds', () => {
+    const cases: Array<{ template: LandmassTemplate; seed: number }> = [
+      { template: 'mediterranean', seed: 782171 },
+      { template: 'peninsula', seed: 613904 },
+      { template: 'old-world', seed: 472819 },
+    ];
+    for (const { template, seed } of cases) {
+      const w = generateWorld({
+        worldSeed: seed,
+        targetCellCount: 32_000,
+        template,
+        aspectPreset: '16:9',
+        transportTech: NO_TRANSPORT,
+      });
+      const m = measureWorlds([w]);
+      expect(m.bndSett).toBe(0);
+      expect(m.bndRural).toBe(0);
+      for (let side = 0; side < 4; side++) {
+        const bins = new Array<number>(10).fill(0); // 0.5% UV strips across outer 5%
+        for (const s of w.settlements) {
+          const [u, v] = normUV(w, s.lon, s.lat);
+          const d = side === 0 ? u : side === 1 ? 1 - u : side === 2 ? v : 1 - v;
+          if (d >= 0 && d < 0.05) {
+            bins[Math.min(9, Math.floor(d / 0.005))]! += 1;
+          }
+        }
+        const outerMax = Math.max(bins[0]!, bins[1]!, bins[2]!, bins[3]!);
+        expect(outerMax, `${template} seed ${seed} side ${side} outer 0.5% UV spike`).toBeLessThanOrEqual(10);
+      }
+    }
+  }, 90_000);
 });

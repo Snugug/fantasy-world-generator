@@ -304,7 +304,7 @@ pub fn settlements_and_polities_place_candidate_burg(
     let ghosts = if tp.open_edge.has_open_edge() {
         let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
         let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
-        OpenEdgeGhosts::build(state, d_nn, "open-edge:settlement-ghosts")
+        OpenEdgeGhosts::build_with_inset(state, d_nn, 0.35, "open-edge:settlement-ghosts")
     } else {
         OpenEdgeGhosts::empty()
     };

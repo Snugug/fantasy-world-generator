@@ -105,7 +105,7 @@ pub(super) fn prepare_site_candidates(
         let dry_count = (0..n).filter(|&c| state.cells.waterbody_id[c] == -1 && state.cells.elevation_meters[c] >= 0.0).count();
         let dry_area_m2 = map_area_sq_meters(state) * (dry_count as f64 / f64::max(1.0, n as f64));
         let d_nn_rural = (dry_area_m2 / f64::max(1.0, target_site_count)).sqrt().max(min_site_spacing_m * 1.55);
-        OpenEdgeGhosts::build(state, d_nn_rural, "open-edge:rural-ghosts")
+        OpenEdgeGhosts::build_with_inset(state, d_nn_rural, 0.20, "open-edge:rural-ghosts")
     } else {
         OpenEdgeGhosts::empty()
     };

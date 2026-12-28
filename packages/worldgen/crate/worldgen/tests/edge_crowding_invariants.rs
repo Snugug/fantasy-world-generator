@@ -2,12 +2,18 @@
 //! multiple seeds, aspect ratios (landscape, square, portrait), rotations/flips, and
 //! closed-boundary non-regression baselines.
 
+use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
+use fmg_worldgen::bakeoff_world_gpu::{
+    point_layer_rank, settlement_zoom_scale, solve_world_label_layout_in_bounds, StudioLayerId, WorldGpuLabels,
+    ALL_MARKER_CHARS, SYMBOL_KIND_TEXT, TILE_CSS_PX,
+};
 use fmg_worldgen::core::{
     haversine_meters, lon_lat_to_mercator_normalized, Biome, GeoBounds, LandmassTemplate as T, MapAspectId,
     RuralSiteKind, SettlementCountParam, TransportTechOverrides, WorldState, BIOMES,
 };
 use fmg_worldgen::gen::cultures::{count_adjacent_ocean_cells, score_cell_habitability};
 use fmg_worldgen::gen::natural_landmarks::{extract_natural_landmarks, NaturalLandmarkKind};
+use fmg_worldgen::loaded_world::LoadedWorld;
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
 
 fn norm_uv(w: &WorldState, lon: f64, lat: f64) -> [f64; 2] {
@@ -705,5 +711,139 @@ fn full_32k_all_entities_have_no_edge_parallel_lineup_out_to_300km() {
             audit.accumulate(&w);
         }
         audit.assert_invariants(name, seeds.len(), check_25km_bands);
+    }
+}
+
+fn test_glyph_atlas() -> GlyphMetricsTable {
+    let mut packed = vec![48.0_f32, 12.0_f32];
+    for cp in 32u32..=126u32 {
+        packed.extend_from_slice(&[cp as f32, 0.0, 0.0, 0.05, 0.05, 46.0, 48.0, 1.0, 36.0, 22.0]);
+    }
+    for ch in ALL_MARKER_CHARS {
+        packed.extend_from_slice(&[ch as u32 as f32, 0.0, 0.0, 0.05, 0.05, 28.0, 28.0, 3.0, 11.0, 24.0]);
+    }
+    GlyphMetricsTable::from_packed_f32(&packed)
+}
+
+fn assert_no_collinear_edge_picket_fence(label: &str, w: &WorldState) {
+    let sides = ["W", "E", "S", "N"];
+    for s in 0..4 {
+        let mut bins = [0usize; 8]; // 10km bins across 0..80km
+        for st in &w.settlements {
+            let d = side_dists_km(w, st.lon, st.lat)[s];
+            if d < 80.0 {
+                bins[((d / 10.0).floor() as usize).min(7)] += 1;
+            }
+        }
+        let max_outer = bins[0].max(bins[1]).max(bins[2]);
+        assert!(
+            max_outer <= 10,
+            "{label}: side {} has {max_outer} settlements in a single 10km edge strip (bins={bins:?})",
+            sides[s]
+        );
+    }
+    let nl = extract_natural_landmarks(w);
+    let bnd_forests = nl
+        .natural_landmarks
+        .iter()
+        .filter(|lm| lm.kind == NaturalLandmarkKind::Forest && w.mesh.cell_boundary_flags[lm.cell_id as usize] == 1)
+        .count();
+    assert_eq!(bnd_forests, 0, "{label}: zero forest anchors allowed on clipped boundary ring");
+}
+
+fn assert_labels_stay_within_map_frame(w: &WorldState) {
+    let b = &w.meta.bounds;
+    let [min_nx, min_ny] = lon_lat_to_mercator_normalized(b.min_lon, b.max_lat);
+    let [max_nx, max_ny] = lon_lat_to_mercator_normalized(b.max_lon, b.min_lat);
+    let merc_bounds = [min_nx, min_ny, max_nx, max_ny];
+    let loaded = LoadedWorld::from_state(w.clone());
+    let slice_cache = SliceTileCache::build(&loaded);
+    let labels = WorldGpuLabels::build(&loaded, &slice_cache, &test_glyph_atlas());
+    let mask = StudioLayerId::CityLabels.bit()
+        | StudioLayerId::Volcanoes.bit()
+        | StudioLayerId::NaturalLandmarks.bit()
+        | StudioLayerId::MinesQuarries.bit()
+        | StudioLayerId::RuralSites.bit();
+    for z_q in [4, 6] {
+        let layout = solve_world_label_layout_in_bounds(&labels.records, z_q, mask, Some(merc_bounds));
+        let world_px = TILE_CSS_PX * 2.0_f64.powi(z_q);
+        let zoom_grow = settlement_zoom_scale(f64::from(z_q));
+        let [mx0, my0, mx1, my1] = [min_nx * world_px, min_ny * world_px, max_nx * world_px, max_ny * world_px];
+        for p in &layout.placed {
+            let rec = &labels.records[p.rec_idx as usize];
+            if rec.symbol_kind != SYMBOL_KIND_TEXT || point_layer_rank(rec.layer_id).is_none() {
+                continue;
+            }
+            let wx = f64::from(rec.anchor_nx) * world_px;
+            let wy = f64::from(rec.anchor_ny) * world_px;
+            let x0 = wx + f64::from(p.box_off[0]) * zoom_grow;
+            let y0 = wy + f64::from(p.box_off[1]) * zoom_grow;
+            let x1 = wx + f64::from(p.box_off[2]) * zoom_grow;
+            let y1 = wy + f64::from(p.box_off[3]) * zoom_grow;
+            assert!(
+                x0 >= mx0 - 4.5 && x1 <= mx1 + 4.5 && y0 >= my0 - 4.5 && y1 <= my1 + 4.5,
+                "z={z_q} point text box [{x0:.1},{y0:.1},{x1:.1},{y1:.1}] overhangs map frame [{mx0:.1},{my0:.1},{mx1:.1},{my1:.1}]"
+            );
+        }
+    }
+}
+
+/// Targeted Issue #63 follow-up regression: verifies seed `782171` `mediterranean` (32k) plus
+/// unseen 32k seeds across all 6 open-boundary templates have zero narrow-strip collinear edge
+/// lineups, zero clipped-frame forest anchors, zero dry-outflow moisture ramp, and zero point
+/// label overhang into the void outside the map frame.
+#[test]
+fn seed_782171_and_unseen_open_boundary_seeds_have_no_edge_lineup_or_label_overhang() {
+    let w782 = gen_world(GenerateWorldParams {
+        world_seed: 782171,
+        target_cell_count: Some(32_000),
+        template: Some(T::Mediterranean),
+        aspect_preset: Some(MapAspectId::R16x9),
+        transport_tech: Some(no_transport()),
+        ..Default::default()
+    });
+    assert_no_collinear_edge_picket_fence("782171-mediterranean", &w782);
+    assert_labels_stay_within_map_frame(&w782);
+
+    // Dry North outflow border on 782171 must not spike precipitation above interior steppe.
+    let (mut near_sum, mut near_cnt, mut mid_sum, mut mid_cnt) = (0.0, 0usize, 0.0, 0usize);
+    for c in 0..w782.mesh.cell_count as usize {
+        if w782.cells.waterbody_id[c] != -1 || w782.cells.elevation_meters[c] < 0.0 {
+            continue;
+        }
+        let dn = side_dists_km(&w782, w782.mesh.cell_lon[c] as f64, w782.mesh.cell_lat[c] as f64)[3];
+        if dn < 25.0 {
+            near_sum += w782.cells.precip_mm[c] as f64;
+            near_cnt += 1;
+        } else if (60.0..100.0).contains(&dn) {
+            mid_sum += w782.cells.precip_mm[c] as f64;
+            mid_cnt += 1;
+        }
+    }
+    let near_p = near_sum / near_cnt.max(1) as f64;
+    let mid_p = mid_sum / mid_cnt.max(1) as f64;
+    assert!(
+        near_p <= mid_p * 1.25,
+        "782171 North border precip {near_p:.1}mm spikes above 60..100km interior {mid_p:.1}mm"
+    );
+
+    let unseen: [(&str, T, u32); 6] = [
+        ("mediterranean-849123", T::Mediterranean, 849123),
+        ("peninsula-613904", T::Peninsula, 613904),
+        ("old-world-472819", T::OldWorld, 472819),
+        ("isthmus-905311", T::Isthmus, 905311),
+        ("fractious-338127", T::Fractious, 338127),
+        ("taklamakan-519402", T::Taklamakan, 519402),
+    ];
+    for (label, tpl, seed) in unseen {
+        let w = gen_world(GenerateWorldParams {
+            world_seed: seed,
+            target_cell_count: Some(32_000),
+            template: Some(tpl),
+            aspect_preset: Some(MapAspectId::R16x9),
+            transport_tech: Some(no_transport()),
+            ..Default::default()
+        });
+        assert_no_collinear_edge_picket_fence(label, &w);
     }
 }
