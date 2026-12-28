@@ -1,5 +1,6 @@
 //! Resolve settlement anchor helpers (`is_coastal_land_cell`, `resolve_settlement_anchor`, `compute_auto_settlement_count`) for polities.
 
+use super::open_edge::is_point_on_map_frame;
 use super::settlement_anchors::{AnchorIndex, SettlementAnchors};
 use super::rendered_dry_land::{bisect_inland_from_shore, near_any_waterfall};
 pub use super::rendered_dry_land::is_on_rendered_dry_land;
@@ -150,7 +151,11 @@ fn riverbank_anchor(state: &WorldState, f: &AnchorFrame, rv: &RiverVertex) -> Op
         for extra in [setback_base, setback_base + 70.0, setback_base + 150.0] {
             let (lx, ly) = at(sgn, dry_edge + extra);
             let (lx, ly) = (lx as f32 as f64, ly as f32 as f64);
-            if f.in_c_or_1ring(state, state.mesh.nearest_cell(lx, ly, f.c))
+            let near = state.mesh.nearest_cell(lx, ly, f.c);
+            let pushed_to_frame =
+                state.mesh.cell_boundary_flags[f.c] == 0 && state.mesh.cell_boundary_flags[near] == 1;
+            if !pushed_to_frame
+                && f.in_c_or_1ring(state, near)
                 && is_on_rendered_dry_land(state, lx, ly)
                 && !f.near_waterfall(state, lx, ly)
             {
@@ -196,6 +201,9 @@ fn nearest_shore_point(state: &WorldState, index: &AnchorIndex, f: &AnchorFrame,
     let reach = best_d2.sqrt() * 1.001;
     index.shore_points_near(target[1] - reach, target[1] + reach, |ri, pi| {
         let pt = &state.landmass_polygons[ri][pi];
+        if is_point_on_map_frame(*pt, &state.meta.bounds) {
+            return;
+        }
         let dx = pt[0] - target[0];
         let dy = pt[1] - target[1];
         let d2 = dx * dx + dy * dy;

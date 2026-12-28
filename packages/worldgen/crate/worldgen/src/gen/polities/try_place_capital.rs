@@ -1,5 +1,6 @@
 //! Try place capital (`SettlementsAndPolitiesTryPlaceCapital`, `max_neighbor_elev`, `first_living_culture_id`) for polities.
 
+use super::open_edge::OpenEdgeField;
 use super::settlement_anchors::SettlementAnchors;
 use super::found_capitals::{found_capitals, CapitalTools};
 use super::resolve_settlement_anchor::compute_auto_settlement_count;
@@ -30,6 +31,8 @@ pub struct SettlementsAndPolitiesTryPlaceCapital {
     pub polities: Vec<Polity>,
     /// The river mouths and the river vertices and shoreline points settlements anchor to.
     pub anchors: SettlementAnchors,
+    /// Clipped dry map-boundary distances and Ripley equal-area spacing correction.
+    pub open_edge: OpenEdgeField,
     pub rng: Prng,
     pub scores: Vec<f32>,
     pub settlements: Vec<Settlement>,
@@ -163,16 +166,17 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let mut toponym_rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities:toponyms"));
     let n = state.mesh.cell_count as usize;
     let scores = habitability_scores(state, n);
-    let candidates = ranked_candidates(&scores);
     let meta = &state.meta;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
+    let open_edge = OpenEdgeField::build(state, diag_meters * 0.25, 0.0);
+    let candidates = ranked_candidates(&scores);
     let target_settlement_count = match meta.params.settlement_count {
         SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
         SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
     };
     let anchors = SettlementAnchors::new(state);
-    let tools = CapitalTools { anchors: &anchors, rng: &mut rng, toponym_rng: &mut toponym_rng };
+    let tools = CapitalTools { anchors: &anchors, open_edge: &open_edge, rng: &mut rng, toponym_rng: &mut toponym_rng };
     let capitals = found_capitals(state, tools, &candidates, &scores, diag_meters);
     let polities = &capitals.polities;
     // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
@@ -200,6 +204,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         placed_cells: capitals.placed_cells,
         polities: capitals.polities,
         anchors,
+        open_edge,
         rng,
         scores,
         settlements: capitals.settlements,

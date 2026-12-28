@@ -54,7 +54,10 @@ pub(super) fn score_site_candidates(
 ) -> Vec<Vec<SiteCandidate>> {
     let mut buckets: Vec<Vec<SiteCandidate>> = vec![Vec::new(); RuralSiteKind::ALL.len()];
     for c in 0..n {
-        if occupied_cells.contains(&(c as u32)) || b_part.is_settlement_cell[c] == 1 {
+        if occupied_cells.contains(&(c as u32))
+            || b_part.is_settlement_cell[c] == 1
+            || b_part.open_edge.is_in_clipped_margin(c)
+        {
             continue;
         }
         let lu = land_use[c];

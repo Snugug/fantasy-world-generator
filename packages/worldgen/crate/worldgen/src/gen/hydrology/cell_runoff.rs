@@ -35,11 +35,12 @@ pub struct HydrologyCellRunoff {
 pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins) -> HydrologyCellRunoff {
     let n = mb.n;
     let flux_threshold = (13.5 * f64::powf(n as f64 / 4000.0, -0.10)).clamp(11.5, 26.0);
+    let boundary_open = crate::gen::topology::is_boundary_open(state.meta.params.template);
     let (downhill, outlets) = {
         let WorldState { mesh, cells, .. } = state;
         find_lake_spill_sills(mesh, cells, mb);
         // 4. Steepest-gradient downhill routing & lake water balance
-        let downhill = steepest_downhill(mesh, cells, mb);
+        let downhill = steepest_downhill(mesh, cells, mb, boundary_open);
         let outlets = route_runoff(mesh, cells, mb, &downhill, flux_threshold);
         (downhill, outlets)
     };

@@ -1,5 +1,6 @@
 //! Capital placement helper extracted from `try_place_capital.rs`.
 
+use super::open_edge::OpenEdgeField;
 use super::settlement_anchors::SettlementAnchors;
 use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::resolve_settlement_anchor::{resolve_settlement_anchor, PALETTE, REGIMES};
@@ -16,6 +17,7 @@ use rustc_hash::FxHashSet;
 pub(crate) struct CapitalPlacer<'a> {
     pub(crate) state: &'a WorldState,
     pub(crate) anchors: &'a SettlementAnchors,
+    pub(crate) open_edge: &'a OpenEdgeField,
     pub(crate) rng: &'a mut Prng,
     pub(crate) toponym_rng: &'a mut Prng,
     pub(crate) placed_cells: Vec<usize>,
@@ -32,11 +34,17 @@ pub(crate) struct CapitalPlacer<'a> {
 }
 
 impl CapitalPlacer<'_> {
-    pub(crate) fn try_place_capital(&mut self, c: usize, spacing: f64, require_distinct_culture: bool) -> bool {
+    pub(crate) fn try_place_capital(
+        &mut self,
+        c: usize,
+        spacing: f64,
+        require_distinct_culture: bool,
+        min_edge_clear_m: f64,
+    ) -> bool {
         let state = self.state;
         let cells = &state.cells;
         let meta = &state.meta;
-        if !self.may_place(c, spacing, require_distinct_culture) {
+        if !self.may_place(c, spacing, require_distinct_culture, min_edge_clear_m) {
             return false;
         }
         let cell_culture = cells.culture_id[c] as u32;
@@ -85,18 +93,25 @@ impl CapitalPlacer<'_> {
         true
     }
 
-    /// Whether `c` is free, far enough from every placed capital, and (when asked) of a culture
-    /// no capital holds yet.
-    fn may_place(&self, c: usize, spacing: f64, require_distinct_culture: bool) -> bool {
+    /// Whether `c` is free, clear of clipped dry map borders, far enough from every placed capital
+    /// (under Ripley equal-area edge correction), and (when asked) of a culture no capital holds yet.
+    fn may_place(&self, c: usize, spacing: f64, require_distinct_culture: bool, min_edge_clear_m: f64) -> bool {
         let state = self.state;
         if self.placed_cell_set.contains(&c) {
+            return false;
+        }
+        if min_edge_clear_m >= 0.0 && self.open_edge.is_in_clipped_margin(c) {
+            return false;
+        }
+        if min_edge_clear_m > 0.0 && self.open_edge.edge_dist_meters(c) < min_edge_clear_m {
             return false;
         }
         let cell_culture = state.cells.culture_id[c] as u32;
         if require_distinct_culture && (cell_culture == 0 || self.used_capital_cultures.contains(&cell_culture)) {
             return false;
         }
-        !is_cell_too_close(&state.mesh, c, &self.placed_cells, spacing, state.meta.planet_radius_meters)
+        let eff_spacing = spacing * self.open_edge.ripley_multiplier(c, spacing);
+        !is_cell_too_close(&state.mesh, c, &self.placed_cells, eff_spacing, state.meta.planet_radius_meters)
     }
 }
 
