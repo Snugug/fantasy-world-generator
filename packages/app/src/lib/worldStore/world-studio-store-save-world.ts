@@ -183,7 +183,6 @@ export function worldStudioStorePostPipeline(self: WorldStudioStore, req: Pipeli
     self.lastRunWasReplay = false;
     self.frameNextWorldAfresh = false;
     self.versionNotice = versionNoticeAfter(self.versionNotice, req.type);
-    self.syncRendererTransportLayers();
   }
   // A fresh worker builds the world from the request's settings, as any worker does.
   if (self.worker.crashed && !self.worker.restartIfCrashed()) {
@@ -227,9 +226,14 @@ export function worldStudioStoreStartFirstTiles(self: WorldStudioStore): void {
 /** `WorldStudioStore.finishFirstTiles`. */
 export function worldStudioStoreFinishFirstTiles(self: WorldStudioStore, timedOut: boolean): void {
   self.awaitingFirstPaint = false;
+  self.firstTilesTargetSeq = null;
   self.clearFirstTilesTimer();
   if (timedOut && self.renderer) {
-    self.renderer.renderFrame(performance.now());
+    const idle = typeof self.renderer.pendingCount === 'function' ? self.renderer.pendingCount() === 0 : true;
+    if (idle) {
+      self.renderer.markDirty?.();
+      self.renderer.renderFrame(performance.now());
+    }
   }
   self.renderScheduler?.();
   const p = self.progress;

@@ -77,8 +77,8 @@
         if (loadedSpecKey === key) previewUrls[id] = url;
       },
       {
-        renderBatch: (templates, width, height, s) =>
-          store.renderTemplatePreviews(templates, width, height, s),
+        renderBatch: (templates, width, height, s, priority) =>
+          store.renderTemplatePreviews(templates, width, height, s, priority),
         persistentStore: browserPreviewStore,
         priority: eager ? 'eager' : 'idle',
       },

@@ -112,19 +112,21 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RenderedDryLandIndex {
         inv_dy: ROWS as f64 / (b.max_lat - b.min_lat).max(1e-6),
     };
     let has_landmass = !state.landmass_polygons.is_empty();
-    // The four parts read the world only, so they are built side by side.
-    let ((landmass, (lakes, lake_cells)), ((river_polys, river_poly_cells), salt_shore_buckets)) = rayon::join(
-        || {
+    let build_landmass = || {
+        let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
+        GridParityRing::from_f64_rings(&state.landmass_polygons, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS)
+    };
+    // Avoid nested Rayon fork-join when already running on a worker thread (prevents work-stealing
+    // stack inversion if called lazily from inside a per-city task).
+    let ((landmass, (lakes, lake_cells)), ((river_polys, river_poly_cells), salt_shore_buckets)) =
+        if rayon::current_thread_index().is_some() {
+            ((build_landmass(), index_lakes(state, frame)), (index_river_polys(state, frame), index_salt_shore_edges(state, frame)))
+        } else {
             rayon::join(
-                || {
-                    let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
-                    GridParityRing::from_f64_rings(&state.landmass_polygons, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS)
-                },
-                || index_lakes(state, frame),
+                || rayon::join(build_landmass, || index_lakes(state, frame)),
+                || rayon::join(|| index_river_polys(state, frame), || index_salt_shore_edges(state, frame)),
             )
-        },
-        || rayon::join(|| index_river_polys(state, frame), || index_salt_shore_edges(state, frame)),
-    );
+        };
     let mut index = RenderedDryLandIndex {
         stamp,
         has_landmass,
@@ -222,7 +224,7 @@ impl RenderedDryLandIndex {
         let dy = 1.0 / f.inv_dy;
         let mut marks = std::mem::take(&mut self.cell_may_have_water);
         let this = &*self;
-        marks.par_chunks_mut(COLS).enumerate().for_each(|(gy, row_marks)| {
+        let mark_row = |(gy, row_marks): (usize, &mut [u8])| {
             let cy = f.min_lat + (gy as f64 + 0.5) * dy;
             let row = gy * COLS;
             for (gx, mark) in row_marks.iter_mut().enumerate() {
@@ -235,7 +237,12 @@ impl RenderedDryLandIndex {
                     *mark = 1;
                 }
             }
-        });
+        };
+        if rayon::current_thread_index().is_some() {
+            marks.chunks_mut(COLS).enumerate().for_each(mark_row);
+        } else {
+            marks.par_chunks_mut(COLS).enumerate().for_each(mark_row);
+        }
         self.cell_may_have_water = marks;
     }
 }

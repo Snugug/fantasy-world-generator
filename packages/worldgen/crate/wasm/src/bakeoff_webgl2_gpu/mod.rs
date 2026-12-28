@@ -94,6 +94,7 @@ pub struct BakeoffWebGl2GpuEngine {
     missing_scratch: Vec<TileKey>,
     frame_scratch: FrameScratch,
     in_flight_sync: Option<WebGlSync>,
+    last_pending_terrain_tiles: u32,
     disposed: bool,
 }
 
@@ -155,6 +156,7 @@ impl BakeoffWebGl2GpuEngine {
             missing_scratch: Vec::with_capacity(24),
             frame_scratch: FrameScratch::default(),
             in_flight_sync: None,
+            last_pending_terrain_tiles: 0,
             disposed: false,
         })
     }
@@ -232,13 +234,28 @@ impl BakeoffWebGl2GpuEngine {
         self.render_frame_inner(max_rtt_tiles)
     }
 
+    /// Terrain RTT tiles still missing after the last `render_frame` (excludes lazy background cities).
+    pub fn pending_terrain_tiles(&self) -> u32 {
+        self.last_pending_terrain_tiles
+    }
+
+    /// Non-blocking O(1) check whether any background Rayon city or rural-site scene is ready to upload.
+    pub fn has_ready_sites(&self) -> bool {
+        self.attached.as_ref().is_some_and(|a| a.cities.has_ready())
+    }
+
     /// Non-blocking 0 ns WebGL2 GPU fence poll: returns `true` once the last submitted frame's
     /// GPU commands have completed (caps GPU queue depth to 1 frame -> zero command-queue lag).
     pub fn poll_gpu_fence(&mut self) -> bool {
-        if self.disposed { return true; }
+        if self.disposed || self.gl.is_context_lost() {
+            if let Some(s) = self.in_flight_sync.take() {
+                self.gl.delete_sync(Some(&s));
+            }
+            return true;
+        }
         let Some(sync) = self.in_flight_sync.as_ref() else { return true };
         let status = self.gl.client_wait_sync_with_u32(sync, 0, 0);
-        if status == GL::ALREADY_SIGNALED || status == GL::CONDITION_SATISFIED || status == GL::WAIT_FAILED {
+        if status != GL::TIMEOUT_EXPIRED {
             if let Some(s) = self.in_flight_sync.take() {
                 self.gl.delete_sync(Some(&s));
             }

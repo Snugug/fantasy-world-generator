@@ -17,7 +17,7 @@ use crate::core::VICTORIAN_RAIL_PARAMS;
 use crate::gen::rail_capacity::{rail_main_line_service_ids, rail_stretch_capacities, RailStretchCapacity};
 use crate::string_enum;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeterRingWithBbox {
@@ -156,11 +156,11 @@ pub(crate) fn get_world_water_index<'c>(state: &WorldState, caches: &'c CityCach
 pub struct CityCaches {
     pub ground: TerrainGround,
     /// `getWorldWaterIndex(state)` (the TS `worldWaterCache`).
-    pub(crate) water_index: OnceCell<CachedWorldWaterIndex>,
+    pub(crate) water_index: OnceLock<CachedWorldWaterIndex>,
     /// `railStretchCapacities(state)` (core's memo by the world's services).
-    rail_stretch_capacities: OnceCell<FxHashMap<u32, RailStretchCapacity>>,
+    rail_stretch_capacities: OnceLock<FxHashMap<u32, RailStretchCapacity>>,
     /// `railMainLineServiceIds(state)` (core's memo by the world's services).
-    rail_main_line_service_ids: OnceCell<FxHashSet<u32>>,
+    rail_main_line_service_ids: OnceLock<FxHashSet<u32>>,
 }
 
 impl CityCaches {

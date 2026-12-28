@@ -78,6 +78,9 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** Monotonic `frameSeq` of the active world's `renderFirstFrameOfWorld()` call; null when idle. */
+  firstTilesTargetSeq: number | null = null;
+
   /** The last run rebuilt the world from its recipe (restore or replay) rather than a recorded request. */
   lastRunWasReplay = false;
 

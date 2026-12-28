@@ -3,31 +3,57 @@ import { attachWorldToRendererWasm, getWasm, initWorldgen } from '@fantasy-maps/
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import {
   applyCachedEngineState,
+  clearRenderTimers,
   createRendererHostState,
   MAX_RTT_TILES_PER_FRAME,
   type StudioWebGl2GpuEngine,
   syncCameraAndViewport,
-  updateCachedMaskBit,
 } from './renderer-host-state.js';
 
-const EMPTY_RING = new Float64Array(0);
 /** Workers have `requestAnimationFrame` wherever an `OffscreenCanvas` draws; tests may not. */
 const HAS_RAF = typeof requestAnimationFrame === 'function';
+const RAF_FALLBACK_MS = 50;
+const SITE_POLL_MS = 32;
 /** The renderer's state, for `edit-world.ts`, which renames the attached world in place. */
 export const host = createRendererHostState();
 
-function recordFrameSeq(seq?: number): void {
+/** Marks WASM initialized (called by worker startup after top-level `await initWorldgen()`). */
+export function markWasmReady(): void {
+  host.wasmReady = true;
+}
+
+/** True while a newly attached world has not yet finished its framed first terrain paint. */
+export function isFirstPaintPending(): boolean {
+  return host.firstPaint !== null || host.pendingFirstOfWorld;
+}
+
+/** True while the renderer has a pending first paint, in-flight GPU frame, or scheduled draw. */
+export function isRendererBusy(): boolean {
+  return (
+    isFirstPaintPending() ||
+    host.inFlightFrame !== null ||
+    host.rafId !== null ||
+    host.continueTimer !== null
+  );
+}
+
+/** Registers a callback invoked once the renderer becomes idle after completing a frame. */
+export function setOnRendererIdle(cb: (() => void) | null): void {
+  host.onRendererIdle = cb;
+}
+
+export function recordFrameSeq(seq?: number): void {
   if (seq !== undefined && seq > host.latestFrameSeq) host.latestFrameSeq = seq;
 }
 
-function clearRetryTimer(): void {
-  if (host.rafId !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(host.rafId);
-    host.rafId = null;
-  }
-  if (host.continueTimer !== null) {
-    clearTimeout(host.continueTimer);
-    host.continueTimer = null;
+function finishFirstPaintIfReady(pendingTerrainTiles: number): void {
+  if (host.firstPaint !== 'page-camera' || pendingTerrainTiles !== 0) return;
+  host.firstPaint = null;
+}
+
+function notifyIdleIfReady(pendingTerrainTiles: number): void {
+  if (pendingTerrainTiles === 0 && !isRendererBusy()) {
+    host.onRendererIdle?.();
   }
 }
 
@@ -37,14 +63,51 @@ export function scheduleRenderFrame(): void {
     clearTimeout(host.continueTimer);
     host.continueTimer = null;
   }
+  if (host.sitePollTimer !== null) {
+    clearTimeout(host.sitePollTimer);
+    host.sitePollTimer = null;
+  }
   if (HAS_RAF) {
     host.rafId = requestAnimationFrame(() => {
       host.rafId = null;
+      if (host.rafFallbackTimer !== null) {
+        clearTimeout(host.rafFallbackTimer);
+        host.rafFallbackTimer = null;
+      }
       executeRenderFrame();
     });
+    if (host.rafFallbackTimer === null) {
+      host.rafFallbackTimer = setTimeout(() => {
+        host.rafFallbackTimer = null;
+        if (host.rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(host.rafId);
+          host.rafId = null;
+        }
+        executeRenderFrame();
+      }, RAF_FALLBACK_MS);
+    }
   } else {
     executeRenderFrame();
   }
+}
+
+/**
+ * Waits for background Rayon city/rural-site compilations to produce a ready scene before
+ * scheduling another full WebGL2 draw, avoiding redundant GPU redraws that starve Rayon.
+ */
+function scheduleSitePoll(): void {
+  if (host.rafId !== null || host.continueTimer !== null || host.sitePollTimer !== null) return;
+  host.sitePollTimer = setTimeout(() => {
+    host.sitePollTimer = null;
+    if (!host.engine || !host.attachedState) return;
+    const ready =
+      typeof host.engine.has_ready_sites === 'function' ? host.engine.has_ready_sites() : true;
+    if (ready) {
+      scheduleRenderFrame();
+    } else {
+      scheduleSitePoll();
+    }
+  }, SITE_POLL_MS);
 }
 
 /**
@@ -63,13 +126,15 @@ function scheduleContinuationFrame(lastRenderMs: number): void {
   }, 0);
 }
 
-function scheduleIfReady(): void {
+export function scheduleIfReady(): void {
   if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
-  if (host.engine && host.attachedState && host.lastCamera !== null) scheduleRenderFrame();
+  if (host.engine && host.attachedState && host.lastCamera !== null && host.firstPaint !== 'stale-camera') {
+    scheduleRenderFrame();
+  }
 }
 
 function disposeEngine(): void {
-  clearRetryTimer();
+  clearRenderTimers(host);
   host.inFlightFrame = null;
   host.dirtyWhileInFlight = false;
   if (host.engine) {
@@ -85,9 +150,14 @@ function uploadWorldToEngine(eng: StudioWebGl2GpuEngine, state: WorldState): voi
   host.attachedState = state;
   host.firstPaint = 'stale-camera';
   applyCachedEngineState(host, eng, state);
-  if (host.lastCamera !== null) {
+  // Wait for the page's framed `renderFrame(firstOfWorld: true)` instead of pre-rendering at the
+  // previous world's stale camera (which can spawn wrong-zoom cities and clear `firstPaint`).
+  // Only paint immediately if `firstOfWorld` already arrived before the engine/world attached.
+  if (host.pendingFirstOfWorld && host.lastCamera !== null) {
+    host.pendingFirstOfWorld = false;
+    host.firstPaint = 'page-camera';
     syncCameraAndViewport(host, eng, host.lastCamera);
-    scheduleRenderFrame();
+    executeRenderFrame();
   }
 }
 
@@ -117,16 +187,21 @@ export function handleAttachCanvas(msg: Extract<WorkerRequest, { type: 'attachCa
     createEngineForCanvas(msg);
     return;
   }
-  void initWorldgen().then(() => {
-    host.wasmReady = true;
-    if (nonce === host.attachNonce) createEngineForCanvas(msg);
-  });
+  void initWorldgen()
+    .then(() => {
+      host.wasmReady = true;
+      if (nonce === host.attachNonce) createEngineForCanvas(msg);
+    })
+    .catch((err) => {
+      console.error('[world.worker] attachCanvas init failed:', err);
+    });
 }
 
 export function attachWorldToRenderer(state: WorldState): void {
-  clearRetryTimer();
+  clearRenderTimers(host);
   host.inFlightFrame = null;
   host.dirtyWhileInFlight = false;
+  host.pendingFirstOfWorld = false;
   host.pendingWorld = { state };
   host.pendingHighlightRing = null;
   if (!host.engine) return;
@@ -136,12 +211,21 @@ export function attachWorldToRenderer(state: WorldState): void {
 function postFrameRendered(
   frameSeq: number,
   pendingTiles: number,
+  pendingTerrainTiles: number,
   visibleSymbols?: Float32Array,
+  symbolsFrameSeq?: number,
 ): void {
   const response: WorkerResponse =
     visibleSymbols !== undefined
-      ? { type: 'frameRendered', frameSeq, pendingTiles, visibleSymbols }
-      : { type: 'frameRendered', frameSeq, pendingTiles };
+      ? {
+          type: 'frameRendered',
+          frameSeq,
+          pendingTiles,
+          pendingTerrainTiles,
+          visibleSymbols,
+          ...(symbolsFrameSeq !== undefined ? { symbolsFrameSeq } : {}),
+        }
+      : { type: 'frameRendered', frameSeq, pendingTiles, pendingTerrainTiles };
   if (visibleSymbols && visibleSymbols.buffer instanceof ArrayBuffer) {
     self.postMessage(response, [visibleSymbols.buffer]);
   } else {
@@ -149,42 +233,69 @@ function postFrameRendered(
   }
 }
 
-function executeRenderFrame(): void {
-  clearRetryTimer();
-  if (!host.engine || !host.attachedState) return;
-  if (host.inFlightFrame !== null) {
-    if (!host.engine.poll_gpu_fence()) {
-      scheduleContinuationFrame(host.lastRenderMs);
-      return;
-    }
-    const finished = host.inFlightFrame;
-    host.inFlightFrame = null;
-    if (!host.dirtyWhileInFlight && finished.pendingTiles === 0) {
-      postFrameRendered(finished.frameSeq, 0);
-      return;
-    }
-    postFrameRendered(finished.frameSeq, Math.max(1, finished.pendingTiles));
+/** Resolves an in-flight GPU frame if its fence has signaled; returns true when this tick is done. */
+function settleInFlightFrame(): boolean {
+  if (host.inFlightFrame === null || !host.engine) return false;
+  if (!host.engine.poll_gpu_fence()) {
+    scheduleRenderFrame();
+    return true;
   }
+  const finished = host.inFlightFrame;
+  host.inFlightFrame = null;
+  finishFirstPaintIfReady(finished.pendingTerrainTiles);
+  if (!host.dirtyWhileInFlight && finished.pendingTiles === 0) {
+    postFrameRendered(finished.frameSeq, 0, 0);
+    notifyIdleIfReady(0);
+    return true;
+  }
+  if (!host.dirtyWhileInFlight && finished.pendingTerrainTiles === 0 && finished.pendingTiles > 0) {
+    postFrameRendered(finished.frameSeq, finished.pendingTiles, 0);
+    scheduleSitePoll();
+    notifyIdleIfReady(0);
+    return true;
+  }
+  postFrameRendered(finished.frameSeq, Math.max(1, finished.pendingTiles), finished.pendingTerrainTiles);
+  return false;
+}
+
+function executeRenderFrame(): void {
+  clearRenderTimers(host);
+  if (!host.engine || !host.attachedState) return;
+  if (settleInFlightFrame()) return;
   host.dirtyWhileInFlight = false;
   const frameSeq = host.latestFrameSeq;
   const frameStart = performance.now();
   const tileBudget = host.firstPaint === 'page-camera' ? 0 : MAX_RTT_TILES_PER_FRAME;
   // Terrain tiles still to draw plus towns still to prepare, as the engine counts them.
   const pendingTiles = host.engine.render_frame(tileBudget);
+  const pendingTerrainTiles =
+    typeof host.engine.pending_terrain_tiles === 'function'
+      ? host.engine.pending_terrain_tiles()
+      : pendingTiles;
   const renderMs = performance.now() - frameStart;
   host.lastRenderMs = renderMs;
-  if (pendingTiles === 0) host.firstPaint = null;
   const visibleSymbols = host.engine.visible_symbols_snapshot();
   const signaled = !HAS_RAF || host.engine.poll_gpu_fence();
   if (signaled && !host.dirtyWhileInFlight) {
-    postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
-    if (pendingTiles > 0) scheduleContinuationFrame(renderMs);
+    finishFirstPaintIfReady(pendingTerrainTiles);
+    postFrameRendered(frameSeq, pendingTiles, pendingTerrainTiles, visibleSymbols, frameSeq);
+    if (pendingTerrainTiles > 0) scheduleContinuationFrame(renderMs);
+    else {
+      if (pendingTiles > 0) scheduleSitePoll();
+      notifyIdleIfReady(0);
+    }
   } else {
     // Deliver CPU-culled visibleSymbols immediately so hover/click picking never goes stale,
     // while keeping frameSeq unacknowledged (`0`) until the GPU fence signals completion.
-    postFrameRendered(0, Math.max(1, pendingTiles), visibleSymbols);
-    host.inFlightFrame = { frameSeq, pendingTiles };
-    scheduleContinuationFrame(renderMs);
+    postFrameRendered(
+      0,
+      Math.max(1, pendingTiles),
+      Math.max(1, pendingTerrainTiles),
+      visibleSymbols,
+      frameSeq,
+    );
+    host.inFlightFrame = { frameSeq, pendingTiles, pendingTerrainTiles };
+    scheduleRenderFrame();
   }
 }
 
@@ -199,142 +310,28 @@ export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFra
     dpr: msg.dpr,
   };
   if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
-  if (!host.engine || !host.attachedState) return;
-  const firstOfWorld = msg.firstOfWorld === true && host.firstPaint === 'stale-camera';
-  if (firstOfWorld) host.firstPaint = 'page-camera';
+  if (!host.engine || !host.attachedState) {
+    if (msg.firstOfWorld === true) host.pendingFirstOfWorld = true;
+    return;
+  }
+  const firstOfWorld = msg.firstOfWorld === true && host.firstPaint !== null;
+  if (firstOfWorld) {
+    host.firstPaint = 'page-camera';
+    host.pendingFirstOfWorld = false;
+  }
   syncCameraAndViewport(host, host.engine, host.lastCamera);
   // A new world's first frame is painted now, not on the next animation frame: whatever else the
   // page has asked for by then (what lies under the cursor) would otherwise be answered first.
   if (firstOfWorld) {
     // A frame of the camera before this world may still be with the GPU: this one does not wait on it.
     if (host.inFlightFrame !== null) {
-      postFrameRendered(host.inFlightFrame.frameSeq, Math.max(1, host.inFlightFrame.pendingTiles));
+      postFrameRendered(
+        host.inFlightFrame.frameSeq,
+        Math.max(1, host.inFlightFrame.pendingTiles),
+        host.inFlightFrame.pendingTerrainTiles,
+      );
       host.inFlightFrame = null;
     }
     executeRenderFrame();
   } else scheduleRenderFrame();
-}
-
-export function handleResize(msg: Extract<WorkerRequest, { type: 'resize' }>): void {
-  recordFrameSeq(msg.frameSeq);
-  host.lastViewport = { widthCssPx: msg.widthCssPx, heightCssPx: msg.heightCssPx, dpr: msg.dpr };
-  if (host.lastCamera) {
-    host.lastCamera.widthCssPx = msg.widthCssPx;
-    host.lastCamera.heightCssPx = msg.heightCssPx;
-    host.lastCamera.dpr = msg.dpr;
-  }
-  host.engine?.resize(msg.widthCssPx, msg.heightCssPx, msg.dpr);
-  scheduleIfReady();
-}
-
-export function handleSetStyle(msg: Extract<WorkerRequest, { type: 'setStyle' }>): void {
-  recordFrameSeq(msg.frameSeq);
-  host.currentStyleId = msg.styleId;
-  host.currentMaskLo = msg.visibilityMaskLo >>> 0;
-  host.currentMaskHi = msg.visibilityMaskHi >>> 0;
-  host.pendingLayerOverrides.clear();
-  host.pendingLayerOpacities.clear();
-  if (!host.engine) return;
-  host.engine.set_style(msg.styleId);
-  host.engine.set_visibility_mask(host.currentMaskLo, host.currentMaskHi);
-  scheduleIfReady();
-}
-
-export function handleSetLayerVisibility(
-  msg: Extract<WorkerRequest, { type: 'setLayerVisibility' }>,
-): void {
-  recordFrameSeq(msg.frameSeq);
-  updateCachedMaskBit(host, msg.layerId, msg.visible);
-  if (host.engine) {
-    host.engine.set_layer_visibility(msg.layerId, msg.visible);
-    scheduleIfReady();
-  } else {
-    host.pendingLayerOverrides.set(msg.layerId, msg.visible);
-  }
-}
-
-export function handleSetVisibilityMask(
-  msg: Extract<WorkerRequest, { type: 'setVisibilityMask' }>,
-): void {
-  recordFrameSeq(msg.frameSeq);
-  host.currentMaskLo = msg.lo >>> 0;
-  host.currentMaskHi = msg.hi >>> 0;
-  host.pendingLayerOverrides.clear();
-  if (!host.engine) return;
-  host.engine.set_visibility_mask(host.currentMaskLo, host.currentMaskHi);
-  scheduleIfReady();
-}
-
-export function handleSetLayerOpacity(
-  msg: Extract<WorkerRequest, { type: 'setLayerOpacity' }>,
-): void {
-  recordFrameSeq(msg.frameSeq);
-  host.pendingLayerOpacities.set(msg.layerId, msg.opacity);
-  if (!host.engine) return;
-  host.engine.set_layer_opacity(msg.layerId, msg.opacity);
-  scheduleIfReady();
-}
-
-export function handleSetPlanetRadiusMeters(
-  msg: Extract<WorkerRequest, { type: 'setPlanetRadiusMeters' }>,
-): void {
-  host.pendingPlanetRadiusMeters = msg.radiusMeters;
-  host.engine?.set_planet_radius_meters(msg.radiusMeters);
-}
-
-export function handleSetHighlightRing(
-  msg: Extract<WorkerRequest, { type: 'setHighlightRing' }>,
-): void {
-  recordFrameSeq(msg.frameSeq);
-  host.pendingHighlightRing = msg.coords;
-  if (!host.engine) return;
-  host.engine.set_highlight_ring(msg.coords ?? EMPTY_RING);
-  scheduleIfReady();
-}
-
-export function handleInvalidateRegion(
-  msg: Extract<WorkerRequest, { type: 'invalidateRegion' }>,
-): void {
-  if (!host.engine || !host.attachedState) return;
-  const { minLon, minLat, maxLon, maxLat } = msg.bounds;
-  host.engine.invalidate_region(minLon, minLat, maxLon, maxLat);
-  scheduleIfReady();
-}
-
-export function handleInvalidateSettlement(
-  msg: Extract<WorkerRequest, { type: 'invalidateSettlement' }>,
-  settlementIdx: number,
-): void {
-  if (!host.engine || !host.attachedState) return;
-  if (settlementIdx >= 0) host.engine.invalidate_settlement(settlementIdx);
-  if (msg.bounds) {
-    const { minLon, minLat, maxLon, maxLat } = msg.bounds;
-    host.engine.invalidate_region(minLon, minLat, maxLon, maxLat);
-  }
-  scheduleIfReady();
-}
-
-export function handleCaptureRgba(msg: Extract<WorkerRequest, { type: 'captureRgba' }>): void {
-  if (!host.engine || !host.attachedState) {
-    const err: WorkerResponse = {
-      type: 'error',
-      requestId: msg.requestId,
-      message: 'Renderer not ready for capture',
-    };
-    self.postMessage(err);
-    return;
-  }
-  const { width, height, rgba } = host.engine.capture_rgba();
-  const response: WorkerResponse = {
-    type: 'capturedRgba',
-    requestId: msg.requestId,
-    width,
-    height,
-    rgba,
-  };
-  if (rgba.buffer instanceof ArrayBuffer) {
-    self.postMessage(response, [rgba.buffer]);
-  } else {
-    self.postMessage(response);
-  }
 }

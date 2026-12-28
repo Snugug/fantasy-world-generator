@@ -516,3 +516,54 @@ fn river_segments_pack_per_vertex_interpolated_taper_and_mouth_blend() {
         assert!(saw_blend_ramp, "{name} should preserve distinct per-vertex mouthBlend gradient");
     }
 }
+
+#[test]
+fn concurrent_rayon_spawn_all_atoll_cities_782171_never_stalls() {
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
+
+    let params = GenerateWorldParams {
+        world_seed: 782171,
+        target_cell_count: Some(32_000),
+        template: Some(LandmassTemplate::Atoll),
+        ..Default::default()
+    };
+    let state = generate_world(&params, &mut |_, _| {});
+    let jsb = LoadedWorld::from_state(state).to_jsb().expect("to_jsb");
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().expect("pool");
+    let atlas = Arc::new(GlyphMetricsTable::ascii_default());
+
+    for round in 0..8 {
+        let world = Arc::new(LoadedWorld::from_jsb(&jsb).expect("from_jsb"));
+        let slice_cache = Arc::new(SliceTileCache::build(&world));
+        let world_gpu = Arc::new(WorldGpuCache::build_from_cached(&world, &slice_cache, &atlas));
+        let n = slice_cache.settlements.len();
+        let (tx, rx) = channel();
+        let t0 = Instant::now();
+        for idx in 0..n {
+            let (w, sc, at, wg, tx) = (
+                Arc::clone(&world),
+                Arc::clone(&slice_cache),
+                Arc::clone(&atlas),
+                Arc::clone(&world_gpu),
+                tx.clone(),
+            );
+            pool.spawn(move || {
+                let res = wg.resolve_city_scene(&w, &sc, &at, idx);
+                let _ = tx.send((idx, res.is_some()));
+            });
+        }
+        drop(tx);
+        let mut done = 0usize;
+        while done < n {
+            match rx.recv_timeout(Duration::from_secs(10)) {
+                Ok((_, ok)) => {
+                    assert!(ok, "round {round}: city scene compilation must succeed");
+                    done += 1;
+                }
+                Err(_) => panic!("round {round}: stalled with {done}/{n} cities done after {:?}", t0.elapsed()),
+            }
+        }
+        assert_eq!(done, n);
+    }
+}

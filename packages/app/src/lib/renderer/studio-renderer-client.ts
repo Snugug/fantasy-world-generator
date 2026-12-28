@@ -53,6 +53,9 @@ export class StudioRendererClient implements MapRendererLike {
   private nextFrameSeq = 1;
   private latestSentSeq = 0;
   private latestAckedSeq = 0;
+  private lastCameraFrameSeq = 0;
+  private visibleSymbolsSeq = 0;
+  private visibleSymbolsCameraKey = '';
   private lastPendingRttTiles = 0;
   private sceneDirty = true;
   private disposed = false;
@@ -194,9 +197,28 @@ export class StudioRendererClient implements MapRendererLike {
     return this.latestSentSeq;
   }
 
+  /** Highest monotonic `frameSeq` acknowledged by the worker so far. */
+  getLatestAckedSeq(): number {
+    return this.latestAckedSeq;
+  }
+
   /** Receives the latest culled visible-symbol snapshot posted by `world.worker.ts`. */
-  updateVisibleSymbols(snapshot: Float32Array): void {
+  updateVisibleSymbols(snapshot: Float32Array, symbolsFrameSeq?: number): void {
     this.visibleSymbols = snapshot;
+    const seq = symbolsFrameSeq ?? this.lastCameraFrameSeq;
+    if (seq >= this.visibleSymbolsSeq) {
+      this.visibleSymbolsSeq = seq;
+      if (seq >= this.lastCameraFrameSeq) this.visibleSymbolsCameraKey = this.currentCameraKey();
+    }
+  }
+
+  /** True when `visibleSymbols` reflects the current main-thread camera (no in-flight camera jump). */
+  hasFreshVisibleSymbols(): boolean {
+    if (this.lastCameraFrameSeq === 0) return true;
+    return (
+      this.visibleSymbolsSeq >= this.lastCameraFrameSeq &&
+      this.visibleSymbolsCameraKey === this.currentCameraKey()
+    );
   }
 
   syncHtmlFocusOverlay(element: HTMLElement): boolean {
@@ -208,6 +230,7 @@ export class StudioRendererClient implements MapRendererLike {
   }
 
   queryVisibleSymbolAt(sx: number, sy: number, extraPadPx = 0): VisibleSymbolHit | null {
+    if (!this.hasFreshVisibleSymbols()) return null;
     return queryVisibleSymbolFromSnapshot(this.visibleSymbols, sx, sy, extraPadPx);
   }
 
@@ -237,12 +260,13 @@ export class StudioRendererClient implements MapRendererLike {
   /**
    * Dispatches the frame that shows a world just given to the page, at the camera now set for it.
    * The worker paints it at once and whole, ahead of anything else asked of it.
+   * Returns the monotonic `frameSeq` assigned to this frame (or `0` if disposed).
    */
-  renderFirstFrameOfWorld(): void {
-    if (this.disposed) return;
+  renderFirstFrameOfWorld(): number {
+    if (this.disposed) return 0;
     this.htmlOverlay?.render();
     this.sceneDirty = true;
-    this.dispatchRenderFrame(true);
+    return this.dispatchRenderFrame(true);
   }
 
   /** Requests an RGBA8 top-down framebuffer capture from the worker (for E2E verification). */
@@ -279,12 +303,18 @@ export class StudioRendererClient implements MapRendererLike {
     return seq;
   }
 
-  private dispatchRenderFrame(firstOfWorld = false): void {
+  private currentCameraKey(): string {
+    const cssW = Math.max(1, this.camera.widthPx);
+    const cssH = Math.max(1, this.camera.heightPx);
+    return `${this.camera.centerLon}|${this.camera.centerLat}|${this.camera.zoom}|${cssW}|${cssH}`;
+  }
+
+  private dispatchRenderFrame(firstOfWorld = false): number {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const cssW = Math.max(1, this.camera.widthPx);
     const cssH = Math.max(1, this.camera.heightPx);
-    const frameKey = `${this.camera.centerLon}|${this.camera.centerLat}|${this.camera.zoom}|${cssW}|${cssH}|${dpr}`;
-    if (!this.sceneDirty && frameKey === this.lastFrameKey) return;
+    const frameKey = `${this.currentCameraKey()}|${dpr}`;
+    if (!this.sceneDirty && frameKey === this.lastFrameKey) return this.latestSentSeq;
     this.sceneDirty = false;
     this.lastFrameKey = frameKey;
     if (cssW !== this.lastSentW || cssH !== this.lastSentH || dpr !== this.lastSentDpr) {
@@ -293,6 +323,7 @@ export class StudioRendererClient implements MapRendererLike {
       this.lastSentDpr = dpr;
     }
     const frameSeq = this.allocateFrameSeq();
+    this.lastCameraFrameSeq = frameSeq;
     this.transport.post({
       type: 'renderFrame',
       frameSeq,
@@ -304,6 +335,7 @@ export class StudioRendererClient implements MapRendererLike {
       dpr,
       ...(firstOfWorld ? { firstOfWorld: true as const } : {}),
     });
+    return frameSeq;
   }
 }
 

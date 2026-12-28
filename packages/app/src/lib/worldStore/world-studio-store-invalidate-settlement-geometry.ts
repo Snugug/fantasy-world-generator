@@ -94,6 +94,7 @@ export function worldStudioStoreFailStillCrashed(self: WorldStudioStore): void {
 /** Hides a failed loading overlay without retrying. */
 export function worldStudioStoreDismissProgress(self: WorldStudioStore): void {
   self.awaitingFirstPaint = false;
+  self.firstTilesTargetSeq = null;
   self.clearFirstTilesTimer();
   self.progress = null;
 }

@@ -71,7 +71,7 @@ impl LoadedWorld {
     }
 
     pub(super) fn invalidate_tile_caches(&mut self) {
-        self.caches.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.caches = crate::gen::city::CityCaches::new();
         self.terrain_tile = OnceLock::new();
         self.pre_tri_rivers = OnceLock::new();
         self.pre_river_lines = OnceLock::new();

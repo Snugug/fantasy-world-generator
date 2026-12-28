@@ -142,6 +142,7 @@ export type WorkerRequest =
       width: number;
       height: number;
       spec: TemplatePreviewSheetSpec;
+      priority?: 'idle' | 'eager';
     };
 
 export type {
@@ -213,7 +214,16 @@ export type WorkerResponse =
       phase: 'start' | 'end';
       elapsedMs: number;
     }
-  | { type: 'frameRendered'; frameSeq: number; pendingTiles: number; visibleSymbols?: Float32Array }
+  | {
+      type: 'frameRendered';
+      frameSeq: number;
+      pendingTiles: number;
+      /** Remaining terrain RTT tiles (0 once the base map is drawn, even while lazy cities stream). */
+      pendingTerrainTiles?: number;
+      visibleSymbols?: Float32Array;
+      /** Monotonic `frameSeq` whose camera produced `visibleSymbols` (even while fence is in flight). */
+      symbolsFrameSeq?: number;
+    }
   | { type: 'capturedRgba'; requestId: number; width: number; height: number; rgba: Uint8Array }
   | {
       type: 'templatePreviews';

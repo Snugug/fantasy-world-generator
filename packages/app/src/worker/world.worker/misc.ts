@@ -1,6 +1,10 @@
 // Set-up.
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import { handleRequest } from './handle-request.js';
+import { markWasmReady } from './renderer-host.js';
+
+// `init-worldgen.ts` completed top-level `await initWorldgen()` before this module evaluated.
+markWasmReady();
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;

@@ -185,6 +185,7 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
     width: number,
     height: number,
     spec: TemplatePreviewSheetSpec,
+    priority?: 'idle' | 'eager',
   ): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     if (this.worker.crashed) {
       return Promise.reject(new Error('World worker is not running'));
@@ -192,7 +193,15 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
     const requestId = this.nextRequestId++;
     return new Promise((resolve, reject) => {
       this.pendingTemplatePreviews.set(requestId, { resolve, reject });
-      this.worker.post({ type: 'renderTemplatePreviews', requestId, templates, width, height, spec });
+      this.worker.post({
+        type: 'renderTemplatePreviews',
+        requestId,
+        templates,
+        width,
+        height,
+        spec,
+        ...(priority ? { priority } : {}),
+      });
     });
   }
 }

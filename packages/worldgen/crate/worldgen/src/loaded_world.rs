@@ -25,9 +25,9 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
 /// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
-    /// Pool of reusable `CityCaches` instances checked out per synthesis call so concurrent city
-    /// synthesis across Rayon workers never serializes on a single coarse lock.
-    caches: std::sync::Mutex<Vec<crate::gen::city::CityCaches>>,
+    /// Lock-free shared `CityCaches` (`OnceLock`-backed) reused across all concurrent settlement
+    /// synthesis calls on this world without per-thread duplication.
+    caches: crate::gen::city::CityCaches,
     terrain_tile: OnceLock<crate::terrain_tile::TerrainTileCache>,
     pre_tri_rivers: OnceLock<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: OnceLock<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
@@ -44,7 +44,7 @@ impl LoadedWorld {
     pub fn from_state(state: WorldState) -> Self {
         Self {
             state,
-            caches: std::sync::Mutex::new(Vec::new()),
+            caches: crate::gen::city::CityCaches::new(),
             terrain_tile: OnceLock::new(),
             pre_tri_rivers: OnceLock::new(),
             pre_river_lines: OnceLock::new(),
@@ -219,23 +219,14 @@ impl LoadedWorld {
         encode(&geometry, "settlement geometry")
     }
 
-    /// Thread-safe settlement geometry synthesis checking out a reusable `CityCaches` from the
-    /// pool so concurrent cities synthesize in parallel without holding a global mutex.
+    /// Lock-free thread-safe settlement geometry synthesis sharing this world's `CityCaches`.
     pub fn synthesize_settlement_geometry(&self, index: usize) -> Option<crate::core::RealizedSettlementGeometry> {
         let settlement = self.state.settlements.get(index)?;
-        let caches = self
-            .caches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop()
-            .unwrap_or_default();
-        let geom = crate::gen::city::synthesize_city::synthesize_settlement_geometry(
+        Some(crate::gen::city::synthesize_city::synthesize_settlement_geometry(
             &self.state,
             settlement,
-            &caches,
-        );
-        self.caches.lock().unwrap_or_else(|e| e.into_inner()).push(caches);
-        Some(geom)
+            &self.caches,
+        ))
     }
 
     /// Collects all unique non-ASCII characters (plus their uppercase forms) from world polity,

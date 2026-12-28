@@ -10,6 +10,7 @@ export type StudioWebGl2GpuEngine = ReturnType<
 export interface InFlightGpuFrame {
   frameSeq: number;
   pendingTiles: number;
+  pendingTerrainTiles: number;
 }
 
 export interface CameraSnapshot {
@@ -45,6 +46,8 @@ export interface RendererHostState {
   dirtyWhileInFlight: boolean;
   rafId: number | null;
   continueTimer: ReturnType<typeof setTimeout> | null;
+  rafFallbackTimer: ReturnType<typeof setTimeout> | null;
+  sitePollTimer: ReturnType<typeof setTimeout> | null;
   lastRenderMs: number;
   /**
    * Set while a newly attached world has not yet been drawn whole: `'stale-camera'` until the
@@ -52,6 +55,10 @@ export interface RendererHostState {
    * (the loading screen still covers the map, so there is no interaction to keep smooth).
    */
   firstPaint: 'stale-camera' | 'page-camera' | null;
+  /** True when the page sent `renderFrame(firstOfWorld: true)` before engine/world finished attaching. */
+  pendingFirstOfWorld: boolean;
+  /** Invoked when the renderer finishes a frame cleanly with no pending terrain work. */
+  onRendererIdle: (() => void) | null;
   attachNonce: number;
   wasmReady: boolean;
 }
@@ -75,11 +82,34 @@ export function createRendererHostState(): RendererHostState {
     dirtyWhileInFlight: false,
     rafId: null,
     continueTimer: null,
+    rafFallbackTimer: null,
+    sitePollTimer: null,
     lastRenderMs: 0,
     firstPaint: null,
+    pendingFirstOfWorld: false,
+    onRendererIdle: null,
     attachNonce: 0,
     wasmReady: false,
   };
+}
+
+export function clearRenderTimers(state: RendererHostState): void {
+  if (state.rafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(state.rafId);
+    state.rafId = null;
+  }
+  if (state.continueTimer !== null) {
+    clearTimeout(state.continueTimer);
+    state.continueTimer = null;
+  }
+  if (state.rafFallbackTimer !== null) {
+    clearTimeout(state.rafFallbackTimer);
+    state.rafFallbackTimer = null;
+  }
+  if (state.sitePollTimer !== null) {
+    clearTimeout(state.sitePollTimer);
+    state.sitePollTimer = null;
+  }
 }
 
 export const MAX_RTT_TILES_PER_FRAME = 4;

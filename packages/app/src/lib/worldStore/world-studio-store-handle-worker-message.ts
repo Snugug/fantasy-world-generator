@@ -101,15 +101,24 @@ function onFrameRendered(self: WorldStudioStore, msg: Reply<'frameRendered'>): v
       ? self.renderer.acknowledgeFrame(msg.frameSeq, msg.pendingTiles)
       : msg.pendingTiles;
   self.pendingTileCount = effectivePending;
+  const pendingTerrain = msg.pendingTerrainTiles ?? msg.pendingTiles;
   if (msg.visibleSymbols && self.renderer) {
-    self.renderer.updateVisibleSymbols(msg.visibleSymbols);
+    self.renderer.updateVisibleSymbols(msg.visibleSymbols, msg.symbolsFrameSeq);
     self.visibleSymbolsVersion++;
   }
   self.notifyPaintRendered();
-  if (effectivePending === 0 && self.firstTilesTimer !== null) {
+  const targetSeq = self.firstTilesTargetSeq ?? null;
+  const ackedSeq =
+    typeof self.renderer?.getLatestAckedSeq === 'function'
+      ? self.renderer.getLatestAckedSeq()
+      : msg.frameSeq;
+  const firstFrameSettled =
+    pendingTerrain === 0 &&
+    (targetSeq !== null ? ackedSeq >= targetSeq : effectivePending === 0);
+  if (firstFrameSettled && self.firstTilesTimer !== null) {
     self.finishFirstTiles(false);
   }
-  if (effectivePending === 0 && self.hoverAfterFirstTiles) {
+  if (firstFrameSettled && self.hoverAfterFirstTiles) {
     const at = self.hoverAfterFirstTiles;
     self.hoverAfterFirstTiles = null;
     self.inspectAt(at.lon, at.lat);
