@@ -141,14 +141,19 @@ impl StepsSlot<'_> {
             StepsSlot::Shared(s) => *s,
             StepsSlot::Mut(s) => &**s,
         };
-        let t = s.turn[e];
-        (!t.is_nan()).then(|| (t, s.cost[e], s.breach[e], s.tunnel[pair_at]))
+        let [t, cc, cb] = s.steps[e];
+        (!t.is_nan()).then(|| (t, cc, cb, ((s.tunnel_mask >> pair_at) & 1) as u8))
     }
 
     #[inline]
     fn write(&mut self, e: usize, pair_at: usize, (turn, cc, cb, is_tun): Step) {
         if let StepsSlot::Mut(s) = self {
-            (s.turn[e], s.cost[e], s.breach[e], s.tunnel[pair_at]) = (turn, cc, cb, is_tun);
+            s.steps[e] = [turn, cc, cb];
+            if is_tun != 0 {
+                s.tunnel_mask |= 1u64 << pair_at;
+            } else {
+                s.tunnel_mask &= !(1u64 << pair_at);
+            }
         }
     }
 }

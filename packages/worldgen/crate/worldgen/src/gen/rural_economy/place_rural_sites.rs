@@ -13,6 +13,7 @@ use crate::core::{
     RuralSite, RuralSiteContext, RuralSiteKind, TradeGood, WorldState, BIOMES,
 };
 use crate::gen::naming::generate_polity_name::generate_burg_name;
+use crate::gen::polities::open_edge::open_edge_spacing_jitter;
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -136,7 +137,12 @@ impl<'a> RuralSitePlacer<'a> {
         if self.used_site_cells.contains(&c) || self.b_part.open_edge.is_in_clipped_margin(c as usize) {
             return false;
         }
-        if self.is_too_close.call(lon, lat, spacing_mult) {
+        let eff_mult = if self.b_part.open_edge.has_open_edge() {
+            spacing_mult * open_edge_spacing_jitter(self.b_part.seed, c as u64)
+        } else {
+            spacing_mult
+        };
+        if self.is_too_close.call(lon, lat, eff_mult) {
             return false;
         }
 

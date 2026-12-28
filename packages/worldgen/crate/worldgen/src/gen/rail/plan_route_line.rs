@@ -111,13 +111,17 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        self.legs.touched = Vec::new();
-        self.world.rail_graph.record_buckets(Some(Vec::new()));
+        self.legs.touched.clear();
+        let mut buckets_buf = std::mem::take(&mut self.legs.buckets_scratch);
+        buckets_buf.clear();
+        self.world.rail_graph.record_buckets(Some(buckets_buf));
         let (out_vec, used_junctions) = self.search_leg_anew(q);
         let out: Option<Rc<[u32]>> = out_vec.map(Rc::from);
-        let buckets = self.world.rail_graph.buckets_read.take().unwrap_or_default();
+        let buckets_buf = self.world.rail_graph.buckets_read.take().unwrap_or_default();
         self.world.rail_graph.record_buckets(None);
-        let cells = std::mem::take(&mut self.legs.touched);
+        let buckets: Box<[u32]> = buckets_buf.as_slice().into();
+        self.legs.buckets_scratch = buckets_buf;
+        let cells: Box<[u32]> = self.legs.touched.as_slice().into();
         let bucket_sig = self.legs.sign_buckets(&self.world.rail_graph, &buckets);
         let split = cells.len().min(16);
         let head_sig = self.legs.sign_cells(&self.world.rail_graph, q, &cells[..split]);

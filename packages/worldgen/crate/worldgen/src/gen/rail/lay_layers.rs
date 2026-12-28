@@ -183,15 +183,13 @@ pub fn build_layers(state: &WorldState, spec: &StretchSpec<'_>, next_id: &mut u3
     b.layers
 }
 
-/// For three gates in a row (and the cell between the last two), by `p`, `a`, `b`: the turn at the
-/// middle gate, the cost and breach of the chord on from it, and whether that chord is tunnelled.
-/// NaN in `turn`: not yet worked out.
+/// For three gates in a row (and the cell between the last two), by `p`, `a`, `b`: packed
+/// `[turn, cost, breach]` per step plus a `tunnel_mask` bitmask (`GATE_POINTS^2 = 49 <= 64`) in a
+/// single heap allocation instead of four. NaN in `steps[e][0]`: not yet worked out.
 #[derive(Clone, Debug)]
 pub struct GateSteps {
-    pub turn: Vec<f64>,
-    pub cost: Vec<f64>,
-    pub breach: Vec<f64>,
-    pub tunnel: Vec<u8>,
+    pub steps: Vec<[f64; 3]>,
+    pub tunnel_mask: u64,
 }
 
 /// The first keys of three gate layers in a row, and the cell between the last two.
@@ -199,11 +197,10 @@ pub type GateStepsKey = (CandKey, CandKey, CandKey, u32);
 
 /// The gate steps kept under `key` (in `rules.gate_steps`), made empty when first asked for.
 pub fn gate_steps_of(all: &mut rustc_hash::FxHashMap<GateStepsKey, GateSteps>, key: GateStepsKey, pairs: usize, into: usize) -> &mut GateSteps {
+    debug_assert!(pairs <= 64, "GateSteps tunnel_mask assumes pairs <= 64, got {pairs}");
     all.entry(key).or_insert_with(|| GateSteps {
-        turn: vec![f64::NAN; pairs * into],
-        cost: vec![0.0; pairs * into],
-        breach: vec![0.0; pairs * into],
-        tunnel: vec![0; pairs],
+        steps: vec![[f64::NAN, 0.0, 0.0]; pairs * into],
+        tunnel_mask: 0,
     })
 }
 

@@ -57,8 +57,10 @@ pub struct PlanLegs {
     /// Independent stamp for `heur_of`/`heur_stamp` so mid-search heuristic upgrades invalidate cheaply.
     pub(crate) heur_gen: u32,
     pub(crate) settlement_cell_flag: Vec<u8>,
-    /// The cells the search under way read the track, the barred steps or its band at.
+    /// The cells the search under way read the track, the barred steps or its band at (reused buffer).
     pub(crate) touched: Vec<u32>,
+    /// Reusable buffer for `rail_graph.buckets_read` across leg searches.
+    pub(crate) buckets_scratch: Vec<u32>,
     /// Barred steps, summed per cell they leave.
     pub(crate) barred_sig: Vec<i32>,
     pub(crate) bfs_a: Vec<u32>,

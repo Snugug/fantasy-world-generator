@@ -153,8 +153,8 @@ pub struct RailPlanMemo<'a> {
 /// A leg search kept from an earlier plan.
 #[derive(Clone, Debug)]
 pub struct LegMemoEntry {
-    pub cells: Vec<u32>,
-    pub buckets: Vec<u32>,
+    pub cells: Box<[u32]>,
+    pub buckets: Box<[u32]>,
     pub bucket_sig: (i32, i32),
     pub head_sig: (i32, i32),
     pub tail_sig: (i32, i32),

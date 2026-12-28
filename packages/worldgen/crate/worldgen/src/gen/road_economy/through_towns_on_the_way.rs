@@ -70,20 +70,18 @@ where
         !net.road_graph.would_cross_existing_at(u, v, i) && (self.buildable)(net, u, v, i, tier)
     }
 
-    /// The settlement cells next to the line `p`, in cell order.
+    /// The settlement cells next to the line `p`, in cell order (zero heap allocs when none).
     fn towns_beside(&self, p: &[usize]) -> Vec<usize> {
         let mesh = &self.state.mesh;
-        // `near`: a Set, iterated after a numeric sort, so only membership matters.
-        let mut near: FxHashSet<usize> = FxHashSet::default();
+        let mut towns: Vec<usize> = Vec::new();
         for &c in p {
             for i in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
                 let nb = mesh.cell_neighbor_ids[i] as usize;
-                if self.settlement_cells.contains(&nb) {
-                    near.insert(nb);
+                if self.settlement_cells.contains(&nb) && !towns.contains(&nb) {
+                    towns.push(nb);
                 }
             }
         }
-        let mut towns: Vec<usize> = near.into_iter().collect();
         towns.sort_unstable();
         towns
     }

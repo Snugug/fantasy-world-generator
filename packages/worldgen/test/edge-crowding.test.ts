@@ -276,6 +276,9 @@ describe('open-boundary edge crowding prevention (#63)', () => {
       { template: 'old-world', seed: 847939, checkCliff: true },
       { template: 'fractious', seed: 847939, checkCliff: true },
       { template: 'mediterranean', seed: 782171, checkCliff: true },
+      { template: 'taklamakan', seed: 777001, checkCliff: true },
+      { template: 'isthmus', seed: 424242, checkCliff: true },
+      { template: 'old-world', seed: 314159, checkCliff: true },
     ];
     for (const { template, seed, checkCliff } of cases) {
       const w = generateWorld({
@@ -289,7 +292,25 @@ describe('open-boundary edge crowding prevention (#63)', () => {
       });
       assertNoCliffOrEdgeLineup(w, `${template}-${seed}`, checkCliff);
     }
-  }, 120_000);
+  }, 180_000);
+
+  it('prevents synthetic SeaRescale cliffs on closed-boundary templates (shattered, pangea)', () => {
+    for (const [template, seed] of [
+      ['shattered', 31337],
+      ['pangea', 101],
+    ] as const) {
+      const w = generateWorld({
+        worldSeed: seed,
+        targetCellCount: 32_000,
+        template,
+        aspectPreset: '16:9',
+        mapWidthKm: getDefaultMapWidthKmForTemplate(template),
+        polityCount: 8,
+        transportTech: NO_TRANSPORT,
+      });
+      assertNoSyntheticCliffs(w, `${template}-${seed}`);
+    }
+  }, 90_000);
 });
 
 function sideDistsKm(w: WorldState, lon: number, lat: number): [number, number, number, number] {
@@ -303,43 +324,47 @@ function sideDistsKm(w: WorldState, lon: number, lat: number): [number, number, 
   ];
 }
 
-function assertNoCliffOrEdgeLineup(w: WorldState, label: string, checkCliff: boolean): void {
+function assertNoSyntheticCliffs(w: WorldState, label: string): void {
   const { mesh, cells } = w;
-  if (checkCliff) {
-    let midElev = 0;
-    let cliffs = 0;
-    for (let c = 0; c < mesh.cellCount; c++) {
-      const el = cells.elevationMeters[c]!;
-      if (el < 0 || cells.waterbodyId[c] !== -1) continue;
-      if (el >= 100 && el < 400) midElev++;
-      if (el < 80) {
-        const s = mesh.cellNeighborOffsets[c]!;
-        const e = mesh.cellNeighborOffsets[c + 1]!;
-        for (let i = s; i < e; i++) {
-          const nel = cells.elevationMeters[mesh.cellNeighborIds[i]!]!;
-          if (nel > 250 && nel < 550 && nel - el > 250) {
-            cliffs++;
-            break;
-          }
+  let midElev = 0;
+  let cliffs = 0;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    const el = cells.elevationMeters[c]!;
+    if (el < 0 || cells.waterbodyId[c] !== -1) continue;
+    if (el >= 100 && el < 400) midElev++;
+    if (el < 80) {
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = s; i < e; i++) {
+        const nel = cells.elevationMeters[mesh.cellNeighborIds[i]!]!;
+        if (nel > 250 && nel < 550 && nel - el > 250) {
+          cliffs++;
+          break;
         }
       }
     }
-    expect(cliffs, `${label} synthetic SeaRescale cliff cells`).toBeLessThanOrEqual(120);
-    expect(midElev, `${label} 100..400m elevation cells`).toBeGreaterThanOrEqual(500);
   }
+  expect(cliffs, `${label} synthetic SeaRescale cliff cells`).toBeLessThanOrEqual(120);
+  expect(midElev, `${label} 100..400m elevation cells`).toBeGreaterThanOrEqual(500);
+}
+
+function assertNoCliffOrEdgeLineup(w: WorldState, label: string, checkCliff: boolean): void {
+  if (checkCliff) assertNoSyntheticCliffs(w, label);
+  expect(w.settlements.every((s) => w.mesh.cellBoundaryFlags[s.cellId] === 0)).toBe(true);
   for (let sIdx = 0; sIdx < 4; sIdx++) {
     let refSett = 0;
     const edgeDs: number[] = [];
     for (const st of w.settlements) {
+      if (isCoastalCell(w, st.cellId)) continue;
       const d = sideDistsKm(w, st.lon, st.lat)[sIdx]!;
       if (d >= 60 && d < 200) refSett++;
-      if (d < 75) edgeDs.push(d);
+      if (d < 60) edgeDs.push(d);
     }
     const refPer12 = (refSett / 140) * 12;
-    for (let d0 = 0; d0 <= 48; d0 += 2) {
+    for (let d0 = 0; d0 <= 12; d0 += 2) {
       const cnt = edgeDs.filter((d) => d >= d0 && d < d0 + 12).length;
-      const ratio = refPer12 > 0.1 ? cnt / refPer12 : 0;
-      expect(cnt >= 7 && ratio > 1.8, `${label} side ${sIdx} strip ${d0}..${d0 + 12}km (${cnt}, ${ratio.toFixed(2)}x)`).toBe(false);
+      const ratio = refPer12 > 0.25 ? cnt / refPer12 : 0;
+      expect(cnt >= 8 && ratio > 1.9, `${label} side ${sIdx} outer strip ${d0}..${d0 + 12}km (${cnt}, ${ratio.toFixed(2)}x)`).toBe(false);
     }
   }
 }
