@@ -118,6 +118,7 @@ export type WorkerBatchRenderer = (
   width: number,
   height: number,
   spec: TemplatePreviewSheetSpec,
+  priority?: 'idle' | 'eager',
 ) => Promise<{ width: number; height: number; rgba: Uint8Array }>;
 
 export interface SpecPreviewLoaderOptions {
@@ -228,7 +229,13 @@ class SpecPreviewRunner implements PreviewLoadHandle {
     if (!chunk) return;
     this.running = true;
     try {
-      const res = await this.options.renderBatch(chunk, this.dims.width, this.dims.height, this.spec);
+      const res = await this.options.renderBatch(
+        chunk,
+        this.dims.width,
+        this.dims.height,
+        this.spec,
+        this.priority,
+      );
       if (this.stopped) return;
       const frameBytes = res.width * res.height * 4;
       const persistedBatch: Array<{ id: CanonicalLandmassTemplate; url: string }> = [];

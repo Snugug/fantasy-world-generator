@@ -54,6 +54,7 @@ describe("a new world's first frame", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    vi.useFakeTimers();
     engine.budgets = [];
     engine.gpuDone = true;
     engine.pendingTiles = 0;
@@ -64,7 +65,10 @@ describe("a new world's first frame", () => {
     vi.stubGlobal('cancelAnimationFrame', () => {});
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   async function hostWithWorld() {
     const host = await import('../src/worker/world.worker/renderer-host.js');

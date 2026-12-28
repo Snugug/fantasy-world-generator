@@ -402,6 +402,104 @@ describe('drawing-the-map stall regressions (renderer-host + worker)', () => {
     });
   });
 
+  it('clears stale pendingFirstOfWorld when a newer world attaches before attachCanvas completes', async () => {
+    const host = await import('../src/worker/world.worker/renderer-host.js');
+    host.markWasmReady();
+    // World 1 attaches and receives firstOfWorld at its camera before attachCanvas arrives.
+    host.attachWorldToRenderer({ meta: { planetRadiusMeters: 6_371_000 } } as WorldState);
+    host.handleRenderFrame(frameReq(1, { firstOfWorld: true, zoom: 7.5 }));
+    // World 2 supersedes World 1 before attachCanvas arrives.
+    host.attachWorldToRenderer({ meta: { planetRadiusMeters: 6_371_000 } } as WorldState);
+
+    host.handleAttachCanvas({
+      type: 'attachCanvas',
+      canvas: {} as OffscreenCanvas,
+      widthCssPx: 1440,
+      heightCssPx: 900,
+      dpr: 1,
+      styleId: 'clean-atlas',
+      visibilityMaskLo: 0,
+      visibilityMaskHi: 0,
+    } as Extract<WorkerRequest, { type: 'attachCanvas' }>);
+
+    // Must NOT paint World 2 using World 1's stale pendingFirstOfWorld/camera.
+    expect(mockEngine.budgets).toEqual([]);
+    expect(host.isFirstPaintPending()).toBe(true);
+
+    // Once World 2's own firstOfWorld arrives, it paints whole and clears firstPaint.
+    host.handleRenderFrame(frameReq(2, { firstOfWorld: true, zoom: 3.2 }));
+    expect(mockEngine.budgets).toEqual([0]);
+    expect(host.isFirstPaintPending()).toBe(false);
+    expect(posted.at(-1)).toMatchObject({ type: 'frameRendered', frameSeq: 2, pendingTiles: 0 });
+  });
+
+  it('drains background cities via scheduleRenderFrame fallback timer even when worker rAF pauses', async () => {
+    const host = await initAttachedHost();
+    host.attachWorldToRenderer({ meta: { planetRadiusMeters: 6_371_000 } } as WorldState);
+    mockEngine.pendingTiles = 4;
+    mockEngine.pendingTerrainTiles = 0;
+    mockEngine.hasReadySites = false;
+
+    host.handleRenderFrame(frameReq(1, { firstOfWorld: true, zoom: 7.5 }));
+    expect(posted.at(-1)).toMatchObject({
+      type: 'frameRendered',
+      frameSeq: 1,
+      pendingTiles: 4,
+      pendingTerrainTiles: 0,
+    });
+
+    // Background cities finish while worker rAF is paused (never drain rafQueue).
+    mockEngine.hasReadySites = true;
+    mockEngine.pendingTiles = 0;
+    vi.advanceTimersByTime(100);
+    expect(posted.at(-1)).toMatchObject({
+      type: 'frameRendered',
+      frameSeq: 1,
+      pendingTiles: 0,
+      pendingTerrainTiles: 0,
+    });
+  });
+
+  it('defers idle multi-template preview batches while renderer is busy and slices 1 template per turn', async () => {
+    const host = await initAttachedHost();
+    const { handleRequest } = await import('../src/worker/world.worker/handle-request.js');
+    host.attachWorldToRenderer({ meta: { planetRadiusMeters: 6_371_000 } } as WorldState);
+    mockEngine.gpuDone = false;
+    handleRequest(frameReq(1, { firstOfWorld: true }));
+    expect(host.isRendererBusy()).toBe(true);
+
+    handleRequest({
+      type: 'renderTemplatePreviews',
+      requestId: 101,
+      templates: ['continents', 'pangea', 'atoll'],
+      width: 4,
+      height: 4,
+      priority: 'idle',
+      spec: {
+        seed: 2026,
+        formatId: '16:9',
+        orientation: 'landscape',
+        landmassOrientation: 'landscape',
+        rotationQuarterTurns: 0,
+        flipHorizontal: false,
+        flipVertical: false,
+        targetCellCount: 5000,
+      },
+    });
+    expect(mockEngine.previewCalls).toBe(0);
+
+    // Finish GPU fence so renderer becomes idle, then advance past the idle quiet window.
+    mockEngine.gpuDone = true;
+    vi.advanceTimersByTime(60);
+    expect(host.isRendererBusy()).toBe(false);
+    // Quiet window still protects recent camera interaction.
+    expect(mockEngine.previewCalls).toBe(0);
+
+    vi.advanceTimersByTime(1600);
+    expect(mockEngine.previewCalls).toBe(3);
+    expect(posted.some((m) => m.type === 'templatePreviews' && m.requestId === 101)).toBe(true);
+  });
+
   it('serializes overlapping back-to-back buildWorld calls latest-wins and skips superseded builds', async () => {
     vi.useRealTimers();
     const { buildWorld } = await import('../src/worker/world.worker/open-kept-world.js');

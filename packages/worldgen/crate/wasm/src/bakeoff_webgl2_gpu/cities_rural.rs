@@ -149,7 +149,7 @@ impl RuralSiteGpuStore {
                 self.in_flight.remove(&idx);
                 self.upload_slot(gl, idx, res, shared_label_ebo);
                 out_visible.push(idx);
-            } else if !self.in_flight.contains(&idx) {
+            } else if view.allow_sync || !self.in_flight.contains(&idx) {
                 missing.push(idx);
             }
         }
@@ -160,6 +160,7 @@ impl RuralSiteGpuStore {
                 .map(|idx| (idx, world_gpu.resolve_rural_site_scene(world, atlas, idx)))
                 .collect();
             for (idx, res) in compiled {
+                self.in_flight.remove(&idx);
                 self.upload_slot(gl, idx, res, shared_label_ebo);
                 out_visible.push(idx);
             }

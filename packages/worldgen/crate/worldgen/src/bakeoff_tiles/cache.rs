@@ -233,6 +233,7 @@ impl SliceTileCache {
             let _ = tc.escarpments(&world.state);
         }
         let state = &world.state;
+        let _ = crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index(state);
         let rail_ids = settlement_rail_ids(state);
         let radius_m = state.meta.planet_radius_meters;
         let settlements: Vec<IndexedSettlement> = state

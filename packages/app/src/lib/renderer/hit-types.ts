@@ -60,6 +60,7 @@ export interface MapRendererLike {
   syncHtmlFocusOverlay(element: HTMLElement): boolean;
   setHtmlFocusOverlay(placement: HtmlOverlayPlacement | null): void;
   queryVisibleSymbolAt(sx: number, sy: number, extraPadPx?: number): VisibleSymbolHit | null;
+  hasFreshVisibleSymbols?(): boolean;
   drawnNameBoxAt(lon: number, lat: number): DrawnNameBox | null;
   renderFrame(nowMs?: number): void;
   destroy(): void;

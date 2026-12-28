@@ -199,7 +199,7 @@ impl CityGpuManager {
                 self.in_flight.remove(&idx);
                 self.upload_slot(gl, idx, res);
                 out_visible.push(idx);
-            } else if !self.in_flight.contains(&idx) {
+            } else if view.allow_sync || !self.in_flight.contains(&idx) {
                 missing.push(idx);
             }
         }
@@ -233,6 +233,7 @@ impl CityGpuManager {
                 .map(|idx| (idx, world_gpu.resolve_city_scene(world, slice_cache, atlas, idx)))
                 .collect();
             for (idx, res) in compiled {
+                self.in_flight.remove(&idx);
                 self.upload_slot(gl, idx, res);
                 out_visible.push(idx);
             }

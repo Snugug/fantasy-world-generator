@@ -46,7 +46,7 @@ export interface RendererHostState {
   dirtyWhileInFlight: boolean;
   rafId: number | null;
   continueTimer: ReturnType<typeof setTimeout> | null;
-  fenceFallbackTimer: ReturnType<typeof setTimeout> | null;
+  rafFallbackTimer: ReturnType<typeof setTimeout> | null;
   sitePollTimer: ReturnType<typeof setTimeout> | null;
   lastRenderMs: number;
   /**
@@ -57,8 +57,8 @@ export interface RendererHostState {
   firstPaint: 'stale-camera' | 'page-camera' | null;
   /** True when the page sent `renderFrame(firstOfWorld: true)` before engine/world finished attaching. */
   pendingFirstOfWorld: boolean;
-  /** Invoked when a newly attached world finishes its initial framed terrain draw. */
-  onFirstPaintComplete: (() => void) | null;
+  /** Invoked when the renderer finishes a frame cleanly with no pending terrain work. */
+  onRendererIdle: (() => void) | null;
   attachNonce: number;
   wasmReady: boolean;
 }
@@ -82,12 +82,12 @@ export function createRendererHostState(): RendererHostState {
     dirtyWhileInFlight: false,
     rafId: null,
     continueTimer: null,
-    fenceFallbackTimer: null,
+    rafFallbackTimer: null,
     sitePollTimer: null,
     lastRenderMs: 0,
     firstPaint: null,
     pendingFirstOfWorld: false,
-    onFirstPaintComplete: null,
+    onRendererIdle: null,
     attachNonce: 0,
     wasmReady: false,
   };
@@ -102,9 +102,9 @@ export function clearRenderTimers(state: RendererHostState): void {
     clearTimeout(state.continueTimer);
     state.continueTimer = null;
   }
-  if (state.fenceFallbackTimer !== null) {
-    clearTimeout(state.fenceFallbackTimer);
-    state.fenceFallbackTimer = null;
+  if (state.rafFallbackTimer !== null) {
+    clearTimeout(state.rafFallbackTimer);
+    state.rafFallbackTimer = null;
   }
   if (state.sitePollTimer !== null) {
     clearTimeout(state.sitePollTimer);

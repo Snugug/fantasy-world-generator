@@ -103,7 +103,7 @@ function onFrameRendered(self: WorldStudioStore, msg: Reply<'frameRendered'>): v
   self.pendingTileCount = effectivePending;
   const pendingTerrain = msg.pendingTerrainTiles ?? msg.pendingTiles;
   if (msg.visibleSymbols && self.renderer) {
-    self.renderer.updateVisibleSymbols(msg.visibleSymbols);
+    self.renderer.updateVisibleSymbols(msg.visibleSymbols, msg.symbolsFrameSeq);
     self.visibleSymbolsVersion++;
   }
   self.notifyPaintRendered();

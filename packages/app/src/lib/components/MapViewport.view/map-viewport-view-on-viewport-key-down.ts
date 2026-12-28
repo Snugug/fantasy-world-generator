@@ -204,7 +204,22 @@ export function mapViewportViewFindClickableSymbolAt(
   const r = self.props.store.getRenderer();
   if (!r) return null;
   const hit = r.queryVisibleSymbolAt(sx, sy, extraPadPx);
-  if (!hit) return null;
+  if (!hit) {
+    // During an in-flight camera jump (before the worker posts fresh visibleSymbols for the new
+    // camera), allow direct clicking of always-rendered capital stars projected at the new camera.
+    if (typeof r.hasFreshVisibleSymbols === 'function' && !r.hasFreshVisibleSymbols()) {
+      const cityLabelsVisible =
+        r.getStyle().layers.find((l) => l.id === 'city-labels')?.visible !== false;
+      if (cityLabelsVisible) {
+        const capitals = collectA11yCandidates(self, 'city').filter(
+          (f) => f.kind === 'city' && f.tierLabel === 'Capital',
+        );
+        const cap = findClosestLonLatItem(capitals, r.camera, sx, sy, 12 + Math.max(0, extraPadPx));
+        if (cap) return { kind: 'a11y', feature: cap };
+      }
+    }
+    return null;
+  }
 
   const cam = r.camera;
   if (hit.kind === 'natural-landmark') {

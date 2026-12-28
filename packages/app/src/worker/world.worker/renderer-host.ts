@@ -12,7 +12,7 @@ import {
 
 /** Workers have `requestAnimationFrame` wherever an `OffscreenCanvas` draws; tests may not. */
 const HAS_RAF = typeof requestAnimationFrame === 'function';
-const FENCE_FALLBACK_MS = 50;
+const RAF_FALLBACK_MS = 50;
 const SITE_POLL_MS = 32;
 /** The renderer's state, for `edit-world.ts`, which renames the attached world in place. */
 export const host = createRendererHostState();
@@ -27,9 +27,19 @@ export function isFirstPaintPending(): boolean {
   return host.firstPaint !== null || host.pendingFirstOfWorld;
 }
 
-/** Registers a callback invoked once a newly attached world finishes its initial terrain paint. */
-export function setOnFirstPaintComplete(cb: (() => void) | null): void {
-  host.onFirstPaintComplete = cb;
+/** True while the renderer has a pending first paint, in-flight GPU frame, or scheduled draw. */
+export function isRendererBusy(): boolean {
+  return (
+    isFirstPaintPending() ||
+    host.inFlightFrame !== null ||
+    host.rafId !== null ||
+    host.continueTimer !== null
+  );
+}
+
+/** Registers a callback invoked once the renderer becomes idle after completing a frame. */
+export function setOnRendererIdle(cb: (() => void) | null): void {
+  host.onRendererIdle = cb;
 }
 
 export function recordFrameSeq(seq?: number): void {
@@ -39,7 +49,12 @@ export function recordFrameSeq(seq?: number): void {
 function finishFirstPaintIfReady(pendingTerrainTiles: number): void {
   if (host.firstPaint !== 'page-camera' || pendingTerrainTiles !== 0) return;
   host.firstPaint = null;
-  host.onFirstPaintComplete?.();
+}
+
+function notifyIdleIfReady(pendingTerrainTiles: number): void {
+  if (pendingTerrainTiles === 0 && !isRendererBusy()) {
+    host.onRendererIdle?.();
+  }
 }
 
 export function scheduleRenderFrame(): void {
@@ -55,24 +70,24 @@ export function scheduleRenderFrame(): void {
   if (HAS_RAF) {
     host.rafId = requestAnimationFrame(() => {
       host.rafId = null;
+      if (host.rafFallbackTimer !== null) {
+        clearTimeout(host.rafFallbackTimer);
+        host.rafFallbackTimer = null;
+      }
       executeRenderFrame();
     });
+    if (host.rafFallbackTimer === null) {
+      host.rafFallbackTimer = setTimeout(() => {
+        host.rafFallbackTimer = null;
+        if (host.rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(host.rafId);
+          host.rafId = null;
+        }
+        executeRenderFrame();
+      }, RAF_FALLBACK_MS);
+    }
   } else {
     executeRenderFrame();
-  }
-}
-
-/**
- * Polls an in-flight GPU fence on the next animation frame, backed by a lightweight timer so a
- * throttled/paused worker rAF (e.g. occluded or background tab) never stalls first paint.
- */
-function scheduleFencePoll(): void {
-  scheduleRenderFrame();
-  if (HAS_RAF && host.fenceFallbackTimer === null) {
-    host.fenceFallbackTimer = setTimeout(() => {
-      host.fenceFallbackTimer = null;
-      if (host.inFlightFrame !== null) executeRenderFrame();
-    }, FENCE_FALLBACK_MS);
   }
 }
 
@@ -186,6 +201,7 @@ export function attachWorldToRenderer(state: WorldState): void {
   clearRenderTimers(host);
   host.inFlightFrame = null;
   host.dirtyWhileInFlight = false;
+  host.pendingFirstOfWorld = false;
   host.pendingWorld = { state };
   host.pendingHighlightRing = null;
   if (!host.engine) return;
@@ -197,10 +213,18 @@ function postFrameRendered(
   pendingTiles: number,
   pendingTerrainTiles: number,
   visibleSymbols?: Float32Array,
+  symbolsFrameSeq?: number,
 ): void {
   const response: WorkerResponse =
     visibleSymbols !== undefined
-      ? { type: 'frameRendered', frameSeq, pendingTiles, pendingTerrainTiles, visibleSymbols }
+      ? {
+          type: 'frameRendered',
+          frameSeq,
+          pendingTiles,
+          pendingTerrainTiles,
+          visibleSymbols,
+          ...(symbolsFrameSeq !== undefined ? { symbolsFrameSeq } : {}),
+        }
       : { type: 'frameRendered', frameSeq, pendingTiles, pendingTerrainTiles };
   if (visibleSymbols && visibleSymbols.buffer instanceof ArrayBuffer) {
     self.postMessage(response, [visibleSymbols.buffer]);
@@ -213,7 +237,7 @@ function postFrameRendered(
 function settleInFlightFrame(): boolean {
   if (host.inFlightFrame === null || !host.engine) return false;
   if (!host.engine.poll_gpu_fence()) {
-    scheduleFencePoll();
+    scheduleRenderFrame();
     return true;
   }
   const finished = host.inFlightFrame;
@@ -221,11 +245,13 @@ function settleInFlightFrame(): boolean {
   finishFirstPaintIfReady(finished.pendingTerrainTiles);
   if (!host.dirtyWhileInFlight && finished.pendingTiles === 0) {
     postFrameRendered(finished.frameSeq, 0, 0);
+    notifyIdleIfReady(0);
     return true;
   }
   if (!host.dirtyWhileInFlight && finished.pendingTerrainTiles === 0 && finished.pendingTiles > 0) {
     postFrameRendered(finished.frameSeq, finished.pendingTiles, 0);
     scheduleSitePoll();
+    notifyIdleIfReady(0);
     return true;
   }
   postFrameRendered(finished.frameSeq, Math.max(1, finished.pendingTiles), finished.pendingTerrainTiles);
@@ -252,15 +278,24 @@ function executeRenderFrame(): void {
   const signaled = !HAS_RAF || host.engine.poll_gpu_fence();
   if (signaled && !host.dirtyWhileInFlight) {
     finishFirstPaintIfReady(pendingTerrainTiles);
-    postFrameRendered(frameSeq, pendingTiles, pendingTerrainTiles, visibleSymbols);
+    postFrameRendered(frameSeq, pendingTiles, pendingTerrainTiles, visibleSymbols, frameSeq);
     if (pendingTerrainTiles > 0) scheduleContinuationFrame(renderMs);
-    else if (pendingTiles > 0) scheduleSitePoll();
+    else {
+      if (pendingTiles > 0) scheduleSitePoll();
+      notifyIdleIfReady(0);
+    }
   } else {
     // Deliver CPU-culled visibleSymbols immediately so hover/click picking never goes stale,
     // while keeping frameSeq unacknowledged (`0`) until the GPU fence signals completion.
-    postFrameRendered(0, Math.max(1, pendingTiles), Math.max(1, pendingTerrainTiles), visibleSymbols);
+    postFrameRendered(
+      0,
+      Math.max(1, pendingTiles),
+      Math.max(1, pendingTerrainTiles),
+      visibleSymbols,
+      frameSeq,
+    );
     host.inFlightFrame = { frameSeq, pendingTiles, pendingTerrainTiles };
-    scheduleFencePoll();
+    scheduleRenderFrame();
   }
 }
 

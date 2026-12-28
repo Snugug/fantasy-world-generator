@@ -118,19 +118,31 @@ pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f3
     let n = state.mesh.cell_count as usize;
     let mut grad_lon = Float32Array::zeros(n);
     let mut grad_lat = Float32Array::zeros(n);
-    grad_lon
-        .as_mut_slice()
-        .par_chunks_mut(2048)
-        .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
-        .enumerate()
-        .for_each(|(ci, (glon_c, glat_c))| {
-            let base = ci * 2048;
-            for off in 0..glon_c.len() {
-                let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
-                glon_c[off] = gx;
-                glat_c[off] = gy;
-            }
-        });
+    // Avoid nested Rayon fork-join when already running on a worker thread (prevents work-stealing
+    // stack inversion if TerrainGround initializes lazily inside a concurrent per-city task).
+    if rayon::current_thread_index().is_some() {
+        let glon = grad_lon.as_mut_slice();
+        let glat = grad_lat.as_mut_slice();
+        for c in 0..n {
+            let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, c);
+            glon[c] = gx;
+            glat[c] = gy;
+        }
+    } else {
+        grad_lon
+            .as_mut_slice()
+            .par_chunks_mut(2048)
+            .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
+            .enumerate()
+            .for_each(|(ci, (glon_c, glat_c))| {
+                let base = ci * 2048;
+                for off in 0..glon_c.len() {
+                    let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
+                    glon_c[off] = gx;
+                    glat_c[off] = gy;
+                }
+            });
+    }
     CellElevationGradients { grad_lon, grad_lat }
 }
 
