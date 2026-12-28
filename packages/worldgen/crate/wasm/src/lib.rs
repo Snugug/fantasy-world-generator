@@ -55,6 +55,18 @@ pub fn render_template_preview_rgba(template: &[u8], width: u32, height: u32, se
     pipeline::render_template_preview_rgba_jsb(template, width, height, seed).map_err(err)
 }
 
+/// `renderTemplatePreviewOptionsRgba(options)`.
+#[wasm_bindgen]
+pub fn render_template_preview_options_rgba(options: &[u8]) -> Result<Vec<u8>, JsError> {
+    pipeline::render_template_preview_options_rgba_jsb(options).map_err(err)
+}
+
+/// `renderTemplatePreviewBatchRgba(options)`.
+#[wasm_bindgen]
+pub fn render_template_preview_batch_rgba(options: &[u8]) -> Result<Vec<u8>, JsError> {
+    pipeline::render_template_preview_batch_rgba_jsb(options).map_err(err)
+}
+
 /// `generateMarkovWord(namebase, seed, usedNames)`.
 #[wasm_bindgen]
 pub fn generate_markov_word(namebase: &[u8], seed: u32, used_names: &[u8]) -> Result<String, JsError> {
@@ -261,6 +273,16 @@ impl WorldHandle {
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])` as JSB.
     pub fn synthesize_rural_site_geometry(&self, site_index: usize) -> Result<Vec<u8>, JsError> {
         self.world.synthesize_rural_site_geometry_jsb(site_index).map_err(err)
+    }
+
+    /// Renders a single template preview reusing this resident world's mesh/elevations when matching.
+    pub fn render_template_preview_rgba(&self, options: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.world.render_template_preview_rgba_jsb(options).map_err(err)
+    }
+
+    /// Renders a parallel batch of template previews reusing this resident world's mesh/elevations.
+    pub fn render_template_preview_batch_rgba(&self, options: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.world.render_template_preview_batch_rgba_jsb(options).map_err(err)
     }
 }
 

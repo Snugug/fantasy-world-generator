@@ -39,6 +39,8 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
       return onFrameRendered(self, msg);
     case 'capturedRgba':
       return onCapturedRgba(self, msg);
+    case 'templatePreviews':
+      return onTemplatePreviews(self, msg);
     case 'cityA11y':
       return onCityA11y(self, msg);
     case 'hitResult':
@@ -61,6 +63,12 @@ function onError(self: WorldStudioStore, msg: Reply<'error'>): void {
   if (pendingCapture) {
     self.pendingCaptures.delete(msg.requestId);
     pendingCapture.reject(new Error(msg.message));
+    return;
+  }
+  const pendingPreview = self.pendingTemplatePreviews.get(msg.requestId);
+  if (pendingPreview) {
+    self.pendingTemplatePreviews.delete(msg.requestId);
+    pendingPreview.reject(new Error(msg.message));
     return;
   }
   if (self.inspectRequest && msg.requestId === self.inspectRequest.requestId) {
@@ -112,6 +120,13 @@ function onCapturedRgba(self: WorldStudioStore, msg: Reply<'capturedRgba'>): voi
   const pending = self.pendingCaptures.get(msg.requestId);
   if (!pending) return;
   self.pendingCaptures.delete(msg.requestId);
+  pending.resolve({ width: msg.width, height: msg.height, rgba: msg.rgba });
+}
+
+function onTemplatePreviews(self: WorldStudioStore, msg: Reply<'templatePreviews'>): void {
+  const pending = self.pendingTemplatePreviews.get(msg.requestId);
+  if (!pending) return;
+  self.pendingTemplatePreviews.delete(msg.requestId);
   pending.resolve({ width: msg.width, height: msg.height, rgba: msg.rgba });
 }
 

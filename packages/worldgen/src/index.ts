@@ -249,18 +249,11 @@ export function synthesizeSettlementGeometry(state: WorldState, settlement: Sett
   return decodeJsb(handleOf(state).synthesize_settlement_geometry(index)) as RealizedSettlementGeometry;
 }
 
-/** Renders a `(width × height × 4)` RGBA hypsometric + hillshaded template preview. */
-export function renderTemplatePreviewRgba(
-  template: LandmassTemplate,
-  width: number = 96,
-  height: number = 54,
-  seed: number = 2026,
-): Uint8ClampedArray {
-  const w = Math.max(8, Math.round(width));
-  const h = Math.max(8, Math.round(height));
-  const bytes = getWasm().render_template_preview_rgba(encodeJsb(template), w >>> 0, h >>> 0, seed >>> 0);
-  return new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
+export {
+  renderTemplatePreviewBatchRgba,
+  renderTemplatePreviewRgba,
+  type TemplatePreviewSheetOptions,
+} from './template-preview.js';
 
 /** Generates a Markov word from `namebase` using Rust's Markov name generator. */
 export function generateMarkovWord(

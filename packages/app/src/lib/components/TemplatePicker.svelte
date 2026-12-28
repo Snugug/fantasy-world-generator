@@ -1,36 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { TemplatePreviewSheetSpec } from '../../worker/protocol.js';
   import { uiPanelsSlice } from '../persistence/slices/index.js';
   import { LANDMASS_TEMPLATE_OPTIONS, type CanonicalLandmassTemplate } from '../studioHelpers.js';
-  import { loadTemplatePreviews, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../template-previews.js';
+  import {
+    getCachedTemplatePreviews,
+    loadTemplatePreviewsForSpec,
+    previewDimensionsFor,
+    previewSpecKey,
+    type PreviewLoadHandle,
+  } from '../template-previews.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
-
-  // Rendered in idle time ONLY after the initial map is visible (`store.progress === null`),
-  // or immediately when the picker is opened, so the main thread never fetches/compiles WASM
-  // while the first map is generating and rendering.
-  let previewUrls = $state<Partial<Record<CanonicalLandmassTemplate, string>>>({});
-  let previewsStarted = false;
-  let stopPreviews: (() => void) | null = null;
-  function ensurePreviewsStarted() {
-    if (previewsStarted) return;
-    previewsStarted = true;
-    stopPreviews = loadTemplatePreviews(
-      [activeOption.id, ...LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)],
-      (id, url) => (previewUrls[id] = url),
-    );
-  }
-  $effect(() => {
-    if (!previewsStarted && store.progress === null && store.summary !== null) {
-      ensurePreviewsStarted();
-    }
-  });
-  onMount(() => {
-    return () => {
-      stopPreviews?.();
-    };
-  });
 
   let open = $state(false);
   let focusedIndex = $state(0);
@@ -49,6 +31,93 @@
     LANDMASS_TEMPLATE_OPTIONS[activeIndex] ?? LANDMASS_TEMPLATE_OPTIONS[0]!,
   );
 
+  let previewSpec = $derived<TemplatePreviewSheetSpec>({
+    seed: store.worldSeed,
+    formatId: store.formatId,
+    orientation: store.orientation,
+    landmassOrientation: store.landmassOrientation,
+    rotationQuarterTurns: store.rotationQuarterTurns,
+    flipHorizontal: store.flipHorizontal,
+    flipVertical: store.flipVertical,
+    targetCellCount: store.targetCellCount,
+  });
+
+  let previewDims = $derived(previewDimensionsFor(store.formatId, store.orientation));
+  let specKey = $derived(previewSpecKey(previewSpec));
+  const ALL_TEMPLATE_IDS = LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id);
+
+  let previewUrls = $state<Partial<Record<CanonicalLandmassTemplate, string>>>({});
+  let loadedSpecKey = '';
+  let lastSeed: number | null = null;
+  let activeLoader: PreviewLoadHandle | null = null;
+
+  function orderedIds(): CanonicalLandmassTemplate[] {
+    return [activeOption.id, ...ALL_TEMPLATE_IDS];
+  }
+
+  function startPreviewsFor(spec: TemplatePreviewSheetSpec, key: string, eager: boolean, debounceMs: number) {
+    activeLoader?.cancel();
+    activeLoader = loadTemplatePreviewsForSpec(
+      orderedIds(),
+      spec,
+      (id, url) => {
+        if (loadedSpecKey === key) previewUrls[id] = url;
+      },
+      {
+        renderBatch: (templates, width, height, s) =>
+          store.renderTemplatePreviews(templates, width, height, s),
+        priority: eager ? 'eager' : 'idle',
+        debounceMs,
+      },
+    );
+  }
+
+  // Keep thumbnails strictly in sync with active seed, format, orientation, rotation, and flips.
+  // Never compete with active world generation; preload off-thread once the map is visible.
+  $effect(() => {
+    const spec = previewSpec;
+    const key = specKey;
+    const ready = store.progress === null && store.summary !== null;
+    const isOpen = open;
+    const activeId = activeOption.id;
+
+    if (loadedSpecKey !== key) {
+      const seedChanged = lastSeed !== null && lastSeed !== spec.seed;
+      loadedSpecKey = key;
+      lastSeed = spec.seed;
+      previewUrls = getCachedTemplatePreviews(ALL_TEMPLATE_IDS, spec);
+      if (!ready) {
+        activeLoader?.cancel();
+        activeLoader = null;
+        return;
+      }
+      startPreviewsFor(spec, key, isOpen, seedChanged ? (isOpen ? 80 : 120) : 0);
+      return;
+    }
+
+    if (!ready) {
+      activeLoader?.cancel();
+      activeLoader = null;
+      return;
+    }
+    if (!previewUrls[activeId] || !activeLoader) {
+      startPreviewsFor(spec, key, isOpen, 0);
+    } else if (isOpen) {
+      activeLoader.promoteToEager();
+    }
+  });
+
+  function prewarmOnIntent() {
+    if (store.progress !== null || store.summary === null) return;
+    activeLoader?.promoteToEager();
+  }
+
+  onMount(() => {
+    return () => {
+      activeLoader?.cancel();
+    };
+  });
+
   function focusOptionAt(idx: number) {
     const clamped = Math.max(0, Math.min(LANDMASS_TEMPLATE_OPTIONS.length - 1, idx));
     focusedIndex = clamped;
@@ -58,7 +127,7 @@
   }
 
   function openPicker() {
-    ensurePreviewsStarted();
+    prewarmOnIntent();
     if (!popoverEl) return;
     focusedIndex = activeIndex;
     if (!open) {
@@ -177,17 +246,25 @@
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-controls="template-picker-listbox"
+      onpointerenter={prewarmOnIntent}
+      onfocus={prewarmOnIntent}
       onclick={onTriggerClick}
       onkeydown={onTriggerKeydown}
     >
-      <img
-        class="tpl-thumb"
-        src={previewUrls[activeOption.id]}
-        alt=""
-        width={PREVIEW_WIDTH}
-        height={PREVIEW_HEIGHT}
-        decoding="sync"
-      />
+      <span class="thumb-stage trigger-stage" aria-hidden="true">
+        <span class="thumb-sheet" style:--sheet-ratio="{previewDims.width} / {previewDims.height}">
+          {#if previewUrls[activeOption.id]}
+            <img
+              class="tpl-thumb"
+              src={previewUrls[activeOption.id]}
+              alt=""
+              width={previewDims.width}
+              height={previewDims.height}
+              decoding="sync"
+            />
+          {/if}
+        </span>
+      </span>
       <span id="template-picker-value" class="trigger-name">{activeOption.label}</span>
       <span class="material-symbols-outlined trigger-chevron" aria-hidden="true">
         {open ? 'expand_less' : 'expand_more'}
@@ -221,15 +298,24 @@
         onfocus={() => (focusedIndex = idx)}
         onclick={() => selectOption(opt.id)}
       >
-        <img
-          class="tpl-thumb"
-          data-testid="template-preview-{opt.id}"
-          src={previewUrls[opt.id]}
-          alt=""
-          width={PREVIEW_WIDTH}
-          height={PREVIEW_HEIGHT}
-          decoding="sync"
-        />
+        <span class="thumb-stage card-stage" aria-hidden="true">
+          <span
+            class="thumb-sheet"
+            style:--sheet-ratio="{previewDims.width} / {previewDims.height}"
+          >
+            {#if previewUrls[opt.id]}
+              <img
+                class="tpl-thumb"
+                data-testid="template-preview-{opt.id}"
+                src={previewUrls[opt.id]}
+                alt=""
+                width={previewDims.width}
+                height={previewDims.height}
+                decoding="sync"
+              />
+            {/if}
+          </span>
+        </span>
         <span class="card-footer">
           <span class="card-label">{opt.label}</span>
           {#if active}

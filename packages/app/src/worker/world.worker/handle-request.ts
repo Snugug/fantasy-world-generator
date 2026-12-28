@@ -1,4 +1,4 @@
-import { hitTestWasm } from '@fantasy-maps/worldgen';
+import { hitTestWasm, renderTemplatePreviewBatchRgba } from '@fantasy-maps/worldgen';
 import type { HitTestResult } from '../../lib/renderer/hit-types.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import { editShownWorld, workerEditHost } from './edit-world.js';
@@ -23,6 +23,7 @@ import {
   cityGeometryCache,
   currentState,
   editRevision,
+  postError,
   resolveSettlementGeometry,
 } from './world-state.js';
 
@@ -68,6 +69,8 @@ export function handleRequest(msg: WorkerRequest): void {
     }
     case 'prewarmSettlement':
       return handlePrewarmSettlement(msg);
+    case 'renderTemplatePreviews':
+      return handleRenderTemplatePreviews(msg);
     case 'restore':
       return handleRestoreWorld(msg);
     case 'editInPlace':
@@ -108,4 +111,31 @@ function handlePrewarmSettlement(msg: RequestOf<'prewarmSettlement'>): void {
   const settlement = state.settlements.find((s) => s.id === msg.settlementId);
   if (!settlement || settlement.realizedGeometry || cityGeometryCache.has(settlement.id)) return;
   resolveSettlementGeometry(state, settlement);
+}
+
+function handleRenderTemplatePreviews(msg: RequestOf<'renderTemplatePreviews'>): void {
+  try {
+    const view = renderTemplatePreviewBatchRgba(
+      msg.templates,
+      msg.width,
+      msg.height,
+      msg.spec.seed,
+      msg.spec,
+      currentState.now,
+    );
+    // Copy out of shared WASM linear memory into an owned ArrayBuffer for zero-copy transfer.
+    const rgba = new Uint8Array(view.byteLength);
+    rgba.set(view);
+    const response: WorkerResponse = {
+      type: 'templatePreviews',
+      requestId: msg.requestId,
+      templates: msg.templates,
+      width: msg.width,
+      height: msg.height,
+      rgba,
+    };
+    self.postMessage(response, { transfer: [rgba.buffer] });
+  } catch (err) {
+    postError(msg.requestId, err);
+  }
 }

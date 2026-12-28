@@ -19,6 +19,10 @@ export function worldStudioStoreHandleWorkerCrash(self: WorldStudioStore, messag
     pending.reject(new Error(message));
   }
   self.pendingCaptures.clear();
+  for (const pending of self.pendingTemplatePreviews.values()) {
+    pending.reject(new Error(message));
+  }
+  self.pendingTemplatePreviews.clear();
   self.worldSeq++;
   self.errorMessage = message;
 }

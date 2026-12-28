@@ -37,7 +37,8 @@ import {
   worldStudioStoreStartFirstTiles,
 } from './world-studio-store-save-world.js';
 import type { WorldStudioStore } from './world-studio-store.js';
-import type { GeoBounds, WorldEdit } from '@fantasy-maps/core';
+import type { GeoBounds, LandmassTemplate, WorldEdit } from '@fantasy-maps/core';
+import type { TemplatePreviewSheetSpec } from '../../worker/protocol.js';
 
 /** Methods of `WorldStudioStore` (2 of 3); each hands its work to a function of its own. */
 export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
@@ -175,5 +176,23 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
 
   inspectAt(this: WorldStudioStore, lon: number, lat: number): void {
     return worldStudioStoreInspectAt(this, lon, lat);
+  }
+
+  /** Renders a batch of full-resolution template previews on the world worker (off main thread). */
+  renderTemplatePreviews(
+    this: WorldStudioStore,
+    templates: readonly LandmassTemplate[],
+    width: number,
+    height: number,
+    spec: TemplatePreviewSheetSpec,
+  ): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+    if (this.worker.crashed) {
+      return Promise.reject(new Error('World worker is not running'));
+    }
+    const requestId = this.nextRequestId++;
+    return new Promise((resolve, reject) => {
+      this.pendingTemplatePreviews.set(requestId, { resolve, reject });
+      this.worker.post({ type: 'renderTemplatePreviews', requestId, templates, width, height, spec });
+    });
   }
 }

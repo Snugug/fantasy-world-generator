@@ -307,4 +307,16 @@ impl LoadedWorld {
         let result = idx.query(self, lon, lat, zoom);
         encode(&result, "hit test")
     }
+
+    /// Renders a single template preview reusing this resident world's mesh/elevations when matching.
+    pub fn render_template_preview_rgba_jsb(&self, options: &[u8]) -> Result<Vec<u8>, String> {
+        let opts: crate::gen::topology::TemplatePreviewOptions = decode(options, "templatePreviewOptions")?;
+        Ok(crate::gen::topology::render_template_preview_with_options(&opts, Some(&self.state)))
+    }
+
+    /// Renders a parallel batch of template previews reusing this resident world's mesh/elevations.
+    pub fn render_template_preview_batch_rgba_jsb(&self, options: &[u8]) -> Result<Vec<u8>, String> {
+        let opts: crate::gen::topology::TemplatePreviewBatchOptions = decode(options, "templatePreviewBatchOptions")?;
+        Ok(crate::gen::topology::render_template_preview_batch(&opts, Some(&self.state)))
+    }
 }
