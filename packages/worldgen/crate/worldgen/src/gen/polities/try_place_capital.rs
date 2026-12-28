@@ -107,10 +107,10 @@ fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
     scores
 }
 
-/// Small deterministic micro-site suitability tie-breaker in `[-0.035, +0.035]`: preserves all
-/// real geographic hierarchy (harbors, rivers, confluences, fall lines, biome tiers) while
-/// breaking noiseless monotonic-gradient raster scanlines across uniform plains so greedy spacing
-/// placement cannot crystallize into edge-parallel columns.
+/// Small deterministic micro-site suitability tie-breaker in `[-0.065, +0.065]`: preserves all
+/// real geographic hierarchy (harbors +0.36, rivers +0.42, confluences +0.26, fall lines ×1.48,
+/// biome tiers) while breaking smooth macro-gradient sweep waves across uniform plains so greedy
+/// spacing placement cannot crystallize into edge-parallel columns.
 #[inline]
 fn micro_site_jitter(world_seed: u32, cell_id: usize) -> f32 {
     let mut x = (world_seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -119,7 +119,7 @@ fn micro_site_jitter(world_seed: u32, cell_id: usize) -> f32 {
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     x ^= x >> 31;
     let unit = ((x >> 40) as f32) / ((1u32 << 24) as f32);
-    (unit - 0.5) * 0.07
+    (unit - 0.5) * 0.13
 }
 
 /// The cells a settlement may stand on, most habitable first. On open-boundary maps with clipped

@@ -137,19 +137,49 @@ pub fn finalize_evolved_rivers(
     state.waterfalls = Some(waterfalls);
 }
 
+/// Marks cells adjacent to finalized visible rivers (or owned by kept rivers on closed maps).
+fn mark_kept_river_cells(state: &WorldState, cr: &HydrologyCellRunoff, has_dry_frame: bool) -> Vec<bool> {
+    let n = state.mesh.cell_count as usize;
+    let mut on_kept = vec![false; n];
+    if has_dry_frame {
+        let mut hint = 0usize;
+        for riv in &cr.rivers {
+            for pair in riv.coordinates.chunks_exact(2) {
+                let c = state.mesh.nearest_cell(pair[0] as f64, pair[1] as f64, hint);
+                if c < n {
+                    hint = c;
+                    on_kept[c] = true;
+                    let s = state.mesh.cell_neighbor_offsets[c] as usize;
+                    let e = state.mesh.cell_neighbor_offsets[c + 1] as usize;
+                    for i in s..e {
+                        on_kept[state.mesh.cell_neighbor_ids[i] as usize] = true;
+                    }
+                }
+            }
+        }
+    } else {
+        let kept_ids: FxHashSet<u32> = cr.rivers.iter().map(|r| r.id).collect();
+        for c in 0..n {
+            let rid = cr.cell_owner_river_id[c];
+            if rid != 0 && kept_ids.contains(&rid) {
+                on_kept[c] = true;
+            }
+        }
+    }
+    on_kept
+}
+
 /// Caps `cells.runoff_flux` on dry cells that belong to no finalized visible river when their
 /// drainage path exits an open map frame without hitting any waterbody/finalized river or when
 /// their river-scale flux (`>= 0.75 * alluvial_flux`) never produced a finalized visible river.
 fn reconcile_phantom_runoff_flux(state: &mut WorldState, cr: &HydrologyCellRunoff) {
     let n = state.mesh.cell_count as usize;
-    let kept_ids: FxHashSet<u32> = cr.rivers.iter().map(|r| r.id).collect();
-    let mut on_kept = vec![false; n];
-    for c in 0..n {
-        let rid = cr.cell_owner_river_id[c];
-        if rid != 0 && kept_ids.contains(&rid) {
-            on_kept[c] = true;
-        }
-    }
+    let has_dry_frame = (0..n).any(|c| {
+        state.mesh.cell_boundary_flags[c] == 1
+            && state.cells.waterbody_id[c] == -1
+            && state.cells.elevation_meters[c] >= 0.0
+    });
+    let on_kept = mark_kept_river_cells(state, cr, has_dry_frame);
     // 0 = unknown, 1 = phantom (abandoned dry exit), 2 = real sink (ocean, lake, or kept river), 3 = visiting
     let mut sink_state = vec![0u8; n];
     let mut stack: Vec<usize> = Vec::with_capacity(64);
@@ -184,7 +214,7 @@ fn reconcile_phantom_runoff_flux(state: &mut WorldState, cr: &HydrologyCellRunof
             sink_state[cur] = resolved;
         }
     }
-    let phantom_thresh = cr.alluvial_flux * 0.75;
+    let phantom_thresh = if has_dry_frame { f64::min(cr.alluvial_flux * 0.75, 19.5) } else { cr.alluvial_flux * 0.75 };
     let area_scale = 4000.0 / f64::max(400.0, n as f64);
     for c in 0..n {
         if on_kept[c] || state.cells.waterbody_id[c] != -1 || state.cells.elevation_meters[c] < 0.0 {

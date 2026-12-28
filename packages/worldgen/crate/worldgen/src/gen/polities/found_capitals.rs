@@ -128,7 +128,7 @@ pub(super) fn found_capitals(state: &WorldState, tools: CapitalTools<'_>, candid
     let edge_ghosts = if tools.open_edge.has_open_edge() {
         let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, state.mesh.cell_count as f64));
         let d_nn_cap = (hab_area_m2 / f64::max(1.0, target_capitals)).sqrt();
-        OpenEdgeGhosts::build(state, d_nn_cap, "open-edge:capital-ghosts")
+        OpenEdgeGhosts::build_with_inset(state, d_nn_cap, 0.35, "open-edge:capital-ghosts")
     } else {
         OpenEdgeGhosts::empty()
     };

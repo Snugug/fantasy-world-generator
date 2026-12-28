@@ -167,9 +167,10 @@ impl MoistureGrid {
     }
 
     /// Humidity carried into bin (`gx`, `gy`) by eddies and by the prevailing wind, and the mean
-    /// elevation upwind; off the grid, upwind and oceanic boundaries use `inflow`, while dry
-    /// continental outflow/lateral boundaries use zero-gradient Neumann continuation so eddy
-    /// mixing never pumps artificial maritime moisture backward onto clipped dry map borders.
+    /// elevation upwind; off the grid, oceanic boundaries use maritime `inflow`, while clipped dry
+    /// continental borders use zero-gradient Neumann on outflow/lateral/diagonal crossings (so
+    /// diagonal neighbors never leak maritime moisture onto outflow borders) and continental-capped
+    /// inflow on true upwind crossings.
     fn bin_flow(&self, grid_hum: &[f32], inflow: f64, gx: i64, gy: i64) -> BinFlow {
         let g = (gy * GRID_X as i64 + gx) as usize;
         let [wx, wy] = prevailing_wind_vector(self.lat[g] as f64);
@@ -183,10 +184,19 @@ impl MoistureGrid {
             let (nb_hum, nb_elev) = match bin_at(gx + ox, gy + oy) {
                 Some(ng) => (grid_hum[ng] as f64, f64::max(0.0, self.elev[ng] as f64)),
                 None => {
-                    let off_hum = if align > 0.02 || !self.dry_frame[g] {
+                    let off_hum = if !self.dry_frame[g] {
                         inflow
                     } else {
-                        o_frac * inflow + (1.0 - o_frac) * self_hum
+                        let crosses_x = gx + ox < 0 || gx + ox >= GRID_X as i64;
+                        let crosses_y = gy + oy < 0 || gy + oy >= GRID_Y as i64;
+                        let upwind_x = !crosses_x || -(ox as f64) * wx > 0.02;
+                        let upwind_y = !crosses_y || -(oy as f64) * wy > 0.02;
+                        if align > 0.02 && upwind_x && upwind_y {
+                            let cont_inflow = f64::min(inflow * 0.90, f64::max(self_hum, inflow * 0.78));
+                            o_frac * inflow + (1.0 - o_frac) * cont_inflow
+                        } else {
+                            o_frac * inflow + (1.0 - o_frac) * self_hum
+                        }
                     };
                     (off_hum, self_elev)
                 }

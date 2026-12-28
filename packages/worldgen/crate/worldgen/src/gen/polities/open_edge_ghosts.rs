@@ -9,6 +9,7 @@
 //! exact same 360-degree packing competition as interior candidates — eliminating both edge
 //! pile-ups AND displaced inner-ring wave crests without carving an artificial empty moat.
 
+use super::open_edge::map_area_sq_meters;
 use crate::core::{create_prng, derive_seed, haversine_meters, GeoBounds, MeshGraph, WorldCells, WorldState};
 use std::f64::consts::PI;
 
@@ -27,18 +28,22 @@ impl OpenEdgeGhosts {
     }
 
     /// Generates a 2D jittered off-map continuation at characteristic 2D spacing `d_nn_m` outside
-    /// every clipped dry stretch of the 4 map-frame sides. Returns empty on closed-boundary maps.
-    pub fn build(state: &WorldState, d_nn_m: f64, seed_tag: &str) -> Self {
+    /// every clipped dry stretch of the 4 map-frame sides and dry corner quadrants, shifting the
+    /// continuum seam inward by `inset_frac * cell_span` (capped at `0.35 * d_nn_m`) so placements
+    /// excluded from row-0 clipped boundary cells face seamless 360-degree continuum competition.
+    pub fn build_with_inset(state: &WorldState, d_nn_m: f64, inset_frac: f64, seed_tag: &str) -> Self {
         if d_nn_m <= 0.0 {
             return Self { coords: Vec::new() };
         }
         let (mesh, cells, bounds) = (&state.mesh, &state.cells, &state.meta.bounds);
-        let sides = collect_dry_frame_sides(mesh, cells, bounds);
+        let (sides, dry_corners) = collect_dry_frame_sides(mesh, cells, bounds);
         if sides.iter().all(|s| s.is_empty()) {
             return Self { coords: Vec::new() };
         }
         let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, seed_tag));
         let m_per_deg_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
+        let cell_span_m = (map_area_sq_meters(state) / (mesh.cell_count as f64).max(1.0)).sqrt();
+        let row0_inset_m = (cell_span_m * inset_frac.max(0.0)).min(d_nn_m * 0.35);
         let mut coords = Vec::new();
         for (side_idx, cells_on_side) in sides.iter().enumerate() {
             emit_side_continuum_ghosts(
@@ -47,11 +52,13 @@ impl OpenEdgeGhosts {
                 cells_on_side,
                 side_idx,
                 d_nn_m,
+                row0_inset_m,
                 m_per_deg_lat,
                 &mut rng,
                 &mut coords,
             );
         }
+        emit_corner_continuum_ghosts(bounds, dry_corners, d_nn_m, row0_inset_m, m_per_deg_lat, &mut rng, &mut coords);
         Self { coords }
     }
 
@@ -89,12 +96,14 @@ impl OpenEdgeGhosts {
 }
 
 /// Groups dry map-frame cells by the frame side(s) their vertices touch:
-/// `[0 = West (min_lon), 1 = East (max_lon), 2 = South (min_lat), 3 = North (max_lat)]`.
-fn collect_dry_frame_sides(mesh: &MeshGraph, cells: &WorldCells, bounds: &GeoBounds) -> [Vec<usize>; 4] {
+/// `[0 = West (min_lon), 1 = East (max_lon), 2 = South (min_lat), 3 = North (max_lat)]`,
+/// plus `[SW, NW, SE, NE]` flags indicating corners where two dry clipped borders meet.
+fn collect_dry_frame_sides(mesh: &MeshGraph, cells: &WorldCells, bounds: &GeoBounds) -> ([Vec<usize>; 4], [bool; 4]) {
     let n = mesh.cell_count as usize;
     let eps_lon = (bounds.max_lon - bounds.min_lon) * 1e-4;
     let eps_lat = (bounds.max_lat - bounds.min_lat) * 1e-4;
     let mut sides: [Vec<usize>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut dry_corners = [false; 4];
 
     for c in 0..n {
         if mesh.cell_boundary_flags[c] != 1
@@ -128,13 +137,18 @@ fn collect_dry_frame_sides(mesh: &MeshGraph, cells: &WorldCells, bounds: &GeoBou
                 sides[s].push(c);
             }
         }
+        if hit[0] && hit[2] { dry_corners[0] = true; }
+        if hit[0] && hit[3] { dry_corners[1] = true; }
+        if hit[1] && hit[2] { dry_corners[2] = true; }
+        if hit[1] && hit[3] { dry_corners[3] = true; }
     }
-    sides
+    (sides, dry_corners)
 }
 
-/// Walks dry stretches along one frame side at step `d_nn_m` and emits one jittered off-map point
-/// per `d_nn_m x d_nn_m` cell in the first exterior strip `d_out in [0.05, 0.95] * d_nn_m`,
-/// matching exact interior 2D density `1 / d_nn_m^2` with zero shallow picket-fence bias.
+/// Walks dry stretches along one frame side at step `d_nn_m` and emits one jittered continuum
+/// ghost per `d_nn_m x d_nn_m` cell starting right across the effective row-0 seam
+/// (`d_out in [0.05, 0.95] * d_nn_m - row0_inset_m`), matching interior 2D density `1 / d_nn_m^2`
+/// with zero empty row-0 moat and zero hard-wall crystallization.
 #[allow(clippy::too_many_arguments)]
 fn emit_side_continuum_ghosts(
     mesh: &MeshGraph,
@@ -142,6 +156,7 @@ fn emit_side_continuum_ghosts(
     cells_on_side: &[usize],
     side_idx: usize,
     d_nn_m: f64,
+    row0_inset_m: f64,
     m_per_deg_lat: f64,
     rng: &mut crate::core::Prng,
     out: &mut Vec<[f64; 2]>,
@@ -158,7 +173,7 @@ fn emit_side_continuum_ghosts(
 
     let step_m = d_nn_m;
     let gap_reset_m = d_nn_m * 1.15;
-    let mut last_pos_m = f64::NEG_INFINITY;
+    let mut next_emit_m = f64::NEG_INFINITY;
     let mut prev_cell_m = f64::NEG_INFINITY;
 
     for &(coord, c) in &ordered {
@@ -167,13 +182,16 @@ fn emit_side_continuum_ghosts(
         let along_m = if is_we { coord * m_per_deg_lat } else { coord * m_per_deg_lon };
         let new_run = !prev_cell_m.is_finite() || (along_m - prev_cell_m) > gap_reset_m;
         prev_cell_m = along_m;
-        if !new_run && (along_m - last_pos_m) < step_m {
+        if new_run {
+            next_emit_m = along_m + rng.next_unit() * step_m;
+        }
+        if along_m < next_emit_m {
             continue;
         }
-        last_pos_m = along_m;
+        next_emit_m = along_m + step_m;
 
         let jitter_along = (rng.next_unit() - 0.5) * 0.84 * d_nn_m;
-        let d_out = (0.05 + rng.next_unit() * 0.90) * d_nn_m;
+        let d_out = (0.05 + rng.next_unit() * 0.90) * d_nn_m - row0_inset_m;
         let ghost = match side_idx {
             0 => [bounds.min_lon - d_out / m_per_deg_lon, coord + jitter_along / m_per_deg_lat],
             1 => [bounds.max_lon + d_out / m_per_deg_lon, coord + jitter_along / m_per_deg_lat],
@@ -181,5 +199,33 @@ fn emit_side_continuum_ghosts(
             _ => [coord + jitter_along / m_per_deg_lon, bounds.max_lat + d_out / m_per_deg_lat],
         };
         out.push(ghost);
+    }
+}
+
+/// Emits one jittered continuum ghost in each dry corner quadrant `[SW, NW, SE, NE]` so corners
+/// share the exact same 360-degree isotropic neighbor density as edges and interior.
+fn emit_corner_continuum_ghosts(
+    bounds: &GeoBounds,
+    dry_corners: [bool; 4],
+    d_nn_m: f64,
+    row0_inset_m: f64,
+    m_per_deg_lat: f64,
+    rng: &mut crate::core::Prng,
+    out: &mut Vec<[f64; 2]>,
+) {
+    let specs: [(bool, f64, f64, f64, f64); 4] = [
+        (dry_corners[0], bounds.min_lon, -1.0, bounds.min_lat, -1.0),
+        (dry_corners[1], bounds.min_lon, -1.0, bounds.max_lat, 1.0),
+        (dry_corners[2], bounds.max_lon, 1.0, bounds.min_lat, -1.0),
+        (dry_corners[3], bounds.max_lon, 1.0, bounds.max_lat, 1.0),
+    ];
+    for (active, clon, sx, clat, sy) in specs {
+        if !active {
+            continue;
+        }
+        let m_per_deg_lon = m_per_deg_lat * (clat * DEG_TO_RAD).cos().max(0.15);
+        let d_we = (0.05 + rng.next_unit() * 0.90) * d_nn_m - row0_inset_m;
+        let d_ns = (0.05 + rng.next_unit() * 0.90) * d_nn_m - row0_inset_m;
+        out.push([clon + sx * d_we / m_per_deg_lon, clat + sy * d_ns / m_per_deg_lat]);
     }
 }

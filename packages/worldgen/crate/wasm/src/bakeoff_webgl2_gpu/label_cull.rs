@@ -3,7 +3,7 @@
 //! snapshot, and the streamed label index buffers.
 
 use fmg_worldgen::bakeoff_world_gpu::{
-    point_layer_rank, settlement_zoom_scale, solve_world_label_layout, BoxHashGrid, GpuLabelRecord,
+    point_layer_rank, settlement_zoom_scale, solve_world_label_layout_in_bounds, BoxHashGrid, GpuLabelRecord,
     SolvedWorldLayout, TILE_CSS_PX,
 };
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer};
@@ -143,13 +143,27 @@ impl LabelCullGrid {
         src_indices: &[u32],
         out_buckets: &mut [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT],
     ) -> usize {
+        self.cull_world_in_bounds_into(cam, visibility_mask, None, records, src_indices, out_buckets)
+    }
+
+    /// Cached quantized-zoom (`z_q = floor(cam.zoom)`) global cartographic layout across all 9
+    /// world symbol layers, optionally keeping point text boxes within `map_merc_bounds`.
+    pub fn cull_world_in_bounds_into(
+        &mut self,
+        cam: &CameraState,
+        visibility_mask: u64,
+        map_merc_bounds: Option<[f64; 4]>,
+        records: &[GpuLabelRecord],
+        src_indices: &[u32],
+        out_buckets: &mut [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT],
+    ) -> usize {
         if records.is_empty() || src_indices.is_empty() {
             return 0;
         }
         let z_q = cam.zoom.floor().clamp(0.0, 22.0) as i32;
         let key = cache_key_for(z_q, visibility_mask, records);
         if self.world_cache_key != Some(key) {
-            self.world_layout = solve_world_label_layout(records, z_q, visibility_mask);
+            self.world_layout = solve_world_label_layout_in_bounds(records, z_q, visibility_mask, map_merc_bounds);
             self.world_cache_key = Some(key);
         }
 

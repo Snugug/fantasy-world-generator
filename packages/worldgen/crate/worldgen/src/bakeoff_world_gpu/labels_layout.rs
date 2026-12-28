@@ -12,9 +12,10 @@
 //!   `province-labels`, and `municipality-labels`.
 
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT};
+use super::labels_layout_regions::{place_centered_region_layer, place_country_titles};
 use super::labels_monotonic::{
     is_primary_point_layer, point_label_candidate_boxes, point_layer_rank, settlement_zoom_scale,
-    BoxHashGrid, REALM_TITLE_SHIFTS, TILE_CSS_PX,
+    BoxHashGrid, TILE_CSS_PX,
 };
 use super::studio_layers::StudioLayerId;
 use rustc_hash::FxHashSet;
@@ -149,6 +150,13 @@ fn place_point_icons(
     }
 }
 
+fn box_in_map_bounds(b: [f64; 4], map_px: Option<[f64; 4]>) -> bool {
+    let Some([mx0, my0, mx1, my1]) = map_px else { return true };
+    const PAD: f64 = 4.0;
+    b[0] >= mx0 - PAD && b[2] <= mx1 + PAD && b[1] >= my0 - PAD && b[3] <= my1 + PAD
+}
+
+#[allow(clippy::too_many_arguments)]
 fn choose_point_text_slot(
     wx: f64,
     wy: f64,
@@ -157,17 +165,18 @@ fn choose_point_text_slot(
     n_cands: usize,
     primary: bool,
     trees: &PointTrees,
+    map_px: Option<[f64; 4]>,
 ) -> Option<(usize, [f64; 4])> {
     for (k, &off) in cands.iter().take(n_cands).enumerate() {
         let b = [wx + off[0] * zoom_grow, wy + off[1] * zoom_grow, wx + off[2] * zoom_grow, wy + off[3] * zoom_grow];
-        if !trees.full.collides(b) {
+        if box_in_map_bounds(b, map_px) && !trees.full.collides(b) {
             return Some((k, b));
         }
     }
     if primary {
         for (k, &off) in cands.iter().take(n_cands).enumerate() {
             let b = [wx + off[0] * zoom_grow, wy + off[1] * zoom_grow, wx + off[2] * zoom_grow, wy + off[3] * zoom_grow];
-            if !trees.primary.collides(b) {
+            if box_in_map_bounds(b, map_px) && !trees.primary.collides(b) {
                 return Some((k, b));
             }
         }
@@ -175,12 +184,14 @@ fn choose_point_text_slot(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_point_texts(
     records: &[GpuLabelRecord],
     part: &PartitionedRecords,
     z_q: i32,
     world_px: f64,
     zoom_grow: f64,
+    map_px: Option<[f64; 4]>,
     trees: &mut PointTrees,
     out: &mut Vec<PlacedWorldSymbol>,
 ) {
@@ -198,7 +209,7 @@ fn place_point_texts(
         let cands = point_label_candidate_boxes(rec.category, f64::from(rec.text_advance_px()));
         let n_cands = if rec.placement_count() >= 4 { 4 } else { 1 };
         let primary = is_primary_point_layer(rec.layer_id);
-        let Some((slot, box_w)) = choose_point_text_slot(wx, wy, zoom_grow, &cands, n_cands, primary, trees) else {
+        let Some((slot, box_w)) = choose_point_text_slot(wx, wy, zoom_grow, &cands, n_cands, primary, trees, map_px) else {
             continue;
         };
         trees.full.insert(box_w);
@@ -215,84 +226,6 @@ fn place_point_texts(
     }
 }
 
-fn place_country_titles(
-    records: &[GpuLabelRecord],
-    country_indices: &[u32],
-    z_q: i32,
-    world_px: f64,
-    capitals: &BoxHashGrid,
-    out: &mut Vec<PlacedWorldSymbol>,
-) {
-    let mut country_tree = BoxHashGrid::new(32.0);
-    for &idx in country_indices {
-        let rec = &records[idx as usize];
-        if (rec.min_zoom.floor() as i32) > z_q {
-            continue;
-        }
-        let wx = f64::from(rec.anchor_nx) * world_px;
-        let wy = f64::from(rec.anchor_ny) * world_px;
-        let hw = f64::from(rec.half_w_px);
-        let hh = f64::from(rec.half_h_px);
-        let n_shifts = if rec.placement_count() >= REALM_TITLE_SHIFTS.len() as u32 {
-            REALM_TITLE_SHIFTS.len()
-        } else {
-            1
-        };
-        let mut chosen_slot = 0usize;
-        for (k, &mult) in REALM_TITLE_SHIFTS.iter().take(n_shifts).enumerate() {
-            let dy = mult * hh;
-            let b = [wx - hw, wy + dy - hh, wx + hw, wy + dy + hh];
-            if !capitals.collides(b) && !country_tree.collides(b) {
-                chosen_slot = k;
-                break;
-            }
-        }
-        let dy = REALM_TITLE_SHIFTS[chosen_slot] * hh;
-        let b = [wx - hw, wy + dy - hh, wx + hw, wy + dy + hh];
-        if country_tree.collides(b) {
-            continue;
-        }
-        country_tree.insert(b);
-        out.push(PlacedWorldSymbol {
-            rec_idx: idx,
-            layer_id: rec.layer_id,
-            placement: chosen_slot as u8,
-            box_off: [-rec.half_w_px, (dy - hh) as f32, rec.half_w_px, (dy + hh) as f32],
-        });
-    }
-}
-
-fn place_centered_region_layer(
-    records: &[GpuLabelRecord],
-    indices: &[u32],
-    z_q: i32,
-    world_px: f64,
-    out: &mut Vec<PlacedWorldSymbol>,
-) {
-    let mut tree = BoxHashGrid::new(32.0);
-    for &idx in indices {
-        let rec = &records[idx as usize];
-        if (rec.min_zoom.floor() as i32) > z_q {
-            continue;
-        }
-        let wx = f64::from(rec.anchor_nx) * world_px;
-        let wy = f64::from(rec.anchor_ny) * world_px;
-        let hw = f64::from(rec.half_w_px);
-        let hh = f64::from(rec.half_h_px);
-        let b = [wx - hw, wy - hh, wx + hw, wy + hh];
-        if tree.collides(b) {
-            continue;
-        }
-        tree.insert(b);
-        out.push(PlacedWorldSymbol {
-            rec_idx: idx,
-            layer_id: rec.layer_id,
-            placement: 0,
-            box_off: [-rec.half_w_px, -rec.half_h_px, rec.half_w_px, rec.half_h_px],
-        });
-    }
-}
-
 /// Solves deterministic global world-pixel symbol placement at quantized integer zoom `z_q`
 /// for all 9 world symbol layers enabled in `visibility_mask`.
 pub fn solve_world_label_layout(
@@ -300,9 +233,21 @@ pub fn solve_world_label_layout(
     z_q: i32,
     visibility_mask: u64,
 ) -> SolvedWorldLayout {
+    solve_world_label_layout_in_bounds(records, z_q, visibility_mask, None)
+}
+
+/// Same as [`solve_world_label_layout`], optionally keeping point labels within `map_merc_bounds`
+/// (`[min_nx, min_ny, max_nx, max_ny]`) so edge towns cannot dump labels into collision-free void.
+pub fn solve_world_label_layout_in_bounds(
+    records: &[GpuLabelRecord],
+    z_q: i32,
+    visibility_mask: u64,
+    map_merc_bounds: Option<[f64; 4]>,
+) -> SolvedWorldLayout {
     let z_clamped = z_q.clamp(0, 22);
     let world_px = TILE_CSS_PX * 2.0_f64.powi(z_clamped);
     let zoom_grow = settlement_zoom_scale(f64::from(z_clamped));
+    let map_px = map_merc_bounds.map(|[x0, y0, x1, y1]| [x0 * world_px, y0 * world_px, x1 * world_px, y1 * world_px]);
 
     let mut part = partition_visible_records(records, visibility_mask);
     sort_point_indices(&mut part.point_icons, records);
@@ -322,7 +267,7 @@ pub fn solve_world_label_layout(
     };
 
     place_point_icons(records, &part.point_icons, z_clamped, world_px, zoom_grow, &mut trees, &mut placed);
-    place_point_texts(records, &part, z_clamped, world_px, zoom_grow, &mut trees, &mut placed);
+    place_point_texts(records, &part, z_clamped, world_px, zoom_grow, map_px, &mut trees, &mut placed);
     place_country_titles(records, &part.countries, z_clamped, world_px, &trees.capitals, &mut placed);
     place_centered_region_layer(records, &part.provinces, z_clamped, world_px, &mut placed);
     place_centered_region_layer(records, &part.municipalities, z_clamped, world_px, &mut placed);

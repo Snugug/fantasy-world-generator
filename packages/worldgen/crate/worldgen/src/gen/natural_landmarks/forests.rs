@@ -32,23 +32,27 @@ fn tract_means(ctx: &LandmarkContext, tract: &[u32]) -> (f64, f64, f64) {
     (lon / n, lat / n, elev / n)
 }
 
-/// The cell nearest the tract's middle that is neither occupied nor next to an occupied cell
-/// (failing that, unoccupied; failing that, any).
+/// The interior cell nearest the tract's middle that is neither occupied nor next to an occupied
+/// cell (failing that, unoccupied interior; any interior; then boundary fallbacks only if the entire
+/// tract lies on the clipped map frame).
 fn tract_centre(ctx: &LandmarkContext, tract: &[u32], mean_lon: f64, mean_lat: f64) -> u32 {
-    let mut best: [Option<(u32, f64)>; 3] = [None; 3];
+    let bflags = &ctx.state.mesh.cell_boundary_flags;
+    let mut best: [Option<(u32, f64)>; 6] = [None; 6];
     let mut offer = |slot: usize, c: u32, d: f64| {
         if best[slot].is_none_or(|(_, bd)| d < bd) {
             best[slot] = Some((c, d));
         }
     };
     for &c in tract {
-        let (x, y) = ctx.cell_lon_lat(c as usize);
+        let cu = c as usize;
+        let (x, y) = ctx.cell_lon_lat(cu);
         let d = (x - mean_lon) * (x - mean_lon) + (y - mean_lat) * (y - mean_lat);
-        offer(2, c, d);
-        if !ctx.occupied[c as usize] {
-            offer(1, c, d);
-            if !ctx.near_occupied[c as usize] {
-                offer(0, c, d);
+        let base = if bflags[cu] == 0 { 0 } else { 3 };
+        offer(base + 2, c, d);
+        if !ctx.occupied[cu] {
+            offer(base + 1, c, d);
+            if !ctx.near_occupied[cu] {
+                offer(base, c, d);
             }
         }
     }
@@ -89,11 +93,46 @@ fn tract_river_stem(bank: &ForestBankIndex, tract: &[u32], used: &mut Vec<String
     Some(stem.to_string())
 }
 
+/// Deterministic unit hash in `[-1, 1]` from seed and cell id for de-aligning clipped border tracts.
+#[inline]
+fn signed_hash(seed: u32, key: u32, salt: u64) -> f64 {
+    let mut x = (seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (key as u64).wrapping_mul(salt);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    let u = ((x >> 40) as f64) / ((1u64 << 24) as f64);
+    u * 2.0 - 1.0
+}
+
+/// Target anchor for `tract`: its geometric mean for interior tracts, or a spread-jittered point
+/// inside the tract when `tract` is cut by the rectangular map frame (preventing clipped border
+/// forest centroids from lining up at a uniform half-tract-radius distance from the frame).
+fn tract_anchor_target(ctx: &LandmarkContext, tract: &[u32], mean_lon: f64, mean_lat: f64) -> (f64, f64) {
+    let bflags = &ctx.state.mesh.cell_boundary_flags;
+    if !tract.iter().any(|&c| bflags[c as usize] == 1) {
+        return (mean_lon, mean_lat);
+    }
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for &c in tract {
+        let (x, y) = ctx.cell_lon_lat(c as usize);
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let seed = ctx.state.meta.world_seed;
+    let key = tract[0];
+    let jx = signed_hash(seed, key, 0xbf58_476d_1ce4_e5b9) * 0.42 * (max_x - min_x);
+    let jy = signed_hash(seed, key, 0x94d0_49bb_1331_11eb) * 0.42 * (max_y - min_y);
+    (mean_lon + jx, mean_lat + jy)
+}
+
 /// Places, outlines and words the forest `tract`, and offers it as a sacred candidate.
 pub(super) fn add_forest(ctx: &mut LandmarkContext, build: &mut LandmarkBuild, bank: &ForestBankIndex, used_stems: &mut Vec<String>, tract: Vec<u32>) {
     let state = ctx.state;
     let (mean_lon, mean_lat, mean_elev) = tract_means(ctx, &tract);
-    let centre = tract_centre(ctx, &tract, mean_lon, mean_lat);
+    let (target_lon, target_lat) = tract_anchor_target(ctx, &tract, mean_lon, mean_lat);
+    let centre = tract_centre(ctx, &tract, target_lon, target_lat);
     let biome = BIOMES.get(state.cells.biome_id[centre as usize] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest);
     let word = match tract_river_stem(bank, &tract, used_stems) {
         Some(stem) => stem,

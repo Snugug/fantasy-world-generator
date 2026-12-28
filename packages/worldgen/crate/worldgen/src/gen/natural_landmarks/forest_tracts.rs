@@ -37,9 +37,11 @@ fn forest_component(ctx: &LandmarkContext, bank: &ForestBankIndex, visited: &mut
     comp
 }
 
-/// Every forest tract of the map, split where too large.
+/// Every forest tract of the map, split where too large (skipping 1-cell-thin slivers lying
+/// exclusively on the clipped map frame).
 fn forest_tracts(ctx: &mut LandmarkContext, bank: &ForestBankIndex) -> Vec<Vec<u32>> {
     let n = ctx.state.mesh.cell_count as usize;
+    let bflags = &ctx.state.mesh.cell_boundary_flags;
     let mut visited = vec![false; n];
     let mut components = Vec::new();
     for c in 0..n {
@@ -47,7 +49,7 @@ fn forest_tracts(ctx: &mut LandmarkContext, bank: &ForestBankIndex) -> Vec<Vec<u
             continue;
         }
         let comp = forest_component(ctx, bank, &mut visited, c);
-        if comp.len() >= ctx.min_forest_cells {
+        if comp.len() >= ctx.min_forest_cells && comp.iter().any(|&id| bflags[id as usize] == 0) {
             components.push(comp);
         }
     }
@@ -56,7 +58,11 @@ fn forest_tracts(ctx: &mut LandmarkContext, bank: &ForestBankIndex) -> Vec<Vec<u
         if comp.len() <= ctx.max_forest_cells {
             tracts.push(comp);
         } else {
-            tracts.extend(split_forest(ctx, &comp));
+            tracts.extend(
+                split_forest(ctx, &comp)
+                    .into_iter()
+                    .filter(|t| t.iter().any(|&id| bflags[id as usize] == 0)),
+            );
         }
     }
     tracts

@@ -173,9 +173,10 @@ fn cull_all_labels(
     for b in &mut scratch.world_symbol_buckets {
         b.clear();
     }
-    scratch.label_grid.cull_world_into(
+    scratch.label_grid.cull_world_in_bounds_into(
         cam,
         visibility_mask,
+        Some(world_gpu.scene.world_merc_bounds),
         &world_gpu.labels.records,
         &world_gpu.labels.mesh.indices,
         &mut scratch.world_symbol_buckets,

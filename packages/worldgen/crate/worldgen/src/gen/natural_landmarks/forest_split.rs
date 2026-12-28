@@ -137,8 +137,9 @@ fn update_min_d2(coords: &[[f64; 2]], si: usize, min_d2: &mut [f64]) {
     }
 }
 
-/// Runs 2 centroidal Voronoi recentering passes so each forest tract seed sits near the interior
-/// centroid of its own region instead of hugging a clipped map frame.
+/// Runs 1 centroidal Voronoi recentering pass for interior tracts while leaving clipped-border
+/// tracts at their organic area-proportional k-means++ seeds so straight map borders never induce
+/// a parallel CVT wall line of forest centroids at half a tract radius (`25..50 km`).
 fn lloyd_recenter(comp: &[u32], coords: &[[f64; 2]], bflags: &[u8], seed_idx: &mut [usize]) {
     let k = seed_idx.len();
     if k <= 1 {
@@ -146,49 +147,47 @@ fn lloyd_recenter(comp: &[u32], coords: &[[f64; 2]], bflags: &[u8], seed_idx: &m
     }
     let m = coords.len();
     let mut owner = vec![0usize; m];
-    for _ in 0..2 {
-        let mut sum_x = vec![0.0; k];
-        let mut sum_y = vec![0.0; k];
-        let mut cnt = vec![0usize; k];
-        let mut has_int = vec![false; k];
-        for i in 0..m {
-            let [cx, cy] = coords[i];
-            let mut best_s = 0;
-            let mut best_d2 = f64::INFINITY;
-            for (s, &si) in seed_idx.iter().enumerate() {
-                let [sx, sy] = coords[si];
-                let d2 = (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy);
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best_s = s;
-                }
-            }
-            owner[i] = best_s;
-            sum_x[best_s] += cx;
-            sum_y[best_s] += cy;
-            cnt[best_s] += 1;
-            if bflags[comp[i] as usize] == 0 {
-                has_int[best_s] = true;
+    let mut sum_x = vec![0.0; k];
+    let mut sum_y = vec![0.0; k];
+    let mut cnt = vec![0usize; k];
+    let mut touches_bnd = vec![false; k];
+    for i in 0..m {
+        let [cx, cy] = coords[i];
+        let mut best_s = 0;
+        let mut best_d2 = f64::INFINITY;
+        for (s, &si) in seed_idx.iter().enumerate() {
+            let [sx, sy] = coords[si];
+            let d2 = (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_s = s;
             }
         }
-        let mut best_cell = seed_idx.to_vec();
-        let mut best_d2 = vec![f64::INFINITY; k];
-        for i in 0..m {
-            let s = owner[i];
-            if cnt[s] == 0 || (has_int[s] && bflags[comp[i] as usize] == 1) {
-                continue;
-            }
-            let mx = sum_x[s] / cnt[s] as f64;
-            let my = sum_y[s] / cnt[s] as f64;
-            let [cx, cy] = coords[i];
-            let d2 = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
-            if d2 < best_d2[s] {
-                best_d2[s] = d2;
-                best_cell[s] = i;
-            }
+        owner[i] = best_s;
+        sum_x[best_s] += cx;
+        sum_y[best_s] += cy;
+        cnt[best_s] += 1;
+        if bflags[comp[i] as usize] == 1 {
+            touches_bnd[best_s] = true;
         }
-        seed_idx.copy_from_slice(&best_cell);
     }
+    let mut best_cell = seed_idx.to_vec();
+    let mut best_d2 = vec![f64::INFINITY; k];
+    for i in 0..m {
+        let s = owner[i];
+        if cnt[s] == 0 || touches_bnd[s] || bflags[comp[i] as usize] == 1 {
+            continue;
+        }
+        let mx = sum_x[s] / cnt[s] as f64;
+        let my = sum_y[s] / cnt[s] as f64;
+        let [cx, cy] = coords[i];
+        let d2 = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
+        if d2 < best_d2[s] {
+            best_d2[s] = d2;
+            best_cell[s] = i;
+        }
+    }
+    seed_idx.copy_from_slice(&best_cell);
 }
 
 /// The seed (by index) each cell of `comp` is reached from first, by local index.
