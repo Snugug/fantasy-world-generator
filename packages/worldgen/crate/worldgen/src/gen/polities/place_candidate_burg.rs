@@ -3,7 +3,7 @@
 use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
 use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
-use super::open_edge::map_area_sq_meters;
+use super::open_edge::open_edge_spacing_jitter;
 use super::open_edge_ghosts::OpenEdgeGhosts;
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
 use super::try_place_capital::{first_living_culture_id, SettlementsAndPolitiesTryPlaceCapital};
@@ -243,6 +243,8 @@ impl<'a> BurgPlacer<'a> {
         let state = self.state;
         let mesh = &state.mesh;
         let planet_radius = state.meta.planet_radius_meters;
+        let open_edge = tp.open_edge.has_open_edge();
+        let seed = state.meta.world_seed;
         for &c in candidates {
             if tp.settlements.len() as f64 >= cap {
                 break;
@@ -256,10 +258,11 @@ impl<'a> BurgPlacer<'a> {
             if !eligible(tp, c) {
                 continue;
             }
-            if check_ghosts && ghosts.blocks_cell(mesh, c, spacing, planet_radius) {
+            let eff_sp = if open_edge && spacing > 0.0 { spacing * open_edge_spacing_jitter(seed, c) } else { spacing };
+            if check_ghosts && ghosts.blocks_cell(mesh, c, eff_sp, planet_radius) {
                 continue;
             }
-            if is_cell_too_close(mesh, c, &tp.placed_cells, spacing, planet_radius) {
+            if is_cell_too_close(mesh, c, &tp.placed_cells, eff_sp, planet_radius) {
                 continue;
             }
             self.place(tp, c);
@@ -301,16 +304,10 @@ pub fn settlements_and_polities_place_candidate_burg(
         (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
     let mut placer = BurgPlacer::new(state, tp);
     let candidates = tp.candidates.clone();
-    let ghosts = if tp.open_edge.has_open_edge() {
-        let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
-        let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
-        OpenEdgeGhosts::build_with_inset(state, d_nn, 0.35, "open-edge:settlement-ghosts")
-    } else {
-        OpenEdgeGhosts::empty()
-    };
+    let spacing0 = base_town_spacing * 0.95;
+    let ghosts = OpenEdgeGhosts::build_continuum(state, &tp.open_edge, spacing0, "open-edge:settlement-ghosts");
     // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
     if (tp.settlements.len() as f64) < target_settlement_count {
-        let spacing0 = base_town_spacing * 0.95;
         placer.place_spaced(tp, &candidates, spacing0, target_settlement_count, &ghosts, true, false, |_, _| true);
     }
     let hinterland_cap = (target_settlement_count * 0.78).floor();

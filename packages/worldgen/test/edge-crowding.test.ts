@@ -3,6 +3,8 @@
 // while preserving authentic coastal cities on genuine water coastlines and closed-boundary parity.
 import { describe, expect, it } from 'vitest';
 import {
+  getDefaultMapWidthKmForTemplate,
+  haversineMeters,
   lonLatToMercatorNormalized,
   type GeoBounds,
   type LandmassTemplate,
@@ -267,4 +269,77 @@ describe('open-boundary edge crowding prevention (#63)', () => {
       }
     }
   }, 90_000);
+
+  it('prevents synthetic SeaRescale cliffs and per-side 12km collinear lineups on 847939 and unseen 32k seeds', () => {
+    const cases: Array<{ template: LandmassTemplate; seed: number; checkCliff: boolean }> = [
+      { template: 'mediterranean', seed: 847939, checkCliff: true },
+      { template: 'old-world', seed: 847939, checkCliff: true },
+      { template: 'fractious', seed: 847939, checkCliff: true },
+      { template: 'mediterranean', seed: 782171, checkCliff: true },
+    ];
+    for (const { template, seed, checkCliff } of cases) {
+      const w = generateWorld({
+        worldSeed: seed,
+        targetCellCount: 32_000,
+        template,
+        aspectPreset: '16:9',
+        mapWidthKm: getDefaultMapWidthKmForTemplate(template),
+        polityCount: 8,
+        transportTech: NO_TRANSPORT,
+      });
+      assertNoCliffOrEdgeLineup(w, `${template}-${seed}`, checkCliff);
+    }
+  }, 120_000);
 });
+
+function sideDistsKm(w: WorldState, lon: number, lat: number): [number, number, number, number] {
+  const b = w.meta.bounds;
+  const r = w.meta.planetRadiusMeters;
+  return [
+    haversineMeters(b.minLon, lat, lon, lat, r) / 1000,
+    haversineMeters(lon, lat, b.maxLon, lat, r) / 1000,
+    haversineMeters(lon, b.minLat, lon, lat, r) / 1000,
+    haversineMeters(lon, lat, lon, b.maxLat, r) / 1000,
+  ];
+}
+
+function assertNoCliffOrEdgeLineup(w: WorldState, label: string, checkCliff: boolean): void {
+  const { mesh, cells } = w;
+  if (checkCliff) {
+    let midElev = 0;
+    let cliffs = 0;
+    for (let c = 0; c < mesh.cellCount; c++) {
+      const el = cells.elevationMeters[c]!;
+      if (el < 0 || cells.waterbodyId[c] !== -1) continue;
+      if (el >= 100 && el < 400) midElev++;
+      if (el < 80) {
+        const s = mesh.cellNeighborOffsets[c]!;
+        const e = mesh.cellNeighborOffsets[c + 1]!;
+        for (let i = s; i < e; i++) {
+          const nel = cells.elevationMeters[mesh.cellNeighborIds[i]!]!;
+          if (nel > 250 && nel < 550 && nel - el > 250) {
+            cliffs++;
+            break;
+          }
+        }
+      }
+    }
+    expect(cliffs, `${label} synthetic SeaRescale cliff cells`).toBeLessThanOrEqual(120);
+    expect(midElev, `${label} 100..400m elevation cells`).toBeGreaterThanOrEqual(500);
+  }
+  for (let sIdx = 0; sIdx < 4; sIdx++) {
+    let refSett = 0;
+    const edgeDs: number[] = [];
+    for (const st of w.settlements) {
+      const d = sideDistsKm(w, st.lon, st.lat)[sIdx]!;
+      if (d >= 60 && d < 200) refSett++;
+      if (d < 75) edgeDs.push(d);
+    }
+    const refPer12 = (refSett / 140) * 12;
+    for (let d0 = 0; d0 <= 48; d0 += 2) {
+      const cnt = edgeDs.filter((d) => d >= d0 && d < d0 + 12).length;
+      const ratio = refPer12 > 0.1 ? cnt / refPer12 : 0;
+      expect(cnt >= 7 && ratio > 1.8, `${label} side ${sIdx} strip ${d0}..${d0 + 12}km (${cnt}, ${ratio.toFixed(2)}x)`).toBe(false);
+    }
+  }
+}

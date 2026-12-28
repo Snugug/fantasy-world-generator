@@ -34,7 +34,7 @@ fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min
     let len = interior.len() as f64;
     let idx = clamp(((1.0 - target_frac) * len).floor(), 0.0, len - 1.0) as usize;
     let (_, raw_sea_h_ref, _) = interior.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
-    let rescale = SeaRescale::new(*raw_sea_h_ref);
+    let rescale = SeaRescale::new(*raw_sea_h_ref, boundary_open);
     for (c, h) in gen.h.iter_mut().enumerate().take(n) {
         if counted(c) {
             *h = rescale.apply(*h as f64) as f32;
@@ -48,12 +48,16 @@ enum SeaRescale {
     Lift { shift: f64 },
     /// A very low sea: land rises by `shift`, water stretches by `ocean_scale`.
     LiftAndStretch { sea_h: f64, shift: f64, ocean_scale: f64 },
-    /// Heights up to 1.5× the sea scale by `scale`; higher ones rise by part of the gap.
-    Scale { sea_h: f64, scale: f64 },
+    /// Closed-boundary legacy scaling preserved bit-identically when `sea_h` does not create a
+    /// rim cliff.
+    ClosedLegacy { sea_h: f64, scale: f64 },
+    /// Heights up to `sea_h` map linearly onto `[0, 20]` (ocean); heights above `sea_h` map
+    /// continuously and monotonically onto `[20, 100]` (land) with zero cliff discontinuity.
+    Scale { sea_h: f64, ocean_scale: f64, land_scale: f64 },
 }
 
 impl SeaRescale {
-    fn new(raw_sea_h: f64) -> Self {
+    fn new(raw_sea_h: f64, boundary_open: bool) -> Self {
         if raw_sea_h <= 0.05 {
             return Self::Lift { shift: 20.0 - raw_sea_h };
         }
@@ -61,7 +65,17 @@ impl SeaRescale {
             return Self::LiftAndStretch { sea_h: raw_sea_h, shift: 20.0 - raw_sea_h, ocean_scale: 18.0 / raw_sea_h };
         }
         let sea_h = f64::max(2.0, raw_sea_h);
-        Self::Scale { sea_h, scale: 20.0 / sea_h }
+        if !boundary_open {
+            return Self::ClosedLegacy { sea_h, scale: 20.0 / sea_h };
+        }
+        Self::Scale {
+            sea_h,
+            ocean_scale: 20.0 / sea_h,
+            // Raising sea level shifts land down with slope 1.0 (preserving true terrain slopes
+            // and relief without exaggerating mountains); lowering sea level compresses [sea_h, 100]
+            // continuously into [20, 100] with zero cliff discontinuity.
+            land_scale: f64::min(1.0, 80.0 / f64::max(1.0, 100.0 - sea_h)),
+        }
     }
 
     fn apply(&self, v: f64) -> f64 {
@@ -80,11 +94,18 @@ impl SeaRescale {
                     clamp(v * ocean_scale, 0.0, 18.0)
                 }
             }
-            Self::Scale { sea_h, scale } => {
+            Self::ClosedLegacy { sea_h, scale } => {
                 if v < sea_h * 1.5 {
                     clamp(v * scale, 0.0, 99.0)
                 } else {
                     clamp(v + (20.0 - sea_h) * 0.55, 0.0, 99.0)
+                }
+            }
+            Self::Scale { sea_h, ocean_scale, land_scale } => {
+                if v <= sea_h {
+                    clamp(v * ocean_scale, 0.0, 20.0)
+                } else {
+                    clamp(20.0 + (v - sea_h) * land_scale, 20.0, 99.0)
                 }
             }
         }

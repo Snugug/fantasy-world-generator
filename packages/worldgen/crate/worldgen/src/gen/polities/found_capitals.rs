@@ -2,7 +2,7 @@
 //! candidate cells.
 
 use super::capital_placer::CapitalPlacer;
-use super::open_edge::{map_area_sq_meters, OpenEdgeField};
+use super::open_edge::OpenEdgeField;
 use super::open_edge_ghosts::OpenEdgeGhosts;
 use super::resolve_settlement_anchor::is_coastal_land_cell;
 use super::settlement_anchors::SettlementAnchors;
@@ -125,13 +125,7 @@ pub(super) fn found_capitals(state: &WorldState, tools: CapitalTools<'_>, candid
     let next_settlement_id = settlements.iter().fold(0, |m, s| m.max(s.id)) + 1;
     let next_polity_id = polities.iter().fold(0, |m, p| m.max(p.id)) + 1;
     let target_capitals = f64::min(polity_count, f64::max(1.0, (candidates.len() as f64 / 8.0).floor()));
-    let edge_ghosts = if tools.open_edge.has_open_edge() {
-        let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, state.mesh.cell_count as f64));
-        let d_nn_cap = (hab_area_m2 / f64::max(1.0, target_capitals)).sqrt();
-        OpenEdgeGhosts::build_with_inset(state, d_nn_cap, 0.35, "open-edge:capital-ghosts")
-    } else {
-        OpenEdgeGhosts::empty()
-    };
+    let edge_ghosts = OpenEdgeGhosts::build_continuum(state, tools.open_edge, cap_spacing, "open-edge:capital-ghosts");
     let used_capital_cultures = pinned_capital_cultures(state, &polities, &settlements);
     let mut placer = CapitalPlacer {
         state,

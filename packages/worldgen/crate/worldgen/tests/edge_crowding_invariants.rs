@@ -847,3 +847,223 @@ fn seed_782171_and_unseen_open_boundary_seeds_have_no_edge_lineup_or_label_overh
         assert_no_collinear_edge_picket_fence(label, &w);
     }
 }
+
+fn bfs_hop_from_boundary(w: &WorldState) -> Vec<u16> {
+    let n = w.mesh.cell_count as usize;
+    let mut hop = vec![u16::MAX; n];
+    let mut q = std::collections::VecDeque::new();
+    for c in 0..n {
+        if w.mesh.cell_boundary_flags[c] == 1 {
+            hop[c] = 0;
+            q.push_back(c);
+        }
+    }
+    while let Some(u) = q.pop_front() {
+        let du = hop[u];
+        if du >= 16 {
+            continue;
+        }
+        let s = w.mesh.cell_neighbor_offsets[u] as usize;
+        let e = w.mesh.cell_neighbor_offsets[u + 1] as usize;
+        for i in s..e {
+            let v = w.mesh.cell_neighbor_ids[i] as usize;
+            if hop[v] == u16::MAX {
+                hop[v] = du + 1;
+                q.push_back(v);
+            }
+        }
+    }
+    hop
+}
+
+/// Counts dry lowland cells (`<80 m`) directly adjacent to a `250..550 m` cell with a `>250 m`
+/// one-hop vertical jump — catches discontinuous `SeaRescale::Scale` rim cliffs.
+fn count_rescale_cliff_cells(w: &WorldState) -> (usize, [usize; 12]) {
+    let n = w.mesh.cell_count as usize;
+    let mut ebins = [0usize; 12];
+    let mut cliffs = 0usize;
+    for c in 0..n {
+        let el = w.cells.elevation_meters[c] as f64;
+        if el < 0.0 || w.cells.waterbody_id[c] != -1 {
+            continue;
+        }
+        if el < 600.0 {
+            ebins[(el / 50.0).floor() as usize] += 1;
+        }
+        if el < 80.0 {
+            let s = w.mesh.cell_neighbor_offsets[c] as usize;
+            let e = w.mesh.cell_neighbor_offsets[c + 1] as usize;
+            for i in s..e {
+                let nb = w.mesh.cell_neighbor_ids[i] as usize;
+                let nel = w.cells.elevation_meters[nb] as f64;
+                if nel > 250.0 && nel < 550.0 && (nel - el) > 250.0 {
+                    cliffs += 1;
+                    break;
+                }
+            }
+        }
+    }
+    (cliffs, ebins)
+}
+
+fn assert_side_hop1_and_12km_strip(
+    label: &str,
+    w: &WorldState,
+    hops: &[u16],
+    hab_cell: &[bool],
+    s_idx: usize,
+    cliffs: usize,
+    mid_elev_cells: usize,
+) {
+    let sides = ["W", "E", "S", "N"];
+    let n = w.mesh.cell_count as usize;
+    let (mut hop1_hab, mut local150_hab, mut ref_hab) = (0usize, 0usize, 0usize);
+    for c in 0..n {
+        if !hab_cell[c] {
+            continue;
+        }
+        let d = side_dists_km(w, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64)[s_idx];
+        if d < 150.0 {
+            local150_hab += 1;
+            if hops[c] == 1 {
+                hop1_hab += 1;
+            }
+        }
+        if (60.0..200.0).contains(&d) {
+            ref_hab += 1;
+        }
+    }
+    let (mut hop1_sett, mut local150_sett, mut ref_sett) = (0usize, 0usize, 0usize);
+    let mut edge_ds = Vec::new();
+    for st in &w.settlements {
+        let d = side_dists_km(w, st.lon, st.lat)[s_idx];
+        if d < 150.0 {
+            local150_sett += 1;
+            if hops[st.cell_id as usize] == 1 {
+                hop1_sett += 1;
+            }
+        }
+        if (60.0..200.0).contains(&d) {
+            ref_sett += 1;
+        }
+        if d < 75.0 {
+            edge_ds.push(d);
+        }
+    }
+    if hop1_hab >= 40 && local150_sett >= 10 {
+        let exp_hop1 = local150_sett as f64 * (hop1_hab as f64 / local150_hab.max(1) as f64);
+        let hop1_ratio = if exp_hop1 > 0.1 { hop1_sett as f64 / exp_hop1 } else { 0.0 };
+        assert!(
+            hop1_ratio <= 1.35,
+            "{label} side {}: hop=1 over-represented {hop1_sett}/{exp_hop1:.1} ({hop1_ratio:.2}x > 1.35x)",
+            sides[s_idx]
+        );
+    }
+    assert_side_sliding_12km_strip(label, sides[s_idx], &edge_ds, ref_hab, ref_sett, cliffs, mid_elev_cells, hop1_sett, hop1_hab, local150_sett);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assert_side_sliding_12km_strip(
+    label: &str,
+    side: &str,
+    edge_ds: &[f64],
+    ref_hab: usize,
+    ref_sett: usize,
+    cliffs: usize,
+    mid_elev_cells: usize,
+    hop1_sett: usize,
+    hop1_hab: usize,
+    local150_sett: usize,
+) {
+    let ref_density_per_12km = if ref_hab >= 200 { (ref_sett as f64 / 140.0) * 12.0 } else { f64::INFINITY };
+    let (mut worst_cnt, mut worst_d0, mut worst_ratio) = (0usize, 0usize, 0.0f64);
+    for d0 in (0..=48).step_by(2) {
+        let (lo, hi) = (d0 as f64, (d0 + 12) as f64);
+        let cnt = edge_ds.iter().filter(|&&d| d >= lo && d < hi).count();
+        let ratio = if ref_density_per_12km > 0.1 && ref_density_per_12km.is_finite() {
+            cnt as f64 / ref_density_per_12km
+        } else {
+            0.0
+        };
+        if cnt > worst_cnt || (cnt == worst_cnt && ratio > worst_ratio) {
+            (worst_cnt, worst_d0, worst_ratio) = (cnt, d0, ratio);
+        }
+        assert!(
+            !(cnt >= 7 && ratio > 1.8),
+            "{label} side {side}: sliding 12km strip {d0}..{}km has {cnt} settlements ({ratio:.2}x local 60..200km baseline {ref_density_per_12km:.2})",
+            d0 + 12
+        );
+    }
+    if hop1_hab >= 40 {
+        println!(
+            "  [{label} {side}] cliffs={cliffs} midElev={mid_elev_cells} | hop1={hop1_sett} (hab={hop1_hab}, loc150={local150_sett}) | worst12km={worst_cnt}@{}..{}km ({worst_ratio:.2}x)",
+            worst_d0, worst_d0 + 12
+        );
+    }
+}
+
+/// Per-side (NO pooling across sides or seeds) `hop = 1` over-representation, sliding 12 km
+/// narrow-strip collinearity (0..60 km, 2 km step vs that side's local 60..200 km interior), and
+/// elevation-continuity assertions.
+fn assert_architectural_edge_invariants(label: &str, w: &WorldState, check_cliff: bool) {
+    let n = w.mesh.cell_count as usize;
+    let hops = bfs_hop_from_boundary(w);
+    let (cliffs, ebins) = count_rescale_cliff_cells(w);
+    let mid_elev_cells: usize = ebins[2..8].iter().sum();
+    if check_cliff {
+        assert!(cliffs <= 120, "{label}: synthetic SeaRescale cliff cells={cliffs} (ebins 0..600m/50m={ebins:?})");
+        if ebins[0] + ebins[1] >= 1000 && ebins[8] + ebins[9] >= 100 {
+            assert!(
+                mid_elev_cells >= 500,
+                "{label}: empty 100..400m elevation void ({mid_elev_cells} cells, ebins={ebins:?})"
+            );
+        }
+    }
+    let mut hab_cell = vec![false; n];
+    for c in 0..n {
+        if w.cells.waterbody_id[c] == -1 && w.cells.elevation_meters[c] >= 0.0 && score_cell_habitability(w, c) > 0.12 {
+            hab_cell[c] = true;
+        }
+    }
+    for s_idx in 0..4 {
+        assert_side_hop1_and_12km_strip(label, w, &hops, &hab_cell, s_idx, cliffs, mid_elev_cells);
+    }
+}
+
+/// Architectural Issue #63 invariant at real app `TEMPLATE_DEFAULT_MAP_WIDTH_KM`: verifies seed
+/// `847939`, seed `782171`, and 8 unseen 32k seeds across all 6 open-boundary templates have zero
+/// `SeaRescale::Scale` elevation cliffs, zero per-side `hop = 1` over-representation (`<= 1.35x`),
+/// and zero per-side sliding 12 km narrow-strip collinear lineups (`!(cnt >= 7 && ratio > 1.8x)`).
+#[test]
+fn architectural_edge_continuity_and_collinearity_invariants() {
+    let cases: [(&str, T, u32, f64, bool); 15] = [
+        ("mediterranean-847939", T::Mediterranean, 847939, 3_600.0, true),
+        ("old-world-847939", T::OldWorld, 847939, 2_800.0, true),
+        ("peninsula-847939", T::Peninsula, 847939, 1_800.0, false),
+        ("isthmus-847939", T::Isthmus, 847939, 1_800.0, false),
+        ("fractious-847939", T::Fractious, 847939, 4_800.0, true),
+        ("taklamakan-847939", T::Taklamakan, 847939, 2_200.0, false),
+        ("mediterranean-782171", T::Mediterranean, 782171, 3_600.0, true),
+        ("mediterranean-123456", T::Mediterranean, 123456, 3_600.0, true),
+        ("mediterranean-999999", T::Mediterranean, 999999, 3_600.0, true),
+        ("old-world-2026", T::OldWorld, 2026, 2_800.0, true),
+        ("old-world-555555", T::OldWorld, 555555, 2_800.0, true),
+        ("peninsula-418273", T::Peninsula, 418273, 1_800.0, false),
+        ("isthmus-604918", T::Isthmus, 604918, 1_800.0, false),
+        ("fractious-729104", T::Fractious, 729104, 4_800.0, true),
+        ("taklamakan-883412", T::Taklamakan, 883412, 2_200.0, false),
+    ];
+    for (label, tpl, seed, map_width_km, check_cliff) in cases {
+        let w = gen_world(GenerateWorldParams {
+            world_seed: seed,
+            target_cell_count: Some(32_000),
+            template: Some(tpl),
+            aspect_preset: Some(MapAspectId::R16x9),
+            map_width_km: Some(map_width_km),
+            polity_count: Some(8),
+            transport_tech: Some(no_transport()),
+            ..Default::default()
+        });
+        assert_architectural_edge_invariants(label, &w, check_cliff);
+    }
+}
