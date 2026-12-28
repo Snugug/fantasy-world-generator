@@ -118,6 +118,11 @@ pub fn finalize_evolved_rivers(
         });
     }
 
+    // Reconcile `cells.runoff_flux` with finalized visible rivers so dropped open-boundary gutters
+    // and rejected flat-depression trenches never leave invisible phantom rivers in `runoff_flux`
+    // that hijack downstream habitability, settlement placement, or rural watermills.
+    reconcile_phantom_runoff_flux(state, cr);
+
     // Phase 6c: Reconcile FreshwaterLake waterbodies (100% must have >= 1 finalized outlet river).
     reconcile_freshwater_lakes(&mut state.waterbodies, &cr.rivers);
 
@@ -130,4 +135,67 @@ pub fn finalize_evolved_rivers(
         detect_waterfalls(&surf, &cr.rivers)
     };
     state.waterfalls = Some(waterfalls);
+}
+
+/// Caps `cells.runoff_flux` on dry cells that belong to no finalized visible river when their
+/// drainage path exits an open map frame without hitting any waterbody/finalized river or when
+/// their river-scale flux (`>= 0.75 * alluvial_flux`) never produced a finalized visible river.
+fn reconcile_phantom_runoff_flux(state: &mut WorldState, cr: &HydrologyCellRunoff) {
+    let n = state.mesh.cell_count as usize;
+    let kept_ids: FxHashSet<u32> = cr.rivers.iter().map(|r| r.id).collect();
+    let mut on_kept = vec![false; n];
+    for c in 0..n {
+        let rid = cr.cell_owner_river_id[c];
+        if rid != 0 && kept_ids.contains(&rid) {
+            on_kept[c] = true;
+        }
+    }
+    // 0 = unknown, 1 = phantom (abandoned dry exit), 2 = real sink (ocean, lake, or kept river), 3 = visiting
+    let mut sink_state = vec![0u8; n];
+    let mut stack: Vec<usize> = Vec::with_capacity(64);
+    for start in 0..n {
+        if sink_state[start] != 0 {
+            continue;
+        }
+        stack.clear();
+        let mut cur = start;
+        let resolved = loop {
+            if sink_state[cur] == 1 || sink_state[cur] == 2 {
+                break sink_state[cur];
+            }
+            if sink_state[cur] == 3 {
+                break 1;
+            }
+            if state.cells.waterbody_id[cur] >= 0 || on_kept[cur] {
+                break 2;
+            }
+            sink_state[cur] = 3;
+            stack.push(cur);
+            let nxt = cr.downhill[cur];
+            if nxt < 0 {
+                break 1;
+            }
+            cur = nxt as usize;
+        };
+        for &u in &stack {
+            sink_state[u] = resolved;
+        }
+        if sink_state[cur] == 0 {
+            sink_state[cur] = resolved;
+        }
+    }
+    let phantom_thresh = cr.alluvial_flux * 0.75;
+    let area_scale = 4000.0 / f64::max(400.0, n as f64);
+    for c in 0..n {
+        if on_kept[c] || state.cells.waterbody_id[c] != -1 || state.cells.elevation_meters[c] < 0.0 {
+            continue;
+        }
+        let q = state.cells.runoff_flux[c] as f64;
+        if sink_state[c] != 2 || q >= phantom_thresh {
+            let own = (state.cells.precip_mm[c] as f64 * 0.0048 * area_scale).clamp(0.06, 0.85);
+            if q > own {
+                state.cells.runoff_flux[c] = own as f32;
+            }
+        }
+    }
 }

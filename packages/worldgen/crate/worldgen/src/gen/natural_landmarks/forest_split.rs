@@ -58,28 +58,137 @@ impl FrontierHeap {
     }
 }
 
-/// `k` seeds: one drawn at random, then each next the cell farthest from all seeds so far.
+/// Area-proportional `k`-means++ seeds followed by 2 Lloyd centering passes inside `comp`,
+/// avoiding farthest-point sampling's convex-hull bias that lines tracts up along clipped borders.
 fn spread_seeds(ctx: &mut LandmarkContext, comp: &[u32], k: usize) -> Vec<u32> {
-    let mut seeds = vec![comp[(ctx.rng.next_unit() * comp.len() as f64).floor() as usize]];
-    while seeds.len() < k {
-        let mut best: Option<(u32, f64)> = None;
-        for &c in comp {
-            let (cx, cy) = ctx.cell_lon_lat(c as usize);
-            let min_d2 = seeds.iter().fold(f64::INFINITY, |m, &s| {
-                let (sx, sy) = ctx.cell_lon_lat(s as usize);
-                let d2 = (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy);
-                if d2 < m { d2 } else { m }
-            });
-            if best.is_none_or(|(_, b)| min_d2 > b) {
-                best = Some((c, min_d2));
+    let m = comp.len();
+    if m == 0 || k == 0 {
+        return Vec::new();
+    }
+    let bflags = &ctx.state.mesh.cell_boundary_flags;
+    let mut mid_lat = 0.0;
+    for &c in comp {
+        mid_lat += ctx.cell_lon_lat(c as usize).1;
+    }
+    let cos_lat = (mid_lat / m as f64).to_radians().cos().max(0.2);
+    let coords: Vec<[f64; 2]> = comp
+        .iter()
+        .map(|&c| {
+            let (lon, lat) = ctx.cell_lon_lat(c as usize);
+            [lon * cos_lat, lat]
+        })
+        .collect();
+    let interior_count = comp.iter().filter(|&&c| bflags[c as usize] == 0).count();
+    let skip_bnd = interior_count >= k;
+
+    let mut seed_idx: Vec<usize> = Vec::with_capacity(k);
+    let first = pick_initial_seed(ctx, comp, bflags, skip_bnd);
+    seed_idx.push(first);
+
+    let mut min_d2 = vec![f64::INFINITY; m];
+    update_min_d2(&coords, first, &mut min_d2);
+    while seed_idx.len() < k {
+        let mut total_w = 0.0;
+        for i in 0..m {
+            if skip_bnd && bflags[comp[i] as usize] == 1 {
+                continue;
+            }
+            total_w += min_d2[i];
+        }
+        if total_w <= 0.0 {
+            break;
+        }
+        let target = ctx.rng.next_unit() * total_w;
+        let mut acc = 0.0;
+        let mut chosen = None;
+        for i in 0..m {
+            if skip_bnd && bflags[comp[i] as usize] == 1 {
+                continue;
+            }
+            acc += min_d2[i];
+            if acc >= target && min_d2[i] > 0.0 {
+                chosen = Some(i);
+                break;
             }
         }
-        match best {
-            Some((c, _)) if !seeds.contains(&c) => seeds.push(c),
-            _ => break,
+        let Some(next_i) = chosen else { break };
+        seed_idx.push(next_i);
+        update_min_d2(&coords, next_i, &mut min_d2);
+    }
+    lloyd_recenter(comp, &coords, bflags, &mut seed_idx);
+    seed_idx.into_iter().map(|i| comp[i]).collect()
+}
+
+fn pick_initial_seed(ctx: &mut LandmarkContext, comp: &[u32], bflags: &[u8], skip_bnd: bool) -> usize {
+    if !skip_bnd {
+        return (ctx.rng.next_unit() * comp.len() as f64).floor() as usize;
+    }
+    let interior: Vec<usize> = (0..comp.len()).filter(|&i| bflags[comp[i] as usize] == 0).collect();
+    interior[(ctx.rng.next_unit() * interior.len() as f64).floor() as usize]
+}
+
+fn update_min_d2(coords: &[[f64; 2]], si: usize, min_d2: &mut [f64]) {
+    let [sx, sy] = coords[si];
+    for (i, &[cx, cy]) in coords.iter().enumerate() {
+        let d2 = (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy);
+        if d2 < min_d2[i] {
+            min_d2[i] = d2;
         }
     }
-    seeds
+}
+
+/// Runs 2 centroidal Voronoi recentering passes so each forest tract seed sits near the interior
+/// centroid of its own region instead of hugging a clipped map frame.
+fn lloyd_recenter(comp: &[u32], coords: &[[f64; 2]], bflags: &[u8], seed_idx: &mut [usize]) {
+    let k = seed_idx.len();
+    if k <= 1 {
+        return;
+    }
+    let m = coords.len();
+    let mut owner = vec![0usize; m];
+    for _ in 0..2 {
+        let mut sum_x = vec![0.0; k];
+        let mut sum_y = vec![0.0; k];
+        let mut cnt = vec![0usize; k];
+        let mut has_int = vec![false; k];
+        for i in 0..m {
+            let [cx, cy] = coords[i];
+            let mut best_s = 0;
+            let mut best_d2 = f64::INFINITY;
+            for (s, &si) in seed_idx.iter().enumerate() {
+                let [sx, sy] = coords[si];
+                let d2 = (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_s = s;
+                }
+            }
+            owner[i] = best_s;
+            sum_x[best_s] += cx;
+            sum_y[best_s] += cy;
+            cnt[best_s] += 1;
+            if bflags[comp[i] as usize] == 0 {
+                has_int[best_s] = true;
+            }
+        }
+        let mut best_cell = seed_idx.to_vec();
+        let mut best_d2 = vec![f64::INFINITY; k];
+        for i in 0..m {
+            let s = owner[i];
+            if cnt[s] == 0 || (has_int[s] && bflags[comp[i] as usize] == 1) {
+                continue;
+            }
+            let mx = sum_x[s] / cnt[s] as f64;
+            let my = sum_y[s] / cnt[s] as f64;
+            let [cx, cy] = coords[i];
+            let d2 = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
+            if d2 < best_d2[s] {
+                best_d2[s] = d2;
+                best_cell[s] = i;
+            }
+        }
+        seed_idx.copy_from_slice(&best_cell);
+    }
 }
 
 /// The seed (by index) each cell of `comp` is reached from first, by local index.

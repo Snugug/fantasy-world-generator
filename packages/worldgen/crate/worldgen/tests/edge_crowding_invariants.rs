@@ -3,10 +3,11 @@
 //! closed-boundary non-regression baselines.
 
 use fmg_worldgen::core::{
-    lon_lat_to_mercator_normalized, GeoBounds, LandmassTemplate as T, MapAspectId, RuralSiteKind,
-    SettlementCountParam, TransportTechOverrides, WorldState,
+    haversine_meters, lon_lat_to_mercator_normalized, Biome, GeoBounds, LandmassTemplate as T, MapAspectId,
+    RuralSiteKind, SettlementCountParam, TransportTechOverrides, WorldState, BIOMES,
 };
 use fmg_worldgen::gen::cultures::{count_adjacent_ocean_cells, score_cell_habitability};
+use fmg_worldgen::gen::natural_landmarks::{extract_natural_landmarks, NaturalLandmarkKind};
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
 
 fn norm_uv(w: &WorldState, lon: f64, lat: f64) -> [f64; 2] {
@@ -436,4 +437,273 @@ fn assert_32k_sub_bands(name: &str, p: &SubBandProfile) {
     assert!(r_2_4 <= 1.35, "32k {name}: 2-4% rural ratio {r_2_4:.2}x displaced spike");
     assert!(r_3_5 <= 1.38, "32k {name}: 3-5% rural ratio {r_3_5:.2}x displaced spike");
     assert!(r_0_5 <= 1.15, "32k {name}: 0-5% rural ratio {r_0_5:.2}x too high");
+}
+
+fn side_dists_km(w: &WorldState, lon: f64, lat: f64) -> [f64; 4] {
+    let b = &w.meta.bounds;
+    let r = w.meta.planet_radius_meters;
+    [
+        haversine_meters(b.min_lon, lat, lon, lat, r) / 1000.0,
+        haversine_meters(lon, lat, b.max_lon, lat, r) / 1000.0,
+        haversine_meters(lon, b.min_lat, lon, lat, r) / 1000.0,
+        haversine_meters(lon, lat, lon, b.max_lat, r) / 1000.0,
+    ]
+}
+
+fn is_forest_biome(b: Biome) -> bool {
+    matches!(
+        b,
+        Biome::TemperateDeciduousForest
+            | Biome::BorealForest
+            | Biome::TemperateRainforest
+            | Biome::TropicalRainforest
+            | Biome::TropicalSeasonalForest
+    )
+}
+
+/// Counts dry non-river cells carrying river-scale runoff (`>= 20`) farther than 1 Voronoi hop
+/// from any finalized visible river — catches invisible "phantom gutter" trenches that otherwise
+/// align settlements and watermills into vertical lines with no river drawn underneath.
+fn count_phantom_high_flux_cells(w: &WorldState) -> usize {
+    let n = w.mesh.cell_count as usize;
+    let mut near_river = vec![false; n];
+    for riv in &w.rivers {
+        for pair in riv.coordinates.chunks_exact(2) {
+            let c = w.mesh.nearest_cell(pair[0] as f64, pair[1] as f64, 0);
+            if c < n {
+                near_river[c] = true;
+                let s = w.mesh.cell_neighbor_offsets[c] as usize;
+                let e = w.mesh.cell_neighbor_offsets[c + 1] as usize;
+                for i in s..e {
+                    near_river[w.mesh.cell_neighbor_ids[i] as usize] = true;
+                }
+            }
+        }
+    }
+    (0..n)
+        .filter(|&c| {
+            w.cells.waterbody_id[c] == -1
+                && w.cells.elevation_meters[c] >= 0.0
+                && w.cells.runoff_flux[c] >= 20.0
+                && !near_river[c]
+        })
+        .count()
+}
+
+/// Worst normalized density ratio across all 25 km-wide edge-parallel strips (W/E/S/N, sliding
+/// from 0..300 km in 5 km steps) where expected item count >= 3.0.
+fn worst_25km_edge_strip_ratio(w: &WorldState, pts: &[[f64; 2]], base_mask: &[bool]) -> (f64, &'static str, usize) {
+    let n = w.mesh.cell_count as usize;
+    let tot_items = pts.len();
+    let tot_base = base_mask.iter().filter(|&&b| b).count();
+    if tot_items < 10 || tot_base < 100 {
+        return (0.0, "-", 0);
+    }
+    let side_names = ["W", "E", "S", "N"];
+    let mut base_d: [Vec<f64>; 4] = Default::default();
+    let mut item_d: [Vec<f64>; 4] = Default::default();
+    for c in 0..n {
+        if !base_mask[c] {
+            continue;
+        }
+        let ds = side_dists_km(w, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64);
+        for s in 0..4 {
+            if ds[s] < 325.0 {
+                base_d[s].push(ds[s]);
+            }
+        }
+    }
+    for &[lon, lat] in pts {
+        let ds = side_dists_km(w, lon, lat);
+        for s in 0..4 {
+            if ds[s] < 325.0 {
+                item_d[s].push(ds[s]);
+            }
+        }
+    }
+    let mut worst = (0.0f64, "-", 0usize);
+    for s in 0..4 {
+        for d0 in (0..=275).step_by(5) {
+            let (lo, hi) = (d0 as f64, (d0 + 25) as f64);
+            let b_cnt = base_d[s].iter().filter(|&&d| d >= lo && d < hi).count();
+            let expected = tot_items as f64 * (b_cnt as f64 / tot_base as f64);
+            if expected < 3.0 {
+                continue;
+            }
+            let i_cnt = item_d[s].iter().filter(|&&d| d >= lo && d < hi).count();
+            let ratio = i_cnt as f64 / expected;
+            if ratio > worst.0 {
+                worst = (ratio, side_names[s], d0);
+            }
+        }
+    }
+    worst
+}
+
+#[derive(Default)]
+struct FineEntityAudit {
+    sett_bins: [usize; 13],
+    hab_bins: [usize; 13],
+    rural_bins: [usize; 13],
+    lu_bins: [usize; 13],
+    forest_bins: [usize; 13],
+    fbio_bins: [usize; 13],
+    phantom_total: usize,
+    bnd_peaks: usize,
+    bnd_volc: usize,
+    worst_sett: (f64, &'static str, usize),
+    worst_forest: (f64, &'static str, usize),
+}
+
+impl FineEntityAudit {
+    fn accumulate(&mut self, w: &WorldState) {
+        self.phantom_total += count_phantom_high_flux_cells(w);
+        let (hab_mask, fbio_mask) = self.accumulate_cells(w);
+        self.accumulate_entities(w, &hab_mask, &fbio_mask);
+    }
+
+    fn accumulate_cells(&mut self, w: &WorldState) -> (Vec<bool>, Vec<bool>) {
+        let n = w.mesh.cell_count as usize;
+        let lu = w.cells.rural_land_use.as_deref();
+        let mut hab_mask = vec![false; n];
+        let mut fbio_mask = vec![false; n];
+        for c in 0..n {
+            if w.cells.waterbody_id[c] != -1 || w.cells.elevation_meters[c] < 0.0 {
+                continue;
+            }
+            let dmin = side_dists_km(w, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64)
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            let b = ((dmin / 25.0).floor() as usize).min(12);
+            if score_cell_habitability(w, c) > 0.12 {
+                self.hab_bins[b] += 1;
+                hab_mask[c] = true;
+            }
+            if lu.is_some_and(|a| a[c] != 0) {
+                self.lu_bins[b] += 1;
+            }
+            if is_forest_biome(BIOMES[w.cells.biome_id[c] as usize]) {
+                self.fbio_bins[b] += 1;
+                fbio_mask[c] = true;
+            }
+        }
+        (hab_mask, fbio_mask)
+    }
+
+    fn accumulate_entities(&mut self, w: &WorldState, hab_mask: &[bool], fbio_mask: &[bool]) {
+        let sett_pts: Vec<[f64; 2]> = w.settlements.iter().map(|s| [s.lon, s.lat]).collect();
+        for &[lon, lat] in &sett_pts {
+            let dmin = side_dists_km(w, lon, lat).into_iter().fold(f64::INFINITY, f64::min);
+            self.sett_bins[((dmin / 25.0).floor() as usize).min(12)] += 1;
+        }
+        for r in w.rural_sites.as_deref().unwrap_or(&[]) {
+            let dmin = side_dists_km(w, r.lon, r.lat).into_iter().fold(f64::INFINITY, f64::min);
+            self.rural_bins[((dmin / 25.0).floor() as usize).min(12)] += 1;
+        }
+        let mut forest_pts = Vec::new();
+        for lm in &extract_natural_landmarks(w).natural_landmarks {
+            match lm.kind {
+                NaturalLandmarkKind::Peak if w.mesh.cell_boundary_flags[lm.cell_id as usize] == 1 => {
+                    self.bnd_peaks += 1;
+                }
+                NaturalLandmarkKind::Forest => {
+                    let dmin = side_dists_km(w, lm.lon, lm.lat).into_iter().fold(f64::INFINITY, f64::min);
+                    self.forest_bins[((dmin / 25.0).floor() as usize).min(12)] += 1;
+                    forest_pts.push([lm.lon, lm.lat]);
+                }
+                _ => {}
+            }
+        }
+        for v in &w.volcanoes {
+            if w.mesh.cell_boundary_flags[v.cell_id as usize] == 1 {
+                self.bnd_volc += 1;
+            }
+        }
+        let ws = worst_25km_edge_strip_ratio(w, &sett_pts, hab_mask);
+        if ws.0 > self.worst_sett.0 {
+            self.worst_sett = ws;
+        }
+        let wf = worst_25km_edge_strip_ratio(w, &forest_pts, fbio_mask);
+        if wf.0 > self.worst_forest.0 {
+            self.worst_forest = wf;
+        }
+    }
+
+    fn assert_invariants(&self, name: &str, seed_count: usize, check_25km_bands: bool) {
+        assert!(
+            self.phantom_total <= seed_count,
+            "32k {name}: phantom high-flux non-river cells ({}) must be ~0",
+            self.phantom_total
+        );
+        assert_eq!(self.bnd_peaks, 0, "32k {name}: zero peaks allowed on clipped boundary ring");
+        assert_eq!(self.bnd_volc, 0, "32k {name}: zero volcanoes allowed on clipped boundary ring");
+        assert!(
+            self.worst_sett.0 <= 3.5,
+            "32k {name}: worst 25km settlement strip {:.2}x ({}@{}..{}km) indicates edge-parallel lineup",
+            self.worst_sett.0, self.worst_sett.1, self.worst_sett.2, self.worst_sett.2 + 25
+        );
+        assert!(
+            self.worst_forest.0 <= 2.6,
+            "32k {name}: worst 25km forest strip {:.2}x ({}@{}..{}km) indicates edge-parallel lineup",
+            self.worst_forest.0, self.worst_forest.1, self.worst_forest.2, self.worst_forest.2 + 25
+        );
+        if !check_25km_bands {
+            return;
+        }
+        let tot_s: usize = self.sett_bins.iter().sum();
+        let tot_h: usize = self.hab_bins.iter().sum();
+        let tot_r: usize = self.rural_bins.iter().sum();
+        let tot_l: usize = self.lu_bins.iter().sum();
+        let tot_f: usize = self.forest_bins.iter().sum();
+        let tot_fb: usize = self.fbio_bins.iter().sum();
+        for i in 0..12 {
+            let (lo, hi) = (i * 25, (i + 1) * 25);
+            let hf = self.hab_bins[i] as f64 / tot_h.max(1) as f64;
+            if hf >= 0.01 {
+                let sr = (self.sett_bins[i] as f64 / tot_s.max(1) as f64) / hf;
+                assert!(sr <= 1.35, "32k {name}: settlement {lo}..{hi}km ratio {sr:.2}x exceeds 1.35x");
+            }
+            let lf = self.lu_bins[i] as f64 / tot_l.max(1) as f64;
+            if lf >= 0.01 {
+                let rr = (self.rural_bins[i] as f64 / tot_r.max(1) as f64) / lf;
+                assert!(rr <= 1.45, "32k {name}: rural {lo}..{hi}km ratio {rr:.2}x exceeds 1.45x");
+            }
+            let fbf = self.fbio_bins[i] as f64 / tot_fb.max(1) as f64;
+            if fbf >= 0.01 && tot_f >= 100 {
+                let fr = (self.forest_bins[i] as f64 / tot_f.max(1) as f64) / fbf;
+                assert!(fr <= 1.50, "32k {name}: forest {lo}..{hi}km ratio {fr:.2}x exceeds 1.50x");
+            }
+        }
+    }
+}
+
+/// Fine-grained 25 km edge-distance bins (0..300 km) and per-side collinearity guards across all
+/// rendered entity classes (settlements, rural sites, peaks, forests, volcanoes) and phantom-flux
+/// hydrology on open-boundary templates at full 32,000-cell resolution.
+#[test]
+fn full_32k_all_entities_have_no_edge_parallel_lineup_out_to_300km() {
+    let cases: [(&str, T, &[u32], bool); 6] = [
+        ("mediterranean", T::Mediterranean, &[7, 42, 101, 2026], true),
+        ("peninsula", T::Peninsula, &[7, 42, 101, 2026], true),
+        ("old-world", T::OldWorld, &[7, 42, 101, 2026], true),
+        ("isthmus", T::Isthmus, &[7, 42, 101, 2026], true),
+        ("fractious", T::Fractious, &[7, 42, 101, 2026], true),
+        ("taklamakan", T::Taklamakan, &[7, 42, 101, 2026], false),
+    ];
+
+    for (name, tpl, seeds, check_25km_bands) in cases {
+        let mut audit = FineEntityAudit::default();
+        for &seed in seeds {
+            let w = gen_world(GenerateWorldParams {
+                world_seed: seed,
+                target_cell_count: Some(32_000),
+                template: Some(tpl),
+                aspect_preset: Some(MapAspectId::R16x9),
+                transport_tech: Some(no_transport()),
+                ..Default::default()
+            });
+            audit.accumulate(&w);
+        }
+        audit.assert_invariants(name, seeds.len(), check_25km_bands);
+    }
 }

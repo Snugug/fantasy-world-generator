@@ -304,7 +304,11 @@ pub fn guard_mediterranean_margins(ctx: &mut TectonicTopologyFindNearestCell<'_,
     if plan.straits.is_empty() {
         for c in 0..n {
             if ctx.mesh.cell_boundary_flags[c] == 1 {
-                ctx.args.gen.h[c] = f64::max(ctx.args.gen.h[c] as f64, 28.0) as f32;
+                let cx = ctx.cell_x[c] as f64;
+                let cy = ctx.cell_y[c] as f64;
+                let organic = (ctx.detail_noise.fbm(cx * 5.2 + 1.1, cy * 5.2 - 2.3, 2) * 0.5 + 0.5) * 1.4;
+                let floor = 22.0 + organic;
+                ctx.args.gen.h[c] = f64::max(ctx.args.gen.h[c] as f64, floor) as f32;
                 ctx.args.gen.island_land_cells.push(c);
             }
         }
@@ -315,8 +319,11 @@ pub fn guard_mediterranean_margins(ctx: &mut TectonicTopologyFindNearestCell<'_,
     ensure_strait_reaches_boundary(ctx, &plan);
     for c in 0..n {
         if ctx.mesh.cell_boundary_flags[c] == 1 && !near_strait_mouth(ctx, &plan, c) {
-            if (ctx.args.gen.h[c] as f64) < 25.0 {
-                ctx.args.gen.h[c] = 25.5;
+            if (ctx.args.gen.h[c] as f64) < 21.8 {
+                let cx = ctx.cell_x[c] as f64;
+                let cy = ctx.cell_y[c] as f64;
+                let organic = (ctx.detail_noise.fbm(cx * 5.2 + 1.1, cy * 5.2 - 2.3, 2) * 0.5 + 0.5) * 1.4;
+                ctx.args.gen.h[c] = (21.6 + organic) as f32;
             }
             ctx.args.gen.island_land_cells.push(c);
         }

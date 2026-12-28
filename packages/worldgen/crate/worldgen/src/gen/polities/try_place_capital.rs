@@ -107,16 +107,31 @@ fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
     scores
 }
 
-/// The cells a settlement may stand on, most habitable first.
-fn ranked_candidates(scores: &[f32]) -> Vec<usize> {
-    let mut candidates: Vec<usize> = Vec::new();
+/// Small deterministic micro-site suitability tie-breaker in `[-0.035, +0.035]`: preserves all
+/// real geographic hierarchy (harbors, rivers, confluences, fall lines, biome tiers) while
+/// breaking noiseless monotonic-gradient raster scanlines across uniform plains so greedy spacing
+/// placement cannot crystallize into edge-parallel columns.
+#[inline]
+fn micro_site_jitter(world_seed: u32, cell_id: usize) -> f32 {
+    let mut x = (world_seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (cell_id as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    let unit = ((x >> 40) as f32) / ((1u32 << 24) as f32);
+    (unit - 0.5) * 0.07
+}
+
+/// The cells a settlement may stand on, most habitable first (with micro-site tie-breaking).
+fn ranked_candidates(scores: &[f32], world_seed: u32) -> Vec<usize> {
+    let mut candidates: Vec<(usize, f32)> = Vec::new();
     for (c, &score) in scores.iter().enumerate() {
         if score as f64 > 0.12 {
-            candidates.push(c);
+            candidates.push((c, score + micro_site_jitter(world_seed, c)));
         }
     }
-    candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
-    candidates
+    candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    candidates.into_iter().map(|(c, _)| c).collect()
 }
 
 /// Where the territory expansion starts: every cell unowned and unreached except the capitals,
@@ -170,7 +185,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
     let open_edge = OpenEdgeField::build(state, diag_meters * 0.25, 0.0);
-    let candidates = ranked_candidates(&scores);
+    let candidates = ranked_candidates(&scores, meta.world_seed);
     let target_settlement_count = match meta.params.settlement_count {
         SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
         SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
