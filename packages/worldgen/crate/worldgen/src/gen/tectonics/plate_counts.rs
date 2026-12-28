@@ -7,7 +7,10 @@ use super::select_volcanoes::{select_volcanoes, VolcanoFields};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_archipelago::sink_archipelago_rim;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
+use super::sculpt_mediterranean_islands::guard_mediterranean_margins;
 use super::sculpt_old_world::guard_old_world_margins;
+use super::sculpt_shattered::sink_shattered_rim;
+use super::sculpt_volcano::resolve_volcano_anchors;
 use crate::core::{LandmassTemplate as T, TectonicPlate};
 
 type Ctx<'a, 'g, 'm> = &'a mut TectonicTopologyFindNearestCell<'g, 'm>;
@@ -110,17 +113,25 @@ fn plate_metadata(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<Tectonic
     out_plates
 }
 
+/// Coastal noise amplitude and smoothing factor for each tectonic template.
+fn coastal_detail_params(tpl: T) -> (f64, f64) {
+    match tpl {
+        T::Archipelago => (6.2, 2.5),
+        T::Continents | T::Continent => (11.0, 2.0),
+        T::Volcano => (8.6, 1.55),
+        _ => (10.0, 2.0),
+    }
+}
+
 /// Sculpts boundary relief, applies coastal detail/smoothing, and writes final plates, boundaries, and volcanoes.
 pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, belt: TectonicTopologySculptBeltRanges) {
     let tpl = ctx.tpl;
     let regime = ctx.regime;
-    let is_cont = tpl == T::Continents || tpl == T::Continent;
     let mut volcano_candidate_score = belt.volcano_candidate_score;
     let mut volcano_candidate_setting = belt.volcano_candidate_setting;
     sculpt_boundary_relief(ctx, belt.arc_scale, &mut volcano_candidate_score, &mut volcano_candidate_setting);
     // 5. Authentic FMG coastal detail & smooth!
-    let detail_amp = if tpl == T::Archipelago { 6.2 } else if is_cont { 11.0 } else { 10.0 };
-    let smooth_fr = if tpl == T::Archipelago { 2.5 } else { 2.0 };
+    let (detail_amp, smooth_fr) = coastal_detail_params(tpl);
     ctx.args.gen.apply_coastal_detail(detail_amp);
     ctx.args.gen.smooth(smooth_fr);
     if tpl == T::Pangea {
@@ -129,8 +140,10 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         guard_old_world_margins(ctx);
     } else if tpl == T::Archipelago {
         sink_archipelago_rim(ctx);
+    } else if tpl == T::Mediterranean || tpl == T::InlandSea {
+        guard_mediterranean_margins(ctx);
     } else if tpl == T::Shattered {
-        ctx.args.gen.mask(1.12);
+        sink_shattered_rim(ctx);
     } else if regime.sea_ringed {
         sink_sea_ringed_rim(ctx);
     }
@@ -139,14 +152,18 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     // 7. Extract smoothed `TectonicBoundary[]` polylines
     *ctx.args.tectonic_boundaries = extract_tectonic_boundaries(ctx.mesh, &ctx.fields.boundary_edge_segs);
     // 8. Place well-spaced, named `Volcano[]`
-    let volcanoes = select_volcanoes(
-        ctx.mesh,
-        VolcanoFields {
-            cell_x: &ctx.cell_x, cell_y: &ctx.cell_y, h: &ctx.args.gen.h, plate_id_arr: &ctx.args.cells.plate_id,
-            crust_type_arr: &ctx.args.cells.crust_type, scores: &volcano_candidate_score,
-            settings: &volcano_candidate_setting,
-        },
-        regime.volcano_count, &mut ctx.name_rng,
-    );
+    let volcanoes = if tpl == T::Volcano {
+        resolve_volcano_anchors(ctx)
+    } else {
+        select_volcanoes(
+            ctx.mesh,
+            VolcanoFields {
+                cell_x: &ctx.cell_x, cell_y: &ctx.cell_y, h: &ctx.args.gen.h, plate_id_arr: &ctx.args.cells.plate_id,
+                crust_type_arr: &ctx.args.cells.crust_type, scores: &volcano_candidate_score,
+                settings: &volcano_candidate_setting,
+            },
+            regime.volcano_count, &mut ctx.name_rng,
+        )
+    };
     *ctx.args.volcanoes = volcanoes;
 }

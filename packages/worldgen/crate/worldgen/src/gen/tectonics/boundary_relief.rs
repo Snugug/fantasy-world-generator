@@ -3,6 +3,7 @@
 
 use super::build_warp_grid::{clamp, plate_velocity_at, smoothstep, Hotspot};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
+use super::sculpt_volcano::volcanic_anchor_seismicity;
 use crate::core::LandmassTemplate as T;
 
 type Ctx<'a, 'g, 'm> = &'a TectonicTopologyFindNearestCell<'g, 'm>;
@@ -208,6 +209,7 @@ pub(super) fn sculpt_boundary_relief(
 ) {
     let is_cont = ctx.tpl == T::Continents || ctx.tpl == T::Continent;
     let is_archipelago = ctx.tpl == T::Archipelago;
+    let is_volcano = ctx.tpl == T::Volcano;
     let hotspot_dirs: Vec<[f64; 2]> = ctx
         .hotspots
         .iter()
@@ -218,19 +220,24 @@ pub(super) fn sculpt_boundary_relief(
         cell.mid_ocean_ridge(ctx);
         cell.rift_clearance(ctx, is_cont);
         cell.subduction_trench(ctx);
-        cell.continental_arc(ctx);
-        let arc_rim_ok = cell.arc_rim_ok(ctx);
-        if !is_archipelago {
-            cell.island_arc(ctx, arc_rim_ok, arc_scale);
-        }
-        cell.collision_seismicity(ctx);
-        cell.rift_valley(ctx);
-        cell.transform_scarp(ctx);
-        // Mantle hotspot volcanic chains (archipelago sculpts its own non-fusing hotspot islands)
-        if arc_rim_ok && !is_archipelago {
-            for (hi, hs) in ctx.hotspots.iter().enumerate() {
-                cell.hotspot_chain(hi, hs, hotspot_dirs[hi]);
+        if !is_volcano {
+            cell.continental_arc(ctx);
+            let arc_rim_ok = cell.arc_rim_ok(ctx);
+            if !is_archipelago {
+                cell.island_arc(ctx, arc_rim_ok, arc_scale);
             }
+            cell.collision_seismicity(ctx);
+            cell.rift_valley(ctx);
+            cell.transform_scarp(ctx);
+            // Mantle hotspot volcanic chains (archipelago sculpts its own non-fusing hotspot islands)
+            if arc_rim_ok && !is_archipelago {
+                for (hi, hs) in ctx.hotspots.iter().enumerate() {
+                    cell.hotspot_chain(hi, hs, hotspot_dirs[hi]);
+                }
+            }
+        } else {
+            cell.transform_scarp(ctx);
+            cell.seis = f64::max(cell.seis, volcanic_anchor_seismicity(ctx, cell.x, cell.y));
         }
         ctx.args.gen.h[c] = clamp(cell.h, 0.0, 97.0) as f32;
         ctx.args.cells.seismic_hazard[c] = cell.seismic_hazard(ctx);

@@ -1,8 +1,9 @@
 //! Build warp grid (`TectonicRegimeConfig`, `PlateSeed`, `is_tectonic_template`, `tectonic_regime`) for tectonics.
 
-use crate::core::{LandmassTemplate, Prng, TectonicCrustKind, VolcanoKind};
+use crate::core::{LandmassTemplate, TectonicCrustKind};
 use crate::gen::noise::Noise2D;
-use rustc_hash::FxHashSet;
+
+pub use super::tectonic_names::{generate_initial_volcano_name, generate_plate_name};
 
 /// `TECTONIC_TEMPLATES`.
 pub const TECTONIC_TEMPLATES: &[LandmassTemplate] = &[
@@ -11,8 +12,11 @@ pub const TECTONIC_TEMPLATES: &[LandmassTemplate] = &[
     LandmassTemplate::Pangea,
     LandmassTemplate::OldWorld,
     LandmassTemplate::Archipelago,
+    LandmassTemplate::Mediterranean,
+    LandmassTemplate::InlandSea,
     LandmassTemplate::Shattered,
     LandmassTemplate::Fractious,
+    LandmassTemplate::Volcano,
 ];
 
 /// `TECTONIC_TEMPLATES.has(tpl)`.
@@ -42,55 +46,87 @@ const CONTINENTS_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
     volcano_count: [10.0, 22.0],
 };
 
+const PANGEA_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.32, 0.42],
+    sea_ringed: true,
+    plate_count: [8.0, 9.0],
+    rift_clearance: 0.0,
+    orogeny_scale: 1.08,
+    island_arc_scale: 0.58,
+    volcano_count: [10.0, 18.0],
+};
+
+const OLD_WORLD_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.36, 0.54],
+    sea_ringed: false,
+    plate_count: [7.0, 9.0],
+    rift_clearance: 0.032,
+    orogeny_scale: 0.98,
+    island_arc_scale: 0.82,
+    volcano_count: [10.0, 20.0],
+};
+
+const ARCHIPELAGO_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.135, 0.30],
+    sea_ringed: true,
+    plate_count: [4.0, 6.0],
+    rift_clearance: 0.0,
+    orogeny_scale: 0.88,
+    island_arc_scale: 0.22,
+    volcano_count: [8.0, 16.0],
+};
+
+const MEDITERRANEAN_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.44, 0.64],
+    sea_ringed: false,
+    plate_count: [6.0, 9.0],
+    rift_clearance: 0.022,
+    orogeny_scale: 0.96,
+    island_arc_scale: 0.72,
+    volcano_count: [8.0, 18.0],
+};
+
+const SHATTERED_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.23, 0.37],
+    sea_ringed: true,
+    plate_count: [10.0, 14.0],
+    rift_clearance: 0.0,
+    orogeny_scale: 0.88,
+    island_arc_scale: 0.88,
+    volcano_count: [10.0, 22.0],
+};
+
+const FRACTIOUS_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.34, 0.54],
+    sea_ringed: false,
+    plate_count: [10.0, 13.0],
+    rift_clearance: 0.052,
+    orogeny_scale: 1.0,
+    island_arc_scale: 1.0,
+    volcano_count: [12.0, 24.0],
+};
+
+const VOLCANO_REGIME: TectonicRegimeConfig = TectonicRegimeConfig {
+    target_land_frac: [0.12, 0.28],
+    sea_ringed: true,
+    plate_count: [3.0, 4.0],
+    rift_clearance: 0.0,
+    orogeny_scale: 1.0,
+    island_arc_scale: 0.0,
+    volcano_count: [4.0, 7.0],
+};
+
 /// `TECTONIC_REGIMES[tpl]` (panics for a non-tectonic template, where the TS would be `undefined`).
 pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
     match tpl {
         LandmassTemplate::Continents | LandmassTemplate::Continent => &CONTINENTS_REGIME,
-        LandmassTemplate::Pangea => &TectonicRegimeConfig {
-            target_land_frac: [0.32, 0.42],
-            sea_ringed: true,
-            plate_count: [8.0, 9.0],
-            rift_clearance: 0.0,
-            orogeny_scale: 1.08,
-            island_arc_scale: 0.58,
-            volcano_count: [10.0, 18.0],
-        },
-        LandmassTemplate::OldWorld => &TectonicRegimeConfig {
-            target_land_frac: [0.36, 0.54],
-            sea_ringed: false,
-            plate_count: [7.0, 9.0],
-            rift_clearance: 0.032,
-            orogeny_scale: 0.98,
-            island_arc_scale: 0.82,
-            volcano_count: [10.0, 20.0],
-        },
-        LandmassTemplate::Archipelago => &TectonicRegimeConfig {
-            target_land_frac: [0.135, 0.30],
-            sea_ringed: true,
-            plate_count: [4.0, 6.0],
-            rift_clearance: 0.0,
-            orogeny_scale: 0.88,
-            island_arc_scale: 0.22,
-            volcano_count: [8.0, 16.0],
-        },
-        LandmassTemplate::Shattered => &TectonicRegimeConfig {
-            target_land_frac: [0.22, 0.38],
-            sea_ringed: true,
-            plate_count: [10.0, 13.0],
-            rift_clearance: 0.072,
-            orogeny_scale: 0.96,
-            island_arc_scale: 1.0,
-            volcano_count: [10.0, 22.0],
-        },
-        LandmassTemplate::Fractious => &TectonicRegimeConfig {
-            target_land_frac: [0.34, 0.54],
-            sea_ringed: false,
-            plate_count: [10.0, 13.0],
-            rift_clearance: 0.052,
-            orogeny_scale: 1.0,
-            island_arc_scale: 1.0,
-            volcano_count: [12.0, 24.0],
-        },
+        LandmassTemplate::Pangea => &PANGEA_REGIME,
+        LandmassTemplate::OldWorld => &OLD_WORLD_REGIME,
+        LandmassTemplate::Archipelago => &ARCHIPELAGO_REGIME,
+        LandmassTemplate::Mediterranean | LandmassTemplate::InlandSea => &MEDITERRANEAN_REGIME,
+        LandmassTemplate::Shattered => &SHATTERED_REGIME,
+        LandmassTemplate::Fractious => &FRACTIOUS_REGIME,
+        LandmassTemplate::Volcano => &VOLCANO_REGIME,
         other => panic!("not a tectonic template: {}", other.as_str()),
     }
 }
@@ -151,103 +187,6 @@ pub struct Hotspot {
     pub strength: f64,
     pub trail_len: f64,
     pub plate_idx: usize,
-}
-
-const PLATE_PREFIXES: &[&str] = &[
-    "Aethel", "Bore", "Casp", "Dael", "Eryth", "Fael", "Gond", "Hesper", "Iber", "Jor", "Kald", "Laur", "Merid", "Norr", "Ophir",
-    "Pelag", "Quir", "Rhod", "Sarm", "Teth", "Ural", "Vael", "Wester", "Zeph",
-];
-
-const PLATE_SUFFIXES: &[&str] = &["ian", "ic", "ean", "or", "is", "an", "al", "on"];
-
-const VOLCANO_STEMS_A: &[&str] = &[
-    "Ash", "Bel", "Cal", "Drak", "Et", "Fyr", "Gal", "Hek", "Ign", "Kar", "Krak", "Lav", "Mor", "Nar", "Oru", "Pel", "Pyr", "Rau",
-    "Sar", "Strom", "Surt", "Tamb", "Tar", "Thyr", "Val", "Ves", "Vul", "Zor",
-];
-
-const VOLCANO_STEMS_B: &[&str] =
-    &["a", "an", "ar", "ath", "ea", "el", "en", "er", "ia", "ir", "is", "oa", "on", "or", "os", "ua", "ul", "ur"];
-
-pub fn generate_plate_name(rng: &mut Prng, crust_kind: TectonicCrustKind, used: &mut FxHashSet<String>) -> String {
-    for _ in 0..32 {
-        let a = *rng.pick(PLATE_PREFIXES);
-        let b = *rng.pick(PLATE_SUFFIXES);
-        let base = format!("{a}{b}");
-        let label = if crust_kind == TectonicCrustKind::Oceanic && rng.next_unit() < 0.35 {
-            format!("{base} Basin Plate")
-        } else {
-            format!("{base} Plate")
-        };
-        if !used.contains(&label) {
-            used.insert(label.clone());
-            return label;
-        }
-    }
-    let fallback = format!("Plate {}", used.len() + 1);
-    used.insert(fallback.clone());
-    fallback
-}
-
-pub fn generate_initial_volcano_name(rng: &mut Prng, kind: VolcanoKind, used: &mut FxHashSet<String>) -> String {
-    for _ in 0..32 {
-        let a = *rng.pick(VOLCANO_STEMS_A);
-        let b = *rng.pick(VOLCANO_STEMS_B);
-        let core = format!("{a}{b}");
-        let label = match kind {
-            VolcanoKind::Caldera => {
-                if rng.next_unit() < 0.65 {
-                    format!("{core} Caldera")
-                } else {
-                    format!("{core} Crater")
-                }
-            }
-            VolcanoKind::RiftFissure => {
-                if rng.next_unit() < 0.6 {
-                    format!("{core} Fissure")
-                } else {
-                    format!("{core} Rift")
-                }
-            }
-            VolcanoKind::Shield => {
-                if rng.next_unit() < 0.65 {
-                    format!("Mount {core}")
-                } else {
-                    format!("{core} Dome")
-                }
-            }
-            _ => {
-                if rng.next_unit() < 0.72 {
-                    format!("Mount {core}")
-                } else {
-                    format!("{core} Peak")
-                }
-            }
-        };
-        if !used.contains(&label) {
-            used.insert(label.clone());
-            return label;
-        }
-    }
-    let suffix = match kind {
-        VolcanoKind::Caldera => "Caldera",
-        VolcanoKind::RiftFissure => "Fissure",
-        VolcanoKind::Shield => "Dome",
-        _ => "Peak",
-    };
-    for n in 2..=99 {
-        let a = *rng.pick(VOLCANO_STEMS_A);
-        let b = *rng.pick(VOLCANO_STEMS_B);
-        let candidate = format!("{a}{b} {suffix} {n}");
-        if !used.contains(&candidate) {
-            used.insert(candidate.clone());
-            return candidate;
-        }
-    }
-    let a = *rng.pick(VOLCANO_STEMS_A);
-    let b = *rng.pick(VOLCANO_STEMS_B);
-    let fallback = format!("{a}{b} {suffix} {}", used.len() + 1);
-    used.insert(fallback.clone());
-    fallback
 }
 
 pub fn plate_velocity_at(plate: &InternalPlate, x: f64, y: f64) -> [f64; 2] {

@@ -1,10 +1,9 @@
 //! Implements `run_template_script` for topology.
 
-use super::get_blob_power::clamp;
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, StraitDirection};
 use super::inland_sea::template_script_inland_sea;
+use super::isthmus::template_script_isthmus;
 use crate::core::LandmassTemplate as T;
-use std::f64::consts::PI;
 
 /// `continents` and `continent`: two landmasses either side of a strait.
 fn continents_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
@@ -127,27 +126,6 @@ fn peninsula_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     [0.18, 0.56]
 }
 
-/// `isthmus`: two corner landmasses joined by a winding land bridge.
-fn isthmus_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
-    gen.invert(0.5, InvertAxes::XY);
-    gen.add_hill(7, [48.0, 64.0], [0.03, 0.36], [0.60, 0.96], false);
-    gen.add_hill(7, [48.0, 64.0], [0.64, 0.97], [0.04, 0.40], false);
-    for i in 0..8 {
-        let t = (i as f64 + 0.5) / 8.0;
-        let bx = clamp(0.18 + t * 0.64 + 0.07 * f64::sin(t * PI * 2.0), 0.12, 0.88);
-        let by = clamp(0.82 - t * 0.64 + 0.07 * f64::cos(t * PI * 2.0), 0.12, 0.88);
-        let c = gen.find_cell_at_norm(bx, by);
-        let peak = gen.rng.range(36.0, 52.0);
-        gen.add_one_hill_at_cell(c, peak, false);
-    }
-    gen.add_pit(4, [20.0, 36.0], [0.06, 0.40], [0.06, 0.40]);
-    gen.add_pit(4, [20.0, 36.0], [0.60, 0.94], [0.60, 0.94]);
-    gen.apply_coastal_detail(9.5);
-    gen.smooth(2.2);
-    gen.add_range(2, [42.0, 60.0], [0.12, 0.88], [0.12, 0.88], true);
-    [0.18, 0.52]
-}
-
 /// `highIsland`: one mountainous island.
 fn high_island_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     gen.invert(0.5, InvertAxes::XY);
@@ -241,7 +219,7 @@ pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
         T::Fractious => fractious_script(gen),
         T::Mediterranean | T::InlandSea => template_script_inland_sea(gen),
         T::Peninsula => peninsula_script(gen),
-        T::Isthmus => isthmus_script(gen),
+        T::Isthmus => template_script_isthmus(gen),
         T::HighIsland => high_island_script(gen),
         T::LowIsland => low_island_script(gen),
         T::Volcano => volcano_script(gen),
