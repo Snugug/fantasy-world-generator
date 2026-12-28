@@ -4,7 +4,7 @@
  * viewport/style updates, throttled worker rAF, and template preview contention.
  */
 import type { WorldState } from '@fantasy-maps/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-ver' }));
 vi.mock('virtual:tile-cache-version', () => ({ default: 'test-tile-ver' }));
@@ -35,8 +35,8 @@ const mockEngine = {
   generateAsyncImpl: null as ((opts: unknown, hooks?: unknown) => Promise<WorldState>) | null,
 };
 
-vi.mock('@fantasy-maps/worldgen', () => {
-  const fake = new Proxy(
+function createFakeGpuEngine() {
+  return new Proxy(
     {},
     {
       get: (_t, name) => {
@@ -54,6 +54,10 @@ vi.mock('@fantasy-maps/worldgen', () => {
       },
     },
   );
+}
+
+function createWorldgenMock() {
+  const fake = createFakeGpuEngine();
   return {
     GenerationCancelledError: class GenerationCancelledError extends Error {},
     attachWorldToRendererWasm: vi.fn(),
@@ -92,7 +96,7 @@ vi.mock('@fantasy-maps/worldgen', () => {
     renameWorldOnRenderer: vi.fn(),
     setFinishEdits: vi.fn(),
   };
-});
+}
 
 type Frame = Extract<WorkerRequest, { type: 'renderFrame' }>;
 type Rendered = Extract<WorkerResponse, { type: 'frameRendered' }>;
@@ -232,7 +236,10 @@ describe('drawing-the-map stall regressions (renderer-host + worker)', () => {
   let rafQueue: Array<() => void>;
 
   beforeEach(() => {
+    // Test files share a Vitest fork (`isolate: false`): register the worldgen mock dynamically
+    // and purge cached worker modules on teardown so real-worldgen tests never inherit mocked bindings.
     vi.resetModules();
+    vi.doMock('@fantasy-maps/worldgen', createWorldgenMock);
     vi.useFakeTimers();
     mockEngine.budgets = [];
     mockEngine.gpuDone = true;
@@ -251,6 +258,13 @@ describe('drawing-the-map stall regressions (renderer-host + worker)', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.doUnmock('@fantasy-maps/worldgen');
+    vi.resetModules();
+  });
+
+  afterAll(() => {
+    vi.doUnmock('@fantasy-maps/worldgen');
+    vi.resetModules();
   });
 
   async function initAttachedHost() {
