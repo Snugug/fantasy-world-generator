@@ -301,9 +301,13 @@ pub fn settlements_and_polities_place_candidate_burg(
         (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
     let mut placer = BurgPlacer::new(state, tp);
     let candidates = tp.candidates.clone();
-    let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
-    let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
-    let ghosts = OpenEdgeGhosts::build(state, d_nn, "open-edge:settlement-ghosts");
+    let ghosts = if tp.open_edge.has_open_edge() {
+        let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
+        let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
+        OpenEdgeGhosts::build(state, d_nn, "open-edge:settlement-ghosts")
+    } else {
+        OpenEdgeGhosts::empty()
+    };
     // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
     if (tp.settlements.len() as f64) < target_settlement_count {
         let spacing0 = base_town_spacing * 0.95;

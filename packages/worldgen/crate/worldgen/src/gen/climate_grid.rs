@@ -29,13 +29,15 @@ pub(super) struct GridFrame {
     pub(super) span_lat: f64,
 }
 
-/// The grid bins: their cell counts, latitude, ocean share, mean elevation and mean temperature.
+/// The grid bins: their cell counts, latitude, ocean share, mean elevation, mean temperature, and
+/// whether the bin touches clipped dry land on the rectangular map frame.
 struct MoistureGrid {
     count: Vec<u32>,
     lat: Vec<f32>,
     ocean_frac: Vec<f32>,
     elev: Vec<f32>,
     temp: Vec<f32>,
+    dry_frame: [bool; TOTAL_GRID],
 }
 
 /// The bin index of (`gx`, `gy`) when it is on the grid.
@@ -59,6 +61,7 @@ fn bin_cells(mesh: &MeshGraph, cells: &WorldCells, f: GridFrame, temp_offset: f6
     let mut ocean_count = vec![0u32; TOTAL_GRID];
     let mut elev_sum = vec![0f64; TOTAL_GRID];
     let mut temp_sum = vec![0f64; TOTAL_GRID];
+    let mut dry_frame = [false; TOTAL_GRID];
     for c in 0..mesh.cell_count as usize {
         let u = clamp((mesh.cell_lon[c] as f64 - f.min_lon) / f.span_lon, 0.0, 0.999999);
         let v = clamp((mesh.cell_lat[c] as f64 - f.min_lat) / f.span_lat, 0.0, 0.999999);
@@ -67,6 +70,8 @@ fn bin_cells(mesh: &MeshGraph, cells: &WorldCells, f: GridFrame, temp_offset: f6
         let elev = cells.elevation_meters[c] as f64;
         if elev < 0.0 {
             ocean_count[g] += 1;
+        } else if mesh.cell_boundary_flags[c] == 1 {
+            dry_frame[g] = true;
         }
         elev_sum[g] += elev;
         temp_sum[g] += cells.temp_mean_c[c] as f64;
@@ -77,6 +82,7 @@ fn bin_cells(mesh: &MeshGraph, cells: &WorldCells, f: GridFrame, temp_offset: f6
         elev: vec![0f32; TOTAL_GRID],
         temp: vec![0f32; TOTAL_GRID],
         count,
+        dry_frame,
     };
     for gy in 0..GRID_Y {
         let cell_lat = f.min_lat + ((gy as f64 + 0.5) / GRID_Y as f64) * f.span_lat;
@@ -177,7 +183,11 @@ impl MoistureGrid {
             let (nb_hum, nb_elev) = match bin_at(gx + ox, gy + oy) {
                 Some(ng) => (grid_hum[ng] as f64, f64::max(0.0, self.elev[ng] as f64)),
                 None => {
-                    let off_hum = if align > 0.02 { inflow } else { o_frac * inflow + (1.0 - o_frac) * self_hum };
+                    let off_hum = if align > 0.02 || !self.dry_frame[g] {
+                        inflow
+                    } else {
+                        o_frac * inflow + (1.0 - o_frac) * self_hum
+                    };
                     (off_hum, self_elev)
                 }
             };
