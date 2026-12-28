@@ -20,12 +20,16 @@ pub mod sculpt_belt_ranges;
 pub mod sculpt_old_world;
 pub mod sculpt_pangea;
 pub mod sculpt_plate_hill;
+pub mod sculpt_shattered;
 pub mod sculpt_tectonic_ridge;
 pub mod sculpt_volcano;
 mod sculpt_volcano_modes;
 mod sculpt_volcano_primitives;
 mod sculpt_volcano_rift_chain;
 mod select_volcanoes;
+mod shattered_fjords;
+mod shattered_fracture;
+pub mod shattered_plates;
 pub mod strait_block;
 pub mod volcano_plates;
 
