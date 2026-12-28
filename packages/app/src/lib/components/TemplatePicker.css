@@ -25,22 +25,66 @@
   padding: 0.25rem 0.5rem;
   cursor: pointer;
   text-align: left;
-  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
-.picker-trigger:hover {
-  border-color: var(--accent-brass);
-  background: var(--panel-elevated);
+@media (prefers-reduced-motion: no-preference) {
+  .picker-trigger,
+  .gallery-card {
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
 }
 
-.picker-trigger .tpl-thumb {
-  width: 2.5rem;
-  height: 1.5rem;
-  display: block;
-  object-fit: cover;
+@media (hover: hover) {
+  .picker-trigger:hover {
+    border-color: var(--accent-brass);
+    background: var(--panel-elevated);
+  }
+}
+
+.picker-trigger:focus-visible,
+.gallery-card:focus-visible {
+  outline: 2px solid var(--accent-brass-strong);
+  outline-offset: 2px;
+}
+
+.thumb-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-inset);
   border-radius: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  overflow: hidden;
   flex-shrink: 0;
+}
+
+.trigger-stage {
+  width: 2.5rem;
+  height: 1.40625rem;
+}
+
+.card-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.thumb-sheet {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: var(--sheet-ratio, 16 / 9);
+  display: block;
+  box-sizing: border-box;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #1d355e;
+  overflow: hidden;
+}
+
+.tpl-thumb {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: fill;
 }
 
 .trigger-name {
@@ -71,6 +115,7 @@
   border-radius: 0.5rem;
   overflow-y: auto;
   color: var(--text-primary);
+  contain: layout style;
 }
 
 .picker-popover:popover-open {
@@ -91,12 +136,13 @@
   border-radius: 4px;
   cursor: pointer;
   text-align: left;
-  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
-.gallery-card:hover {
-  border-color: var(--accent-brass);
-  background: #232c3b;
+@media (hover: hover) {
+  .gallery-card:hover {
+    border-color: var(--accent-brass);
+    background: #232c3b;
+  }
 }
 
 .gallery-card.active {
@@ -104,21 +150,12 @@
   background: rgba(212, 180, 117, 0.18);
 }
 
-.gallery-card .tpl-thumb {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  display: block;
-  object-fit: cover;
-  border-radius: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-}
-
 .card-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.25rem;
+  min-height: 1.25rem;
 }
 
 .card-label {
@@ -131,7 +168,6 @@
 }
 
 .gallery-card.active .card-label {
-  font-weight: 500;
   color: var(--accent-brass);
 }
 

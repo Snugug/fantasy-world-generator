@@ -2,7 +2,10 @@ import type {
   ArchitecturalSphere,
   Culture,
   GeoBounds,
+  LandmassTemplate,
   Language,
+  MapFormatId,
+  MapOrientation,
   Municipality,
   Polity,
   Province,
@@ -41,6 +44,18 @@ export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' |
 
 /** The settings a pipeline request builds its world from (with its `worldSeed`). */
 export type GenerateParams = Partial<WorldGenerationParams>;
+
+/** Active sheet settings that determine the landmass geometry and framing of template previews. */
+export interface TemplatePreviewSheetSpec {
+  seed: number;
+  formatId: MapFormatId;
+  orientation: MapOrientation;
+  landmassOrientation: MapOrientation;
+  rotationQuarterTurns: 0 | 1 | 2 | 3;
+  flipHorizontal: boolean;
+  flipVertical: boolean;
+  targetCellCount: number;
+}
 
 interface KeptUnder {
   /**
@@ -119,7 +134,15 @@ export type WorkerRequest =
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   | { type: 'invalidateRegion'; bounds: GeoBounds }
   | { type: 'invalidateSettlement'; settlementId: number; bounds?: GeoBounds }
-  | { type: 'prewarmSettlement'; epoch: number; settlementId: number };
+  | { type: 'prewarmSettlement'; epoch: number; settlementId: number }
+  | {
+      type: 'renderTemplatePreviews';
+      requestId: number;
+      templates: readonly LandmassTemplate[];
+      width: number;
+      height: number;
+      spec: TemplatePreviewSheetSpec;
+    };
 
 export type {
   CityA11yLandmark,
@@ -192,4 +215,12 @@ export type WorkerResponse =
     }
   | { type: 'frameRendered'; frameSeq: number; pendingTiles: number; visibleSymbols?: Float32Array }
   | { type: 'capturedRgba'; requestId: number; width: number; height: number; rgba: Uint8Array }
+  | {
+      type: 'templatePreviews';
+      requestId: number;
+      templates: readonly LandmassTemplate[];
+      width: number;
+      height: number;
+      rgba: Uint8Array;
+    }
   | { type: 'error'; requestId: number; message: string };

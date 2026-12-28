@@ -3,9 +3,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { encodeRgbaToPngBytes, renderTemplatePreviewUrl } from '../src/lib/template-preview-render';
 import {
   clearTemplatePreviewCache,
+  getCachedTemplatePreviews,
   loadTemplatePreviews,
+  loadTemplatePreviewsForSpec,
+  previewDimensionsFor,
+  previewSpecKey,
   type PreviewLoaderDeps,
 } from '../src/lib/template-previews';
+import type { TemplatePreviewSheetSpec } from '../src/worker/protocol';
 
 function fakeDeps() {
   const tasks: Array<() => void> = [];
@@ -145,5 +150,140 @@ describe('encodeRgbaToPngBytes', () => {
     }
     const url = renderTemplatePreviewUrl('continents', w, h, 2026);
     expect(url.startsWith('data:image/png;base64,')).toBe(true);
+  });
+});
+
+function baseSpec(overrides: Partial<TemplatePreviewSheetSpec> = {}): TemplatePreviewSheetSpec {
+  return {
+    seed: 2026,
+    formatId: '16:9',
+    orientation: 'landscape',
+    landmassOrientation: 'landscape',
+    rotationQuarterTurns: 0,
+    flipHorizontal: false,
+    flipVertical: false,
+    targetCellCount: 32_000,
+    ...overrides,
+  };
+}
+
+function fakeRgbaBatch(count: number, w: number, h: number, fillByte: number): Uint8Array {
+  const bytes = new Uint8Array(count * w * h * 4);
+  bytes.fill(fillByte);
+  return bytes;
+}
+
+describe('loadTemplatePreviewsForSpec & previewDimensionsFor', () => {
+  beforeEach(() => clearTemplatePreviewCache());
+
+  it('computes exact even aspect-preserving pixel dimensions for every format and orientation', () => {
+    const l16 = previewDimensionsFor('16:9', 'landscape');
+    const p16 = previewDimensionsFor('16:9', 'portrait');
+    expect(l16).toMatchObject({ width: 192, height: 108 });
+    expect(p16).toMatchObject({ width: 108, height: 192 });
+    const l43 = previewDimensionsFor('4:3', 'landscape');
+    const p43 = previewDimensionsFor('4:3', 'portrait');
+    expect(l43.width).toBeGreaterThan(l43.height);
+    expect(p43.height).toBeGreaterThan(p43.width);
+    expect(Math.abs(l43.width / l43.height - 4 / 3)).toBeLessThan(0.02);
+    expect(l43.width % 2).toBe(0);
+    expect(l43.height % 2).toBe(0);
+  });
+
+  it('keys cache distinctly across seed, format, orientation, rotation, and flips', () => {
+    const a = baseSpec();
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ seed: 9999 })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ formatId: '4:3' })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ orientation: 'portrait' })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ landmassOrientation: 'portrait' })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ rotationQuarterTurns: 2 })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ flipHorizontal: true })));
+    expect(previewSpecKey(a)).not.toBe(previewSpecKey(baseSpec({ flipVertical: true })));
+  });
+
+  it('renders active template first then chunks of 4, promotes idle to eager, and caches by spec', async () => {
+    const idleTasks: Array<() => void> = [];
+    const yieldResolvers: Array<() => void> = [];
+    const calls: string[][] = [];
+    const ready: string[] = [];
+    const spec = baseSpec({ seed: 4242, formatId: '4:3', orientation: 'portrait' });
+
+    const handle = loadTemplatePreviewsForSpec(
+      ['volcano', 'continents', 'pangea', 'shattered', 'archipelago', 'atoll'],
+      spec,
+      (id, url) => {
+        expect(url.startsWith('data:image/png;base64,')).toBe(true);
+        ready.push(id);
+      },
+      {
+        priority: 'idle',
+        scheduleIdle: (task) => {
+          idleTasks.push(task);
+          return () => {
+            const idx = idleTasks.indexOf(task);
+            if (idx >= 0) idleTasks.splice(idx, 1);
+          };
+        },
+        yieldStep: () => new Promise<void>((r) => yieldResolvers.push(r)),
+        renderBatch: async (templates, width, height) => {
+          calls.push([...templates]);
+          return { width, height, rgba: fakeRgbaBatch(templates.length, width, height, 120) };
+        },
+      },
+    );
+
+    expect(calls).toEqual([]);
+    expect(idleTasks).toHaveLength(1);
+    // Run first idle batch: active template alone.
+    idleTasks.shift()!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual([['volcano']]);
+    expect(ready).toEqual(['volcano']);
+
+    // Promote to eager: cancels idle wait and uses yieldStep for remaining chunks of 4 + 1.
+    handle.promoteToEager();
+    expect(idleTasks).toHaveLength(0);
+    expect(yieldResolvers).toHaveLength(1);
+    yieldResolvers.shift()!();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual([['volcano'], ['continents', 'pangea', 'shattered', 'archipelago']]);
+
+    yieldResolvers.shift()!();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual([['volcano'], ['continents', 'pangea', 'shattered', 'archipelago'], ['atoll']]);
+    expect(ready).toEqual(['volcano', 'continents', 'pangea', 'shattered', 'archipelago', 'atoll']);
+
+    // Cache hit for same spec; cache miss for flipped spec.
+    expect(Object.keys(getCachedTemplatePreviews(['volcano', 'atoll'], spec))).toEqual(['volcano', 'atoll']);
+    expect(
+      getCachedTemplatePreviews(['volcano', 'atoll'], baseSpec({ ...spec, flipHorizontal: true })),
+    ).toEqual({});
+  });
+
+  it('drops late worker results after cancel()', async () => {
+    let resolveBatch!: (val: { width: number; height: number; rgba: Uint8Array }) => void;
+    const ready: string[] = [];
+    const handle = loadTemplatePreviewsForSpec(
+      ['continents', 'pangea'],
+      baseSpec(),
+      (id) => ready.push(id),
+      {
+        priority: 'eager',
+        yieldStep: () => Promise.resolve(),
+        renderBatch: () => new Promise((r) => (resolveBatch = r)),
+      },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    handle.cancel();
+    resolveBatch({ width: 16, height: 16, rgba: fakeRgbaBatch(1, 16, 16, 42) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ready).toEqual([]);
   });
 });

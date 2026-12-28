@@ -11,6 +11,11 @@ export interface PendingCaptureRgba {
   reject: (err: Error) => void;
 }
 
+export interface PendingTemplatePreviews {
+  resolve: (value: { width: number; height: number; rgba: Uint8Array }) => void;
+  reject: (err: Error) => void;
+}
+
 /** The state of `WorldStudioStore` (2 of 2): its fields, as they were declared. */
 export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
   tileEpoch = 1;
@@ -59,6 +64,8 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
   cityA11yInFlight = new Set<number>();
 
   pendingCaptures = new Map<number, PendingCaptureRgba>();
+
+  pendingTemplatePreviews = new Map<number, PendingTemplatePreviews>();
 
   renderScheduler: (() => void) | null = null;
 

@@ -5,7 +5,10 @@ use super::heightmap_generator::{HeightmapGenerator, ModifyTarget};
 use super::elevation_meters::write_elevation_meters;
 use super::landlocked_seas::fill_landlocked_seas;
 use super::run_template_script::run_template_script;
-use crate::core::{create_prng, derive_seed, LandmassTemplate as T, MeshGraph, WorldMeta, WorldState};
+use crate::core::{
+    create_prng, derive_seed, LandmassTemplate as T, MeshGraph, TectonicBoundary, TectonicPlate, Volcano, WorldCells,
+    WorldMeta, WorldState,
+};
 use crate::gen::noise::create_noise_2d;
 use crate::gen::tectonics::{
     finalize_tectonic_volcanoes, generate_tectonic_topology, is_tectonic_template, GenerateTectonicTopologyArgs,
@@ -142,8 +145,19 @@ fn clean_up_coastline(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph) {
 
 pub fn generate_topology(state: &mut WorldState) {
     let WorldState { meta, mesh, cells, tectonic_plates, tectonic_boundaries, volcanoes, .. } = state;
-    let meta: &WorldMeta = meta;
-    let mesh: &MeshGraph = mesh;
+    generate_topology_parts(meta, mesh, cells, tectonic_plates, tectonic_boundaries, volcanoes);
+}
+
+/// Runs topology generation directly against a borrowed `MeshGraph` and mutable cell/tectonic
+/// buffers (used by both full worldgen and full-resolution template previews without cloning mesh).
+pub(crate) fn generate_topology_parts(
+    meta: &WorldMeta,
+    mesh: &MeshGraph,
+    cells: &mut WorldCells,
+    tectonic_plates: &mut Vec<TectonicPlate>,
+    tectonic_boundaries: &mut Vec<TectonicBoundary>,
+    volcanoes: &mut Vec<Volcano>,
+) {
     let tpl = meta.params.template;
     let boundary_open = is_boundary_open(tpl);
 

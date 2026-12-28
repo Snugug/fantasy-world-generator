@@ -208,6 +208,18 @@ pub fn render_template_preview_rgba_jsb(template: &[u8], width: u32, height: u32
     Ok(crate::gen::topology::render_template_preview_rgba(tmpl, width, height, seed))
 }
 
+/// Renders a single template preview from full JSB `TemplatePreviewOptions`.
+pub fn render_template_preview_options_rgba_jsb(options: &[u8]) -> Result<Vec<u8>, String> {
+    let opts: crate::gen::topology::TemplatePreviewOptions = decode(options, "templatePreviewOptions")?;
+    Ok(crate::gen::topology::render_template_preview_with_options(&opts, None))
+}
+
+/// Renders a parallel batch of template previews from JSB `TemplatePreviewBatchOptions`.
+pub fn render_template_preview_batch_rgba_jsb(options: &[u8]) -> Result<Vec<u8>, String> {
+    let opts: crate::gen::topology::TemplatePreviewBatchOptions = decode(options, "templatePreviewBatchOptions")?;
+    Ok(crate::gen::topology::render_template_preview_batch(&opts, None))
+}
+
 /// Minimal `Namebase` fields needed by `generate_markov_word`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

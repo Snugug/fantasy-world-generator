@@ -10,7 +10,7 @@ mod confluence_join_search;
 mod delta_shelf_fan;
 mod knickpoint_profile;
 mod lake_shore_field;
-mod ocean_flood_fill;
+pub(crate) mod ocean_flood_fill;
 pub mod branching;
 pub mod branching_braid;
 pub mod branching_braid_bars;

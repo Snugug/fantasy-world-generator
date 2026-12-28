@@ -18,7 +18,11 @@ mod landlocked_seas;
 pub mod preview;
 mod preview_cache;
 mod preview_ramp;
+mod preview_shade;
 pub mod run_template_script;
 
 pub use get_blob_power::is_boundary_open;
-pub use preview::render_template_preview_rgba;
+pub use preview::{
+    render_template_preview_batch, render_template_preview_rgba, render_template_preview_with_options,
+    TemplatePreviewBatchOptions, TemplatePreviewOptions,
+};
