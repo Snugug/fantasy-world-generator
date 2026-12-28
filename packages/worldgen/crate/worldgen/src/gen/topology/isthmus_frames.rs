@@ -3,6 +3,9 @@
 
 use super::get_blob_power::clamp;
 use crate::core::Prng;
+use std::f64::consts::PI;
+
+pub const SPINE_SAMPLES: usize = 49;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IsthmusArchetype {
@@ -139,23 +142,26 @@ fn diagonal_frame(rng: &mut Prng, sx: f64, sy: f64, scale_a: f64, scale_b: f64) 
 
 fn meridional_frame(rng: &mut Prng, sx: f64, sy: f64, scale_a: f64, scale_b: f64) -> MacroFrame {
     // Keep average anchor centered near 0.50 so neither flanking sea is ever crushed against a side edge,
-    // while allowing generous opposite tilt (±22°) for varied angled axes.
+    // while allowing generous opposite tilt (±22°) and deeper inward reach on tall portrait sheets.
     let min_s = sx.min(sy);
+    let tall = sy > sx * 1.2;
     let mid = 0.50 + rng.range(-0.07, 0.07);
     let tilt = rng.range(-0.18, 0.18);
     let ua = clamp(mid + tilt, 0.28, 0.72);
     let ub = clamp(mid - tilt, 0.28, 0.72);
-    let ay = sy - rng.range(0.08, 0.16) * min_s;
-    let by = rng.range(0.08, 0.16) * min_s;
-    let span_a = rng.range(0.22, 0.31) * sx * scale_a;
-    let span_b = rng.range(0.22, 0.31) * sx * scale_b;
-    let depth_a = rng.range(0.11, 0.15) * min_s * scale_a;
-    let depth_b = rng.range(0.11, 0.15) * min_s * scale_b;
+    let inset_a = if tall { rng.range(0.12, 0.21) } else { rng.range(0.08, 0.14) } * min_s;
+    let inset_b = if tall { rng.range(0.12, 0.21) } else { rng.range(0.08, 0.14) } * min_s;
+    let ay = sy - inset_a;
+    let by = inset_b;
+    let span_a = rng.range(0.20, 0.28) * sx * scale_a;
+    let span_b = rng.range(0.20, 0.28) * sx * scale_b;
+    let depth_a = (if tall { rng.range(0.12, 0.17) } else { rng.range(0.10, 0.14) }) * min_s * scale_a;
+    let depth_b = (if tall { rng.range(0.12, 0.17) } else { rng.range(0.10, 0.14) }) * min_s * scale_b;
     let edges_a = vec![EdgeSegment {
-        edge: 3, lo: (ua * sx - span_a).max(0.06 * sx), hi: (ua * sx + span_a).min(0.94 * sx), depth: depth_a,
+        edge: 3, lo: (ua * sx - span_a).max(0.05 * sx), hi: (ua * sx + span_a).min(0.95 * sx), depth: depth_a,
     }];
     let edges_b = vec![EdgeSegment {
-        edge: 2, lo: (ub * sx - span_b).max(0.06 * sx), hi: (ub * sx + span_b).min(0.94 * sx), depth: depth_b,
+        edge: 2, lo: (ub * sx - span_b).max(0.05 * sx), hi: (ub * sx + span_b).min(0.95 * sx), depth: depth_b,
     }];
     let bow_away = if mid > 0.52 { Some(-1.0) } else if mid < 0.48 { Some(1.0) } else { None };
     MacroFrame { a: [ua * sx, ay], b: [ub * sx, by], edges_a, edges_b, scale_a, scale_b, arc_bow_sign: bow_away }
@@ -163,21 +169,24 @@ fn meridional_frame(rng: &mut Prng, sx: f64, sy: f64, scale_a: f64, scale_b: f64
 
 fn zonal_frame(rng: &mut Prng, sx: f64, sy: f64, scale_a: f64, scale_b: f64) -> MacroFrame {
     let min_s = sx.min(sy);
+    let wide = sx > sy * 1.2;
     let mid = 0.50 + rng.range(-0.07, 0.07);
     let tilt = rng.range(-0.18, 0.18);
-    let ax = rng.range(0.08, 0.16) * min_s;
-    let bx = sx - rng.range(0.08, 0.16) * min_s;
+    let inset_a = if wide { rng.range(0.12, 0.21) } else { rng.range(0.08, 0.14) } * min_s;
+    let inset_b = if wide { rng.range(0.12, 0.21) } else { rng.range(0.08, 0.14) } * min_s;
+    let ax = inset_a;
+    let bx = sx - inset_b;
     let va = clamp(mid + tilt, 0.28, 0.72);
     let vb = clamp(mid - tilt, 0.28, 0.72);
-    let span_a = rng.range(0.22, 0.31) * sy * scale_a;
-    let span_b = rng.range(0.22, 0.31) * sy * scale_b;
-    let depth_a = rng.range(0.11, 0.15) * min_s * scale_a;
-    let depth_b = rng.range(0.11, 0.15) * min_s * scale_b;
+    let span_a = rng.range(0.20, 0.28) * sy * scale_a;
+    let span_b = rng.range(0.20, 0.28) * sy * scale_b;
+    let depth_a = (if wide { rng.range(0.12, 0.17) } else { rng.range(0.10, 0.14) }) * min_s * scale_a;
+    let depth_b = (if wide { rng.range(0.12, 0.17) } else { rng.range(0.10, 0.14) }) * min_s * scale_b;
     let edges_a = vec![EdgeSegment {
-        edge: 0, lo: (va * sy - span_a).max(0.06 * sy), hi: (va * sy + span_a).min(0.94 * sy), depth: depth_a,
+        edge: 0, lo: (va * sy - span_a).max(0.05 * sy), hi: (va * sy + span_a).min(0.95 * sy), depth: depth_a,
     }];
     let edges_b = vec![EdgeSegment {
-        edge: 1, lo: (vb * sy - span_b).max(0.06 * sy), hi: (vb * sy + span_b).min(0.94 * sy), depth: depth_b,
+        edge: 1, lo: (vb * sy - span_b).max(0.05 * sy), hi: (vb * sy + span_b).min(0.95 * sy), depth: depth_b,
     }];
     let bow_away = if mid > 0.52 { Some(-1.0) } else if mid < 0.48 { Some(1.0) } else { None };
     MacroFrame { a: [ax, va * sy], b: [bx, vb * sy], edges_a, edges_b, scale_a, scale_b, arc_bow_sign: bow_away }
@@ -197,21 +206,23 @@ fn sweeping_arc_frame(rng: &mut Prng, sx: f64, sy: f64) -> MacroFrame {
     if horiz {
         // West & East lobes slightly north of center, joined by a deep southward-bowing C-arc
         // so both the sheltered northern inner gulf and the open southern ocean are substantial.
-        let va = rng.range(0.55, 0.65);
-        let vb = rng.range(0.55, 0.65);
-        let ax = rng.range(0.09, 0.16) * min_s;
-        let bx = sx - rng.range(0.09, 0.16) * min_s;
-        let edges_a = vec![EdgeSegment { edge: 0, lo: (va - 0.22).max(0.28) * sy, hi: (va + 0.28).min(0.95) * sy, depth: 0.13 * min_s }];
-        let edges_b = vec![EdgeSegment { edge: 1, lo: (vb - 0.22).max(0.28) * sy, hi: (vb + 0.28).min(0.95) * sy, depth: 0.13 * min_s }];
+        let va = rng.range(0.54, 0.64);
+        let vb = rng.range(0.54, 0.64);
+        let ax = rng.range(0.12, 0.20) * min_s;
+        let bx = sx - rng.range(0.12, 0.20) * min_s;
+        let d = (if sx > sy * 1.2 { 0.14 } else { 0.12 }) * min_s;
+        let edges_a = vec![EdgeSegment { edge: 0, lo: (va - 0.21).max(0.26) * sy, hi: (va + 0.26).min(0.95) * sy, depth: d }];
+        let edges_b = vec![EdgeSegment { edge: 1, lo: (vb - 0.21).max(0.26) * sy, hi: (vb + 0.26).min(0.95) * sy, depth: d }];
         MacroFrame { a: [ax, va * sy], b: [bx, vb * sy], edges_a, edges_b, scale_a, scale_b, arc_bow_sign: Some(-1.0) }
     } else {
         // North & South lobes slightly west of center, joined by an eastward-bowing C-arc (+1.0 along nx = -dy/chord > 0).
-        let ua = rng.range(0.35, 0.45);
-        let ub = rng.range(0.35, 0.45);
-        let ay = sy - rng.range(0.09, 0.16) * min_s;
-        let by = rng.range(0.09, 0.16) * min_s;
-        let edges_a = vec![EdgeSegment { edge: 3, lo: (ua - 0.28).max(0.05) * sx, hi: (ua + 0.22).min(0.72) * sx, depth: 0.13 * min_s }];
-        let edges_b = vec![EdgeSegment { edge: 2, lo: (ub - 0.28).max(0.05) * sx, hi: (ub + 0.22).min(0.72) * sx, depth: 0.13 * min_s }];
+        let ua = rng.range(0.36, 0.46);
+        let ub = rng.range(0.36, 0.46);
+        let ay = sy - rng.range(0.12, 0.20) * min_s;
+        let by = rng.range(0.12, 0.20) * min_s;
+        let d = (if sy > sx * 1.2 { 0.14 } else { 0.12 }) * min_s;
+        let edges_a = vec![EdgeSegment { edge: 3, lo: (ua - 0.26).max(0.05) * sx, hi: (ua + 0.21).min(0.74) * sx, depth: d }];
+        let edges_b = vec![EdgeSegment { edge: 2, lo: (ub - 0.26).max(0.05) * sx, hi: (ub + 0.21).min(0.74) * sx, depth: d }];
         MacroFrame { a: [ua * sx, ay], b: [ub * sx, by], edges_a, edges_b, scale_a, scale_b, arc_bow_sign: Some(1.0) }
     }
 }
@@ -237,4 +248,73 @@ pub fn build_macro_frame(rng: &mut Prng, archetype: IsthmusArchetype, sx: f64, s
             }
         }
     }
+}
+
+/// Samples the smooth curved bridge centerline from `a` to `b`, its unit tangents, and total arc length.
+pub fn sample_spine(
+    rng: &mut Prng,
+    curve: BridgeCurve,
+    frame: &MacroFrame,
+    sx: f64,
+    sy: f64,
+) -> (Vec<[f64; 2]>, Vec<[f64; 2]>, f64) {
+    let (a, b) = (frame.a, frame.b);
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let chord = crate::math::len2(dx, dy).max(1e-6);
+    let (nx, ny) = (-dy / chord, dx / chord);
+    let min_s = sx.min(sy);
+    let sign = frame.arc_bow_sign.unwrap_or_else(|| if rng.next_unit() < 0.5 { 1.0 } else { -1.0 });
+    let phase = rng.range(-0.35, 0.35);
+    let amp1 = match curve {
+        BridgeCurve::SCurve => rng.range(0.085, 0.155) * min_s * sign,
+        BridgeCurve::CArc if frame.arc_bow_sign.is_some() => rng.range(0.16, 0.23) * min_s * sign,
+        BridgeCurve::CArc => rng.range(0.10, 0.16) * min_s * sign,
+        BridgeCurve::Dogleg => rng.range(0.09, 0.15) * min_s * sign,
+    };
+    let amp2 = rng.range(0.025, 0.055) * min_s * (if rng.next_unit() < 0.5 { 1.0 } else { -1.0 });
+    let shift = rng.range(0.40, 0.60);
+
+    let mut pts = Vec::with_capacity(SPINE_SAMPLES);
+    for i in 0..SPINE_SAMPLES {
+        let t = i as f64 / (SPINE_SAMPLES - 1) as f64;
+        let env = (PI * t).sin();
+        let lat = match curve {
+            BridgeCurve::SCurve => env * (amp1 * (2.0 * PI * t + phase).sin() + amp2 * env),
+            BridgeCurve::CArc => env.powf(0.85) * amp1 + env * amp2 * (2.0 * PI * t).sin(),
+            BridgeCurve::Dogleg => env * (amp1 * (PI * (t - shift)).sin() + amp2 * (3.0 * PI * t + phase).sin()),
+        };
+        let mut px = a[0] + dx * t + nx * lat;
+        let mut py = a[1] + dy * t + ny * lat;
+        if t > 0.08 && t < 0.92 {
+            px = clamp(px, 0.14 * sx, 0.86 * sx);
+            py = clamp(py, 0.14 * sy, 0.86 * sy);
+        }
+        pts.push([px, py]);
+    }
+    let (tangents, spine_len) = compute_tangents(&pts);
+    (pts, tangents, spine_len)
+}
+
+fn compute_tangents(pts: &[[f64; 2]]) -> (Vec<[f64; 2]>, f64) {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    let mut total_len = 0.0;
+    for i in 0..n {
+        if i > 0 {
+            total_len += crate::math::len2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        }
+        let p0 = pts[i.saturating_sub(1)];
+        let p1 = pts[(i + 1).min(n - 1)];
+        let dx = p1[0] - p0[0];
+        let dy = p1[1] - p0[1];
+        let len = crate::math::len2(dx, dy).max(1e-6);
+        out.push([dx / len, dy / len]);
+    }
+    (out, total_len.max(1e-6))
+}
+
+pub fn sample_spine_at(pts: &[[f64; 2]], tangs: &[[f64; 2]], t: f64) -> ([f64; 2], [f64; 2]) {
+    let idx = ((clamp(t, 0.0, 1.0) * (SPINE_SAMPLES - 1) as f64).round() as usize).min(SPINE_SAMPLES - 1);
+    (pts[idx], tangs[idx])
 }

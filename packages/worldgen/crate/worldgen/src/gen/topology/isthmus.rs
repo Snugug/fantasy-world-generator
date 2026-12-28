@@ -278,36 +278,18 @@ fn guard_edge_anchors(gen: &mut HeightmapGenerator<'_>, layout: &IsthmusLayout) 
     }
 }
 
-/// Guarantees a continuous, at-least-2-cell-thick land bridge along `layout.spine_pts` so
-/// `clean_up_coastline` can never sever or 1-cell-pinch the isthmus at any resolution.
+/// Guarantees a continuous, at-least-2-cell-thick land corridor along the actual domain-warped
+/// bridge spine so `clean_up_coastline` can never sever or 1-cell-pinch the isthmus at any cell count.
 fn guard_bridge_continuity(gen: &mut HeightmapGenerator<'_>, projs: &[SpineProjection], layout: &IsthmusLayout) {
-    let spine = walk_layout_spine_cells(gen, layout, 0, SPINE_SAMPLES - 1, 2);
-    for &c in &spine {
-        if (gen.h[c] as f64) < 23.5 {
-            gen.h[c] = 24.0;
-        }
-        let s = gen.mesh.cell_neighbor_offsets[c] as usize;
-        let e = gen.mesh.cell_neighbor_offsets[c + 1] as usize;
-        let mut land_nbs = 0usize;
-        let mut water_pos = false;
-        let mut water_neg = false;
-        let mut best_nb = None;
-        let mut best_d = f64::INFINITY;
-        for &nb in &gen.mesh.cell_neighbor_ids[s..e] {
-            let u = nb as usize;
-            if (gen.h[u] as f64) >= 21.5 {
-                land_nbs += 1;
-            } else {
-                if projs[u].signed_side >= 0.0 { water_pos = true; } else { water_neg = true; }
-                if projs[u].dist < best_d {
-                    best_d = projs[u].dist;
-                    best_nb = Some(u);
-                }
-            }
-        }
-        if land_nbs < 2 || (water_pos && water_neg) {
-            if let Some(u) = best_nb {
-                gen.h[u] = 23.4;
+    let n = gen.mesh.cell_count as usize;
+    let cell_spacing = ((layout.span_x * layout.span_y) / (n as f64).max(100.0)).sqrt();
+    let guard_r = (layout.neck_half_w * 0.45).max(1.35 * cell_spacing);
+    for (c, p) in projs.iter().enumerate() {
+        if p.dist <= guard_r && (gen.h[c] as f64) < 23.4 {
+            let t = 1.0 - smoothstep(guard_r * 0.35, guard_r, p.dist);
+            let floor_h = 22.4 + 1.6 * t;
+            if (gen.h[c] as f64) < floor_h {
+                gen.h[c] = floor_h as f32;
             }
         }
     }

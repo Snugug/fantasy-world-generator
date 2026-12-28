@@ -445,6 +445,25 @@ fn isthmus_locked_rotation_preserves_exact_elevations() {
 }
 
 #[test]
+fn isthmus_long_axis_seeds_funnel_organically_without_pipe_silhouettes() {
+    for (seed, aspect) in [
+        (8_675_309u32, MapAspectId::R16x9),
+        (9_001, MapAspectId::R16x9),
+        (98_765, MapAspectId::R16x9),
+        (123_456, MapAspectId::R9x16),
+        (77_777, MapAspectId::R9x16),
+        (42, MapAspectId::R9x16),
+    ] {
+        let state = make_isthmus(seed, 4000, aspect);
+        let m = assert_isthmus_standard(seed, 4000, aspect, &state);
+        println!(
+            "long-axis seed={seed:7} aspect={aspect:?} land={:.3} seas=({:.3},{:.3}) neck={:.3} lobes=({:.3},{:.3}) ang={:5.1}",
+            m.land_frac, m.sea1_frac, m.sea2_frac, m.neck_width, m.lobe_small_frac, m.lobe_large_frac, m.axis_angle_deg
+        );
+    }
+}
+
+#[test]
 fn isthmus_preview_rgba_renders_land_and_dual_seas() {
     for (w, h) in [(160u32, 90u32), (90u32, 160u32), (128u32, 128u32)] {
         let rgba = render_template_preview_rgba(LandmassTemplate::Isthmus, w, h, 42);
