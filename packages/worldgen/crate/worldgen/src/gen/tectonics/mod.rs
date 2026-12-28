@@ -1,6 +1,9 @@
 //! Tectonic plate generation, Wilson-cycle relief sculpting, boundary extraction, and volcanism.
 
 pub mod add_plate;
+mod archipelago_plan;
+mod archipelago_plates;
+mod archipelago_shapes;
 mod boundary_relief;
 pub mod build_regime_plates;
 pub mod build_warp_grid;
@@ -16,6 +19,7 @@ pub mod pangea_plates;
 pub mod plate_boundaries;
 pub mod plate_counts;
 mod regime_plate_layouts;
+pub mod sculpt_archipelago;
 pub mod sculpt_belt_ranges;
 pub mod sculpt_old_world;
 pub mod sculpt_pangea;

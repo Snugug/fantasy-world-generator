@@ -1,5 +1,6 @@
 //! Sculpt belt ranges (`TectonicTopologySculptBeltRanges`, `tectonic_topology_sculpt_belt_ranges`) for tectonics.
 
+use super::sculpt_archipelago::score_archipelago_volcanoes;
 use super::sculpt_tectonic_ridge::VolcanoMarks;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
@@ -264,6 +265,10 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // --- 4B. Sculpt sharp branching FMG Mountain Ranges guided by REAL tectonic boundaries! ---
     let mut volcano_candidate_score = vec![0f32; n];
     let mut volcano_candidate_setting = vec![0u8; n];
+    if tpl == T::Archipelago {
+        score_archipelago_volcanoes(ctx, &mut volcano_candidate_score, &mut volcano_candidate_setting);
+        return TectonicTopologySculptBeltRanges { arc_scale: ctx.regime.island_arc_scale, volcano_candidate_score, volcano_candidate_setting };
+    }
     let sub_belt_mask = subduction_belt_mask(ctx);
     let sub_ranges_built = ctx.sculpt_belt_ranges(
         &sub_belt_mask, if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },

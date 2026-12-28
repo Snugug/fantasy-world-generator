@@ -10,6 +10,7 @@ pub const TECTONIC_TEMPLATES: &[LandmassTemplate] = &[
     LandmassTemplate::Continent,
     LandmassTemplate::Pangea,
     LandmassTemplate::OldWorld,
+    LandmassTemplate::Archipelago,
     LandmassTemplate::Shattered,
     LandmassTemplate::Fractious,
 ];
@@ -62,6 +63,15 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
             orogeny_scale: 0.98,
             island_arc_scale: 0.82,
             volcano_count: [10.0, 20.0],
+        },
+        LandmassTemplate::Archipelago => &TectonicRegimeConfig {
+            target_land_frac: [0.135, 0.30],
+            sea_ringed: true,
+            plate_count: [4.0, 6.0],
+            rift_clearance: 0.0,
+            orogeny_scale: 0.88,
+            island_arc_scale: 0.22,
+            volcano_count: [8.0, 16.0],
         },
         LandmassTemplate::Shattered => &TectonicRegimeConfig {
             target_land_frac: [0.22, 0.38],

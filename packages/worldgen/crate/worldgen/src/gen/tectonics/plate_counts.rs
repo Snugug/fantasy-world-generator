@@ -5,6 +5,7 @@ use super::build_warp_grid::smoothstep;
 use super::extract_tectonic_boundaries::extract_tectonic_boundaries;
 use super::select_volcanoes::{select_volcanoes, VolcanoFields};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
+use super::sculpt_archipelago::sink_archipelago_rim;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
 use super::sculpt_old_world::guard_old_world_margins;
 use crate::core::{LandmassTemplate as T, TectonicPlate};
@@ -118,12 +119,16 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     let mut volcano_candidate_setting = belt.volcano_candidate_setting;
     sculpt_boundary_relief(ctx, belt.arc_scale, &mut volcano_candidate_score, &mut volcano_candidate_setting);
     // 5. Authentic FMG coastal detail & smooth!
-    ctx.args.gen.apply_coastal_detail(if is_cont { 11.0 } else { 10.0 });
-    ctx.args.gen.smooth(2.0);
+    let detail_amp = if tpl == T::Archipelago { 6.2 } else if is_cont { 11.0 } else { 10.0 };
+    let smooth_fr = if tpl == T::Archipelago { 2.5 } else { 2.0 };
+    ctx.args.gen.apply_coastal_detail(detail_amp);
+    ctx.args.gen.smooth(smooth_fr);
     if tpl == T::Pangea {
         sink_pangea_rim(ctx);
     } else if tpl == T::OldWorld {
         guard_old_world_margins(ctx);
+    } else if tpl == T::Archipelago {
+        sink_archipelago_rim(ctx);
     } else if tpl == T::Shattered {
         ctx.args.gen.mask(1.12);
     } else if regime.sea_ringed {
