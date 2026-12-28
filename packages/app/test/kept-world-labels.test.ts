@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { computeWorldBounds, resolveAspectId, type WorldState } from '@fantasy-maps/core';
 import { generateWorld } from '@fantasy-maps/worldgen';
 import { cachedWorld } from '../../worldgen/test/helpers/world-cache.js';
@@ -56,6 +56,13 @@ beforeAll(async () => {
   vi.stubGlobal('self', scope);
   await import('../src/worker/world.worker.js');
   send = (msg) => scope.onmessage!({ data: msg } as MessageEvent<WorkerRequest>);
+});
+
+afterAll(() => {
+  // Test files share a Vitest fork (`isolate: false`): restore `self` and purge worker modules
+  // bound to the stand-in `init-worldgen.js` / `world-cache.js` mocks.
+  vi.unstubAllGlobals();
+  vi.resetModules();
 });
 
 async function open(requestId: number, cacheKey: string): Promise<Extract<WorkerResponse, { type: 'generated' }>> {

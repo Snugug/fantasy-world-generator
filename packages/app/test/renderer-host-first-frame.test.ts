@@ -1,5 +1,5 @@
 import type { WorldState } from '@fantasy-maps/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 
 /** What the stand-in engine was asked to draw, and what it answers. */
@@ -9,7 +9,7 @@ const engine = {
   pendingTiles: 0,
 };
 
-vi.mock('@fantasy-maps/worldgen', () => {
+function createWorldgenMock() {
   const fake = new Proxy(
     {},
     {
@@ -31,7 +31,7 @@ vi.mock('@fantasy-maps/worldgen', () => {
     getWasm: () => ({ BakeoffWebGl2GpuEngine: { new_context: () => fake } }),
     initWorldgen: () => Promise.resolve(),
   };
-});
+}
 
 type Frame = Extract<WorkerRequest, { type: 'renderFrame' }>;
 type Rendered = Extract<WorkerResponse, { type: 'frameRendered' }>;
@@ -53,7 +53,10 @@ describe("a new world's first frame", () => {
   let frames: Array<() => void>;
 
   beforeEach(async () => {
+    // Test files share a Vitest fork (`isolate: false`): register the worldgen mock dynamically
+    // and purge cached worker modules on teardown so later tests never inherit mocked bindings.
     vi.resetModules();
+    vi.doMock('@fantasy-maps/worldgen', createWorldgenMock);
     vi.useFakeTimers();
     engine.budgets = [];
     engine.gpuDone = true;
@@ -68,6 +71,13 @@ describe("a new world's first frame", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.doUnmock('@fantasy-maps/worldgen');
+    vi.resetModules();
+  });
+
+  afterAll(() => {
+    vi.doUnmock('@fantasy-maps/worldgen');
+    vi.resetModules();
   });
 
   async function hostWithWorld() {
