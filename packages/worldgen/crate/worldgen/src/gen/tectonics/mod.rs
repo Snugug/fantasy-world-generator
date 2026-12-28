@@ -21,8 +21,13 @@ pub mod sculpt_old_world;
 pub mod sculpt_pangea;
 pub mod sculpt_plate_hill;
 pub mod sculpt_tectonic_ridge;
+pub mod sculpt_volcano;
+mod sculpt_volcano_modes;
+mod sculpt_volcano_primitives;
+mod sculpt_volcano_rift_chain;
 mod select_volcanoes;
 pub mod strait_block;
+pub mod volcano_plates;
 
 pub use build_warp_grid::is_tectonic_template;
 pub use finalize_tectonic_volcanoes::finalize_tectonic_volcanoes;

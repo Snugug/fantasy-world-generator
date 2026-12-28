@@ -114,7 +114,12 @@ fn volcano_sizes_are_earth_realistic_in_kilometres_on_every_map_size() {
         (K::Shield, S::Hotspot, (34.0, 76.0), (2.6, 5.8)),
         (K::RiftFissure, S::Rift, (22.0, 46.0), (0.9, 2.2)),
     ];
-    for template in [LandmassTemplate::Pangea, LandmassTemplate::Continents, LandmassTemplate::Shattered] {
+    for template in [
+        LandmassTemplate::Pangea,
+        LandmassTemplate::Continents,
+        LandmassTemplate::Shattered,
+        LandmassTemplate::Volcano,
+    ] {
         let w_km = default_map_width_km_for_template(template);
         let h_km = w_km / ratio;
         let b = bounds_for(w_km);
@@ -190,7 +195,12 @@ fn portrait_volcanoes_remain_circular_aligned_and_earth_realistic_in_native_and_
         (1.0, None, "native portrait (rot_rel=0)"),
         (2.0, Some(MapOrientation::Portrait), "locked portrait on landscape (rot_rel=1)"),
     ] {
-        for template in [LandmassTemplate::Pangea, LandmassTemplate::Continents, LandmassTemplate::Shattered] {
+        for template in [
+        LandmassTemplate::Pangea,
+        LandmassTemplate::Continents,
+        LandmassTemplate::Shattered,
+        LandmassTemplate::Volcano,
+    ] {
             let mut state = initial_world_state(
                 2026.0,
                 &WorldGenerationOverrides {

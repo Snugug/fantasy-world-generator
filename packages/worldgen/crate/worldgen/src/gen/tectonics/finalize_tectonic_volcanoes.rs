@@ -77,27 +77,41 @@ fn guard_offshore_trench(mesh: &MeshGraph, elev: &mut [f32], pinned: &[u16]) {
     }
 }
 
-/// The highest inland neighbour of `cid` standing 15 m or more above the sea, if any.
-fn highest_land_neighbor(mesh: &MeshGraph, elev: &[f32], cid: usize) -> Option<usize> {
-    let mut best_nb: i64 = -1;
-    let mut best_elev = 15.0;
+/// The highest inland neighbour (within 1 ring, falling back to 2 rings) of `cid` standing 15 m
+/// or more above the sea, excluding already occupied cells.
+fn highest_land_neighbor(mesh: &MeshGraph, elev: &[f32], cid: usize, occupied: &[usize]) -> Option<usize> {
+    let mut best_nb: Option<(usize, f64)> = None;
     let s = mesh.cell_neighbor_offsets[cid] as usize;
     let e = mesh.cell_neighbor_offsets[cid + 1] as usize;
-    for i in s..e {
-        let nb = mesh.cell_neighbor_ids[i] as usize;
-        if mesh.cell_boundary_flags[nb] == 1 {
+    for &raw_nb in &mesh.cell_neighbor_ids[s..e] {
+        let nb = raw_nb as usize;
+        if mesh.cell_boundary_flags[nb] == 1 || occupied.contains(&nb) {
             continue;
         }
         let el = elev[nb] as f64;
-        if el > best_elev {
-            best_elev = el;
-            best_nb = nb as i64;
+        if el > 15.0 && best_nb.is_none_or(|(_, b)| el > b) {
+            best_nb = Some((nb, el));
         }
     }
-    if best_nb < 0 {
-        return None;
+    if let Some((nb, _)) = best_nb {
+        return Some(nb);
     }
-    Some(best_nb as usize)
+    for &raw_nb1 in &mesh.cell_neighbor_ids[s..e] {
+        let nb1 = raw_nb1 as usize;
+        let s2 = mesh.cell_neighbor_offsets[nb1] as usize;
+        let e2 = mesh.cell_neighbor_offsets[nb1 + 1] as usize;
+        for &raw_nb2 in &mesh.cell_neighbor_ids[s2..e2] {
+            let nb2 = raw_nb2 as usize;
+            if nb2 == cid || mesh.cell_boundary_flags[nb2] == 1 || occupied.contains(&nb2) {
+                continue;
+            }
+            let el = elev[nb2] as f64;
+            if el > 15.0 && best_nb.is_none_or(|(_, b)| el > b) {
+                best_nb = Some((nb2, el));
+            }
+        }
+    }
+    best_nb.map(|(nb, _)| nb)
 }
 
 /// Moves each volcano off the sea onto its highest land neighbour (dropping it when there is
@@ -105,14 +119,16 @@ fn highest_land_neighbor(mesh: &MeshGraph, elev: &[f32], cid: usize) -> Option<u
 fn reseat_volcanoes(mesh: &MeshGraph, elev: &mut [f32], plate_id: &[u8], volcanoes: &[Volcano]) -> (Vec<Volcano>, Vec<f64>) {
     let mut kept: Vec<Volcano> = Vec::new();
     let mut pre_elev: Vec<f64> = Vec::new();
+    let mut occupied: Vec<usize> = Vec::new();
     for v in volcanoes.iter() {
         let mut cid = v.cell_id as usize;
-        if (elev[cid] as f64) < 15.0 {
-            let Some(nb) = highest_land_neighbor(mesh, elev, cid) else {
+        if (elev[cid] as f64) < 15.0 || occupied.contains(&cid) {
+            let Some(nb) = highest_land_neighbor(mesh, elev, cid, &occupied) else {
                 continue;
             };
             cid = nb;
         }
+        occupied.push(cid);
 
         if (elev[cid] as f64) < 240.0 {
             elev[cid] = f64::max(elev[cid] as f64, 320.0 + ((v.id as f64 * 137.0) % 480.0)) as f32;
