@@ -1,5 +1,9 @@
 //! Topology and heightmap generation, plus template thumbnail preview rendering.
 
+pub mod atoll;
+mod atoll_archetypes;
+mod atoll_field;
+mod atoll_layout;
 mod elevation_meters;
 pub mod generate_topology;
 pub mod get_blob_power;

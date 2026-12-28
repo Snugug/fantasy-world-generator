@@ -1,5 +1,6 @@
 //! Implements `run_template_script` for topology.
 
+use super::atoll::template_script_atoll;
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, StraitDirection};
 use super::inland_sea::template_script_inland_sea;
 use super::isthmus::template_script_isthmus;
@@ -173,15 +174,6 @@ fn volcano_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     [0.10, 0.30]
 }
 
-/// `atoll`: a reef ring around a lagoon.
-fn atoll_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
-    gen.invert(0.5, InvertAxes::XY);
-    gen.sculpt_atoll_ring();
-    gen.apply_coastal_detail(6.5);
-    gen.smooth(1.2);
-    [0.08, 0.22]
-}
-
 /// Runs the height script of the world's template; returns its target land fraction range.
 pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     match gen.meta.params.template {
@@ -197,7 +189,7 @@ pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
         T::HighIsland => high_island_script(gen),
         T::LowIsland => low_island_script(gen),
         T::Volcano => volcano_script(gen),
-        T::Atoll => atoll_script(gen),
+        T::Atoll => template_script_atoll(gen),
         T::Taklamakan => template_script_taklamakan(gen),
     }
 }
