@@ -102,11 +102,6 @@
 
 .picker-popover {
   position: fixed;
-  inset: auto;
-  margin: 0.5rem 0 0 0;
-  position-anchor: --template-picker-anchor;
-  position-area: block-end span-inline-end;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   width: 20rem;
   max-width: calc(100% - 1.5rem);
   max-height: min(32rem, calc(100% - 9rem));
@@ -116,6 +111,16 @@
   overflow-y: auto;
   color: var(--text-primary);
   contain: layout style;
+}
+
+@supports (position-area: block-end) {
+  .picker-popover {
+    inset: auto;
+    margin: 0.5rem 0 0 0;
+    position-anchor: --template-picker-anchor;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 .picker-popover:popover-open {
