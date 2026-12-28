@@ -7,6 +7,7 @@ use super::select_volcanoes::{select_volcanoes, VolcanoFields};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
 use super::sculpt_old_world::guard_old_world_margins;
+use super::sculpt_shattered::sink_shattered_rim;
 use crate::core::{LandmassTemplate as T, TectonicPlate};
 
 type Ctx<'a, 'g, 'm> = &'a mut TectonicTopologyFindNearestCell<'g, 'm>;
@@ -125,7 +126,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     } else if tpl == T::OldWorld {
         guard_old_world_margins(ctx);
     } else if tpl == T::Shattered {
-        ctx.args.gen.mask(1.12);
+        sink_shattered_rim(ctx);
     } else if regime.sea_ringed {
         sink_sea_ringed_rim(ctx);
     }

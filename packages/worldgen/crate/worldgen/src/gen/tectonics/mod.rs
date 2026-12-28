@@ -20,8 +20,12 @@ pub mod sculpt_belt_ranges;
 pub mod sculpt_old_world;
 pub mod sculpt_pangea;
 pub mod sculpt_plate_hill;
+pub mod sculpt_shattered;
 pub mod sculpt_tectonic_ridge;
 mod select_volcanoes;
+mod shattered_fjords;
+mod shattered_fracture;
+pub mod shattered_plates;
 pub mod strait_block;
 
 pub use build_warp_grid::is_tectonic_template;
