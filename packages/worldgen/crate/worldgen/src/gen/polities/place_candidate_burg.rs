@@ -3,7 +3,7 @@
 use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
 use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
-use super::open_edge::map_short_span_meters;
+use super::open_edge::map_area_sq_meters;
 use super::open_edge_ghosts::OpenEdgeGhosts;
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
 use super::try_place_capital::{first_living_culture_id, SettlementsAndPolitiesTryPlaceCapital};
@@ -225,9 +225,9 @@ impl<'a> BurgPlacer<'a> {
         ));
     }
 
-    /// Places burgs on the unused `candidates` (best first) that keep Ripley-corrected `spacing`
-    /// from every placed cell and clear the off-map phantom halo `ghosts` (preventing straight-line
-    /// bead crystallization along clipped dry borders), until there are `cap` settlements.
+    /// Places burgs on the unused `candidates` (best first) that keep `spacing` from both placed
+    /// in-map settlements and the 2D continuum off-map phantom halo `ghosts` (giving near-edge
+    /// cells exact 360-degree packing competition with zero displaced wall spikes), until `cap`.
     #[allow(clippy::too_many_arguments)]
     fn place_spaced(
         &mut self,
@@ -236,7 +236,7 @@ impl<'a> BurgPlacer<'a> {
         spacing: f64,
         cap: f64,
         ghosts: &OpenEdgeGhosts,
-        ghost_scale: f64,
+        check_ghosts: bool,
         allow_clipped_frame: bool,
         eligible: impl Fn(&SettlementsAndPolitiesTryPlaceCapital, usize) -> bool,
     ) {
@@ -256,11 +256,10 @@ impl<'a> BurgPlacer<'a> {
             if !eligible(tp, c) {
                 continue;
             }
-            if ghost_scale > 0.0 && ghosts.blocks_cell(mesh, c, ghost_scale, planet_radius) {
+            if check_ghosts && ghosts.blocks_cell(mesh, c, spacing, planet_radius) {
                 continue;
             }
-            let eff_spacing = spacing * tp.open_edge.ripley_multiplier(c, spacing);
-            if is_cell_too_close(mesh, c, &tp.placed_cells, eff_spacing, planet_radius) {
+            if is_cell_too_close(mesh, c, &tp.placed_cells, spacing, planet_radius) {
                 continue;
             }
             self.place(tp, c);
@@ -302,34 +301,33 @@ pub fn settlements_and_polities_place_candidate_burg(
         (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
     let mut placer = BurgPlacer::new(state, tp);
     let candidates = tp.candidates.clone();
-    let ghost_radius = base_town_spacing.max(map_short_span_meters(state) * 0.044);
-    let ghosts = OpenEdgeGhosts::build(state, ghost_radius, "open-edge:settlement-ghosts");
+    let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
+    let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
+    let ghosts = OpenEdgeGhosts::build(state, d_nn, "open-edge:settlement-ghosts");
     // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
     if (tp.settlements.len() as f64) < target_settlement_count {
         let spacing0 = base_town_spacing * 0.95;
-        placer.place_spaced(tp, &candidates, spacing0, target_settlement_count, &ghosts, 1.0, false, |_, _| true);
+        placer.place_spaced(tp, &candidates, spacing0, target_settlement_count, &ghosts, true, false, |_, _| true);
     }
     let hinterland_cap = (target_settlement_count * 0.78).floor();
     if (tp.settlements.len() as f64) < hinterland_cap {
         let market_spacing = base_town_spacing * 0.74;
-        placer.place_spaced(tp, &candidates, market_spacing, hinterland_cap, &ghosts, 0.96, false, |tp, c| {
+        placer.place_spaced(tp, &candidates, market_spacing, hinterland_cap, &ghosts, true, false, |tp, c| {
             !((tp.scores[c] as f64) < 0.58
                 || state.cells.runoff_flux[c] as f64 >= 8.0
                 || is_coastal_land_cell(state, c))
         });
     }
-    // Stage 3B: Relax spacing to fill out exact targetSettlementCount while keeping the off-map
-    // phantom halo intact so interior valleys fill before clipped borders ever form straight beads.
+    // Stage 3B: Relax spacing coherently for both in-map settlements and off-map continuum ghosts.
     for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06] {
         if tp.settlements.len() as f64 >= target_settlement_count {
             break;
         }
         let spacing = base_town_spacing * factor;
-        let g_scale = if factor >= 0.22 { 0.94 } else { 0.78 };
-        placer.place_spaced(tp, &candidates, spacing, target_settlement_count, &ghosts, g_scale, false, |_, _| true);
+        placer.place_spaced(tp, &candidates, spacing, target_settlement_count, &ghosts, true, false, |_, _| true);
     }
     if (tp.settlements.len() as f64) < target_settlement_count {
-        placer.place_spaced(tp, &candidates, 0.0, target_settlement_count, &ghosts, 0.0, true, |_, _| true);
+        placer.place_spaced(tp, &candidates, 0.0, target_settlement_count, &ghosts, false, true, |_, _| true);
     }
     // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
     // so kingdoms aren't governed exclusively from coastal ports.

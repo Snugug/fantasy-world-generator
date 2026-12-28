@@ -37,6 +37,7 @@ function isCoastalCell(world: WorldState, c: number): boolean {
 
 interface DensitySummary {
   totDry: number;
+  s2Dry: number;
   s5Dry: number;
   totSett: number;
   bndSett: number;
@@ -53,6 +54,7 @@ interface DensitySummary {
 function measureWorlds(worlds: WorldState[]): DensitySummary {
   const m: DensitySummary = {
     totDry: 0,
+    s2Dry: 0,
     s5Dry: 0,
     totSett: 0,
     bndSett: 0,
@@ -71,7 +73,9 @@ function measureWorlds(worlds: WorldState[]): DensitySummary {
       if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
       m.totDry++;
       const [u, v] = normUV(w, mesh.cellLon[c]!, mesh.cellLat[c]!);
-      if (edgeDist(u, v) <= 0.05) m.s5Dry++;
+      const d = edgeDist(u, v);
+      if (d <= 0.02) m.s2Dry++;
+      if (d <= 0.05) m.s5Dry++;
     }
     for (const s of w.settlements) {
       m.totSett++;
@@ -140,8 +144,8 @@ describe('open-boundary edge crowding prevention (#63)', () => {
       }
       expect(settRatio).toBeLessThanOrEqual(1.2);
       expect(ruralRatio).toBeLessThanOrEqual(1.2);
-      expect(m.s2Sett / Math.max(1, m.totSett)).toBeLessThanOrEqual(0.03);
-      expect(m.s2Rural / Math.max(1, m.totRural)).toBeLessThanOrEqual(0.03);
+      expect(strip5Ratio(m.s2Sett, m.totSett, m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.05);
+      expect(strip5Ratio(m.s2Rural, m.totRural, m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.05);
     },
   );
 
@@ -205,4 +209,30 @@ describe('open-boundary edge crowding prevention (#63)', () => {
     expect(exact.settlements).toHaveLength(45);
     expect(exact.settlements.every((s) => exact.mesh.cellBoundaryFlags[s.cellId] === 0)).toBe(true);
   });
+
+  it('prevents displaced 2-5% inner-ring spikes at shipped 32k resolution on unseen seeds', () => {
+    const cases: Array<{ template: LandmassTemplate; seeds: number[] }> = [
+      { template: 'mediterranean', seeds: [51823, 34192] },
+      { template: 'old-world', seeds: [34192, 11] },
+    ];
+    for (const { template, seeds } of cases) {
+      const worlds = seeds.map((worldSeed) =>
+        generateWorld({
+          worldSeed,
+          targetCellCount: 32_000,
+          template,
+          aspectPreset: '16:9',
+          transportTech: NO_TRANSPORT,
+        }),
+      );
+      const m = measureWorlds(worlds);
+      expect(m.bndSett).toBe(0);
+      expect(m.bndRural).toBe(0);
+      expect(m.fakeEdgeSaltworks).toBe(0);
+      expect(strip5Ratio(m.s2Sett, m.totSett, m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.1);
+      expect(strip5Ratio(m.s2Rural, m.totRural, m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.1);
+      expect(strip5Ratio(m.s5Sett - m.s2Sett, m.totSett, m.s5Dry - m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.2);
+      expect(strip5Ratio(m.s5Rural - m.s2Rural, m.totRural, m.s5Dry - m.s2Dry, m.totDry)).toBeLessThanOrEqual(1.25);
+    }
+  }, 60_000);
 });

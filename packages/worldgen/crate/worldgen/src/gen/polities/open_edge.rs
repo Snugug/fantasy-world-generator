@@ -56,15 +56,15 @@ pub struct OpenEdgeField {
     dist_ns_m: Vec<f32>,
 }
 
-/// Shortest geographic span (width or height, in meters) across the map bounds.
-pub fn map_short_span_meters(state: &WorldState) -> f64 {
+/// Map geographic area (square meters) across the map bounds.
+pub fn map_area_sq_meters(state: &WorldState) -> f64 {
     let b = &state.meta.bounds;
     let r = state.meta.planet_radius_meters;
     let mid_lon = (b.min_lon + b.max_lon) * 0.5;
     let mid_lat = (b.min_lat + b.max_lat) * 0.5;
     let w = haversine_meters(b.min_lon, mid_lat, b.max_lon, mid_lat, r);
     let h = haversine_meters(mid_lon, b.min_lat, mid_lon, b.max_lat, r);
-    w.min(h)
+    w * h
 }
 
 impl OpenEdgeField {
@@ -127,27 +127,6 @@ impl OpenEdgeField {
         let f_ns = half_plane_disk_fraction(d_ns, spacing_m);
         let in_map_frac = (f_we * f_ns).max(0.25);
         1.0 / in_map_frac.sqrt()
-    }
-
-    /// Smooth `C¹` Hermite suitability factor in `[floor, 1.0]` reflecting reduced in-map
-    /// catchment/hinterland near clipped dry map borders (`1.0` everywhere beyond `taper_m` of
-    /// the effective boundary and on all closed-boundary templates).
-    #[inline]
-    pub fn suitability_factor(&self, c: usize, taper_m: f64, floor: f64) -> f64 {
-        if !self.has_open_edge || taper_m <= 0.0 {
-            return 1.0;
-        }
-        let d_raw = self.edge_dist_meters(c);
-        if !d_raw.is_finite() {
-            return 1.0;
-        }
-        let d = (d_raw - self.frame_clear_m).max(0.0);
-        if d >= taper_m {
-            return 1.0;
-        }
-        let u = (d / taper_m).clamp(0.0, 1.0);
-        let smooth = u * u * (3.0 - 2.0 * u);
-        floor + (1.0 - floor) * smooth
     }
 }
 

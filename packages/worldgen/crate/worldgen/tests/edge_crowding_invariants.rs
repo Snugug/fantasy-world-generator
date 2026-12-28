@@ -38,8 +38,10 @@ fn gen_world(params: GenerateWorldParams) -> WorldState {
 struct EdgeCrowdingMetrics {
     tot_dry: usize,
     bnd_dry: usize,
+    s2_dry: usize,
     s5_dry: usize,
     tot_hab: usize,
+    s2_hab: usize,
     s5_hab: usize,
     tot_sett: usize,
     bnd_sett: usize,
@@ -61,21 +63,30 @@ impl EdgeCrowdingMetrics {
                 continue;
             }
             self.tot_dry += 1;
-            let uv = norm_uv(w, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64);
-            let d = edge_dist(uv);
+            let d = edge_dist(norm_uv(w, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64));
             if w.mesh.cell_boundary_flags[c] == 1 {
                 self.bnd_dry += 1;
+            }
+            if d <= 0.02 {
+                self.s2_dry += 1;
             }
             if d <= 0.05 {
                 self.s5_dry += 1;
             }
             if score_cell_habitability(w, c) > 0.12 {
                 self.tot_hab += 1;
+                if d <= 0.02 {
+                    self.s2_hab += 1;
+                }
                 if d <= 0.05 {
                     self.s5_hab += 1;
                 }
             }
         }
+        self.accumulate_sites(w);
+    }
+
+    fn accumulate_sites(&mut self, w: &WorldState) {
         for s in &w.settlements {
             self.tot_sett += 1;
             let c = s.cell_id as usize;
@@ -112,30 +123,39 @@ impl EdgeCrowdingMetrics {
         }
     }
 
-    fn sett_strip5_ratio(&self) -> f64 {
-        let s5_hab_frac = self.s5_hab as f64 / self.tot_hab.max(1) as f64;
-        if s5_hab_frac < 0.01 {
+    fn ratio(in_band: usize, tot_items: usize, base_in_band: usize, tot_base: usize) -> f64 {
+        let base_frac = base_in_band as f64 / tot_base.max(1) as f64;
+        if base_frac < 0.005 {
             return 0.0;
         }
-        (self.s5_sett as f64 / self.tot_sett.max(1) as f64) / s5_hab_frac
+        (in_band as f64 / tot_items.max(1) as f64) / base_frac
+    }
+
+    fn sett_strip2_ratio(&self) -> f64 {
+        Self::ratio(self.s2_sett, self.tot_sett, self.s2_hab, self.tot_hab)
+    }
+
+    fn rural_strip2_ratio(&self) -> f64 {
+        Self::ratio(self.s2_rural, self.tot_rural, self.s2_dry, self.tot_dry)
+    }
+
+    fn sett_strip5_ratio(&self) -> f64 {
+        Self::ratio(self.s5_sett, self.tot_sett, self.s5_hab, self.tot_hab)
     }
 
     fn rural_strip5_ratio(&self) -> f64 {
-        let s5_dry_frac = self.s5_dry as f64 / self.tot_dry.max(1) as f64;
-        if s5_dry_frac < 0.01 {
-            return 0.0;
-        }
-        (self.s5_rural as f64 / self.tot_rural.max(1) as f64) / s5_dry_frac
+        Self::ratio(self.s5_rural, self.tot_rural, self.s5_dry, self.tot_dry)
     }
 }
 
 fn assert_open_boundary_metrics(name: &str, m: &EdgeCrowdingMetrics, seed_count: usize, has_ocean_coast: bool) {
+    let s2_ratio = m.sett_strip2_ratio();
+    let r2_ratio = m.rural_strip2_ratio();
     let s5_ratio = m.sett_strip5_ratio();
     let r5_ratio = m.rural_strip5_ratio();
     println!(
-        "[{name}] totSett={} bndSett={} s2Sett={} s5Sett={} (s5Ratio={s5_ratio:.2}x) coastal={} | totRural={} bndRural={} s2Rural={} s5Rural={} (r5Ratio={r5_ratio:.2}x)",
-        m.tot_sett, m.bnd_sett, m.s2_sett, m.s5_sett, m.coastal_sett,
-        m.tot_rural, m.bnd_rural, m.s2_rural, m.s5_rural
+        "[{name}] totSett={} bndSett={} s2Ratio={s2_ratio:.2}x s5Ratio={s5_ratio:.2}x coastal={} | totRural={} bndRural={} r2Ratio={r2_ratio:.2}x r5Ratio={r5_ratio:.2}x",
+        m.tot_sett, m.bnd_sett, m.coastal_sett, m.tot_rural, m.bnd_rural
     );
 
     assert_eq!(m.bnd_sett, 0, "{name}: zero settlements allowed on clipped boundary ring");
@@ -150,12 +170,10 @@ fn assert_open_boundary_metrics(name: &str, m: &EdgeCrowdingMetrics, seed_count:
             m.coastal_sett
         );
     }
+    assert!(s2_ratio <= 1.05, "{name}: outer-2% settlement density ratio {s2_ratio:.2}x exceeds 1.05x");
+    assert!(r2_ratio <= 1.05, "{name}: outer-2% rural density ratio {r2_ratio:.2}x exceeds 1.05x");
     assert!(s5_ratio <= 1.15, "{name}: settlement 5% border-strip density ratio {s5_ratio:.2}x exceeds 1.15x");
     assert!(r5_ratio <= 1.15, "{name}: rural site 5% border-strip density ratio {r5_ratio:.2}x exceeds 1.15x");
-    let s2_sett_frac = m.s2_sett as f64 / m.tot_sett.max(1) as f64;
-    let s2_rural_frac = m.s2_rural as f64 / m.tot_rural.max(1) as f64;
-    assert!(s2_sett_frac <= 0.025, "{name}: outer-2% settlement fraction {s2_sett_frac:.3} indicates edge beading");
-    assert!(s2_rural_frac <= 0.025, "{name}: outer-2% rural fraction {s2_rural_frac:.3} indicates edge beading");
 }
 
 #[test]
@@ -261,4 +279,161 @@ fn closed_boundary_templates_and_explicit_counts_do_not_regress() {
     });
     assert_eq!(w.settlements.len(), 50);
     assert!(w.settlements.iter().all(|s| w.mesh.cell_boundary_flags[s.cell_id as usize] == 0));
+}
+
+/// Exact distance (fraction of map short span) from `(lon, lat)` to the nearest actual clipped
+/// dry map-frame cell (so ocean coastlines sharing the same axis at the far end of an isthmus or
+/// peninsula are never miscounted as clipped land borders).
+fn clipped_dry_border_dist_frac(w: &WorldState, dry_frame_pts: &[[f64; 2]], short_span_m: f64, lon: f64, lat: f64) -> f64 {
+    if dry_frame_pts.is_empty() || short_span_m <= 0.0 {
+        return f64::INFINITY;
+    }
+    let r = w.meta.planet_radius_meters;
+    let m_lat = r * std::f64::consts::PI / 180.0;
+    let m_lon = m_lat * (lat * std::f64::consts::PI / 180.0).cos().max(0.15);
+    let mut best_m = f64::INFINITY;
+    for &[bx, by] in dry_frame_pts {
+        let dy = (lat - by) * m_lat;
+        if dy.abs() >= best_m {
+            continue;
+        }
+        let dx = (lon - bx) * m_lon;
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < best_m {
+            best_m = d;
+        }
+    }
+    best_m / short_span_m
+}
+
+fn collect_dry_frame_pts(w: &WorldState) -> (Vec<[f64; 2]>, f64) {
+    let mut pts = Vec::new();
+    for c in 0..w.mesh.cell_count as usize {
+        if w.mesh.cell_boundary_flags[c] == 1 && w.cells.waterbody_id[c] == -1 && w.cells.elevation_meters[c] >= 0.0 {
+            pts.push([w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64]);
+        }
+    }
+    let b = &w.meta.bounds;
+    let r = w.meta.planet_radius_meters;
+    let mid_lon = (b.min_lon + b.max_lon) * 0.5;
+    let mid_lat = (b.min_lat + b.max_lat) * 0.5;
+    let width = fmg_worldgen::core::haversine_meters(b.min_lon, mid_lat, b.max_lon, mid_lat, r);
+    let height = fmg_worldgen::core::haversine_meters(mid_lon, b.min_lat, mid_lon, b.max_lat, r);
+    (pts, width.min(height))
+}
+
+#[derive(Default)]
+struct SubBandProfile {
+    /// 1%-wide clipped-dry-edge distance bins: 0=[0..1%), 1=[1..2%), 2=[2..3%), 3=[3..4%), 4=[4..5%), 5=[5..100%]
+    dry: [usize; 6],
+    hab: [usize; 6],
+    rural_lu: [usize; 6],
+    sett: [usize; 6],
+    rural: [usize; 6],
+    bnd_sett: usize,
+    bnd_rural: usize,
+}
+
+impl SubBandProfile {
+    fn bin(d: f64) -> usize {
+        if !d.is_finite() { 5 } else { ((d * 100.0).floor() as usize).min(5) }
+    }
+
+    fn accumulate(&mut self, w: &WorldState) {
+        let (dry_pts, short_span_m) = collect_dry_frame_pts(w);
+        let n = w.mesh.cell_count as usize;
+        let lu = w.cells.rural_land_use.as_deref();
+        for c in 0..n {
+            if w.cells.elevation_meters[c] < 0.0 || w.cells.waterbody_id[c] != -1 {
+                continue;
+            }
+            let d = clipped_dry_border_dist_frac(w, &dry_pts, short_span_m, w.mesh.cell_lon[c] as f64, w.mesh.cell_lat[c] as f64);
+            let b = Self::bin(d);
+            self.dry[b] += 1;
+            if score_cell_habitability(w, c) > 0.12 {
+                self.hab[b] += 1;
+            }
+            if lu.map_or(false, |arr| arr[c] != 0) {
+                self.rural_lu[b] += 1;
+            }
+        }
+        for s in &w.settlements {
+            if w.mesh.cell_boundary_flags[s.cell_id as usize] == 1 {
+                self.bnd_sett += 1;
+            }
+            let d = clipped_dry_border_dist_frac(w, &dry_pts, short_span_m, s.lon, s.lat);
+            self.sett[Self::bin(d)] += 1;
+        }
+        for r in w.rural_sites.as_deref().unwrap_or(&[]) {
+            if w.mesh.cell_boundary_flags[r.cell_id as usize] == 1 {
+                self.bnd_rural += 1;
+            }
+            let d = clipped_dry_border_dist_frac(w, &dry_pts, short_span_m, r.lon, r.lat);
+            self.rural[Self::bin(d)] += 1;
+        }
+    }
+
+    fn range_ratio(items: &[usize; 6], base: &[usize; 6], lo: usize, hi: usize) -> f64 {
+        let tot_i: usize = items.iter().sum();
+        let tot_b: usize = base.iter().sum();
+        let b_in: usize = base[lo..hi].iter().sum();
+        let i_in: usize = items[lo..hi].iter().sum();
+        let b_frac = b_in as f64 / tot_b.max(1) as f64;
+        if b_frac < 0.004 {
+            return 0.0;
+        }
+        (i_in as f64 / tot_i.max(1) as f64) / b_frac
+    }
+}
+
+#[test]
+fn full_32k_sub_bands_have_no_displaced_inner_ring_spike() {
+    let cases: [(&str, T, [u32; 4]); 5] = [
+        ("mediterranean", T::Mediterranean, [11, 42, 51823, 34192]),
+        ("peninsula", T::Peninsula, [11, 42, 27361, 2026]),
+        ("old-world", T::OldWorld, [11, 42, 34192, 7]),
+        ("isthmus", T::Isthmus, [1, 42, 78506, 2026]),
+        ("fractious", T::Fractious, [7, 42, 16289, 2026]),
+    ];
+
+    for (name, tpl, seeds) in cases {
+        let mut p = SubBandProfile::default();
+        for seed in seeds {
+            let w = gen_world(GenerateWorldParams {
+                world_seed: seed,
+                target_cell_count: Some(32_000),
+                template: Some(tpl),
+                aspect_preset: Some(MapAspectId::R16x9),
+                transport_tech: Some(no_transport()),
+                ..Default::default()
+            });
+            p.accumulate(&w);
+        }
+        assert_32k_sub_bands(name, &p);
+    }
+}
+
+fn assert_32k_sub_bands(name: &str, p: &SubBandProfile) {
+    let s_0_2 = SubBandProfile::range_ratio(&p.sett, &p.hab, 0, 2);
+    let s_2_4 = SubBandProfile::range_ratio(&p.sett, &p.hab, 2, 4);
+    let s_3_5 = SubBandProfile::range_ratio(&p.sett, &p.hab, 3, 5);
+    let s_0_5 = SubBandProfile::range_ratio(&p.sett, &p.hab, 0, 5);
+    let r_0_2 = SubBandProfile::range_ratio(&p.rural, &p.rural_lu, 0, 2);
+    let r_2_4 = SubBandProfile::range_ratio(&p.rural, &p.rural_lu, 2, 4);
+    let r_3_5 = SubBandProfile::range_ratio(&p.rural, &p.rural_lu, 3, 5);
+    let r_0_5 = SubBandProfile::range_ratio(&p.rural, &p.rural_lu, 0, 5);
+    println!(
+        "[32k {name} x4] bnd=({},{}) | sett 0-2%={s_0_2:.2}x 2-4%={s_2_4:.2}x 3-5%={s_3_5:.2}x 0-5%={s_0_5:.2}x | rural/lu 0-2%={r_0_2:.2}x 2-4%={r_2_4:.2}x 3-5%={r_3_5:.2}x 0-5%={r_0_5:.2}x",
+        p.bnd_sett, p.bnd_rural
+    );
+    assert_eq!(p.bnd_sett, 0, "32k {name}: zero boundary-ring settlements");
+    assert_eq!(p.bnd_rural, 0, "32k {name}: zero boundary-ring rural sites");
+    assert!(s_0_2 <= 1.15, "32k {name}: 0-2% settlement ratio {s_0_2:.2}x too high");
+    assert!(s_2_4 <= 1.20, "32k {name}: 2-4% settlement ratio {s_2_4:.2}x displaced spike");
+    assert!(s_3_5 <= 1.20, "32k {name}: 3-5% settlement ratio {s_3_5:.2}x displaced spike");
+    assert!(s_0_5 <= 1.10, "32k {name}: 0-5% settlement ratio {s_0_5:.2}x too high");
+    assert!(r_0_2 <= 1.15, "32k {name}: 0-2% rural ratio {r_0_2:.2}x too high");
+    assert!(r_2_4 <= 1.35, "32k {name}: 2-4% rural ratio {r_2_4:.2}x displaced spike");
+    assert!(r_3_5 <= 1.38, "32k {name}: 3-5% rural ratio {r_3_5:.2}x displaced spike");
+    assert!(r_0_5 <= 1.15, "32k {name}: 0-5% rural ratio {r_0_5:.2}x too high");
 }

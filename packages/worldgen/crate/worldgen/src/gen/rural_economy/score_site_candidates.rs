@@ -29,7 +29,6 @@ struct CellProspect {
     jitter: f64,
     near_road_network: bool,
     prox_bonus: f64,
-    edge_factor: f64,
 }
 
 impl CellProspect {
@@ -38,9 +37,9 @@ impl CellProspect {
         if self.on_road { v } else { 0.0 }
     }
 
-    /// Adds this cell to the `kind` bucket with the given score (scaled by clipped-edge factor).
+    /// Adds this cell to the `kind` bucket with the given score.
     fn push(&self, buckets: &mut [Vec<SiteCandidate>], kind: RuralSiteKind, score: f64) {
-        buckets[kind as usize].push(SiteCandidate { cell_id: self.c as u32, score: score * self.edge_factor });
+        buckets[kind as usize].push(SiteCandidate { cell_id: self.c as u32, score });
     }
 }
 
@@ -52,7 +51,6 @@ pub(super) fn score_site_candidates(
     road_hop_dist: &[u8],
     occupied_cells: &FxHashSet<u32>,
     b_part: &mut RuralCellState,
-    edge_taper_m: f64,
 ) -> Vec<Vec<SiteCandidate>> {
     let mut buckets: Vec<Vec<SiteCandidate>> = vec![Vec::new(); RuralSiteKind::ALL.len()];
     for c in 0..n {
@@ -71,7 +69,7 @@ pub(super) fn score_site_candidates(
             continue;
         }
 
-        let p = cell_prospect(state, b_part, c, hops, road_hop_dist[c], edge_taper_m);
+        let p = cell_prospect(state, b_part, c, hops, road_hop_dist[c]);
         let rng = &mut b_part.rng;
         if lu == code(L::MiningQuarry) {
             push_extractive_candidates(&p, &mut buckets);
@@ -89,16 +87,8 @@ pub(super) fn score_site_candidates(
 }
 
 /// Reads the cell's terrain and reach and draws its score jitter.
-fn cell_prospect(
-    state: &WorldState,
-    b_part: &mut RuralCellState,
-    c: usize,
-    hops: u8,
-    r_hops: u8,
-    edge_taper_m: f64,
-) -> CellProspect {
+fn cell_prospect(state: &WorldState, b_part: &mut RuralCellState, c: usize, hops: u8, r_hops: u8) -> CellProspect {
     let cells = &state.cells;
-    let edge_factor = b_part.open_edge.suitability_factor(c, edge_taper_m, 0.80);
     let rng = &mut b_part.rng;
 
     let elev = cells.elevation_meters[c] as f64;
@@ -139,7 +129,6 @@ fn cell_prospect(
         jitter,
         near_road_network,
         prox_bonus,
-        edge_factor,
     }
 }
 

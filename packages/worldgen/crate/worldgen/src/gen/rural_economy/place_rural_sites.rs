@@ -136,9 +136,7 @@ impl<'a> RuralSitePlacer<'a> {
         if self.used_site_cells.contains(&c) || self.b_part.open_edge.is_in_clipped_margin(c as usize) {
             return false;
         }
-        let eff_mult = spacing_mult
-            * self.b_part.open_edge.ripley_multiplier(c as usize, self.is_too_close.min_site_spacing_m * spacing_mult);
-        if self.is_too_close.call(lon, lat, eff_mult) {
+        if self.is_too_close.call(lon, lat, spacing_mult) {
             return false;
         }
 

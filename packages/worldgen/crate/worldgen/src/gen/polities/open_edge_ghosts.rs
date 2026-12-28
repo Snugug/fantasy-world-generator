@@ -1,84 +1,80 @@
-//! Deterministic off-map phantom halo blockers (`OpenEdgeGhosts`) along clipped dry map borders.
+//! Deterministic 2D continuum off-map phantom halo blockers (`OpenEdgeGhosts`) along clipped dry
+//! map borders.
 //!
-//! In an unbounded world viewed through a rectangular map frame, settlements and rural sites just
-//! outside the frame cast exclusion disks inward across the clipped cut line at irregular depths.
-//! Without those off-map exclusion disks, greedy minimum-spacing placement inside any hard cutoff
-//! wall leaves triangular pockets whose outer tips all lie on the exact straight cutoff line,
-//! aligning towns and rural sites into an artificial ruler-straight column of beads.
-//!
-//! `OpenEdgeGhosts` places deterministic off-map blocker points ONLY outside clipped DRY
-//! map-frame stretches (never outside ocean coastlines or on closed-boundary templates), turning
-//! the near-border frontier into an organic, scalloped boundary matching an unclipped continuum.
+//! In an unbounded 2D world viewed through a rectangular map frame, settlements and rural sites
+//! just outside clipped dry edges sit at the same 2D spatial density `1 / d_nn^2` as the interior
+//! and cast exclusion disks of the exact same `spacing` inward across the cut line. Placing a
+//! jittered 2D off-map continuation of cell size `d_nn` outside ONLY clipped DRY frame stretches
+//! (never outside ocean coastlines or on closed-boundary templates) gives near-edge candidates the
+//! exact same 360-degree packing competition as interior candidates — eliminating both edge
+//! pile-ups AND displaced inner-ring wave crests without carving an artificial empty moat.
 
 use crate::core::{create_prng, derive_seed, haversine_meters, GeoBounds, MeshGraph, WorldCells, WorldState};
 use std::f64::consts::PI;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
 
-/// Off-map phantom blocker coordinates (`[lon, lat]`) along clipped dry map borders.
+/// Off-map 2D continuum phantom blocker coordinates (`[lon, lat]`) outside clipped dry borders.
 pub struct OpenEdgeGhosts {
     coords: Vec<[f64; 2]>,
-    radius_m: f64,
 }
 
 impl OpenEdgeGhosts {
-    /// Generates off-map phantom blockers along clipped dry stretches of all 4 frame sides at
-    /// characteristic spacing `radius_m`. Returns an empty no-op halo when no dry cell touches the
-    /// rectangular map frame.
-    pub fn build(state: &WorldState, radius_m: f64, seed_tag: &str) -> Self {
-        if radius_m <= 0.0 {
-            return Self { coords: Vec::new(), radius_m: 0.0 };
+    /// Generates a 2D jittered off-map continuation at characteristic 2D spacing `d_nn_m` outside
+    /// every clipped dry stretch of the 4 map-frame sides. Returns empty on closed-boundary maps.
+    pub fn build(state: &WorldState, d_nn_m: f64, seed_tag: &str) -> Self {
+        if d_nn_m <= 0.0 {
+            return Self { coords: Vec::new() };
         }
         let (mesh, cells, bounds) = (&state.mesh, &state.cells, &state.meta.bounds);
         let sides = collect_dry_frame_sides(mesh, cells, bounds);
         if sides.iter().all(|s| s.is_empty()) {
-            return Self { coords: Vec::new(), radius_m };
+            return Self { coords: Vec::new() };
         }
         let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, seed_tag));
         let m_per_deg_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
         let mut coords = Vec::new();
         for (side_idx, cells_on_side) in sides.iter().enumerate() {
-            emit_side_ghosts(
+            emit_side_continuum_ghosts(
                 mesh,
                 bounds,
                 cells_on_side,
                 side_idx,
-                radius_m,
+                d_nn_m,
                 m_per_deg_lat,
                 &mut rng,
                 &mut coords,
             );
         }
-        Self { coords, radius_m }
+        Self { coords }
     }
 
-    /// True if cell `c` falls within `radius_scale * self.radius_m` of any off-map phantom blocker.
+    /// True if cell `c` falls within `min_dist_m` of any off-map phantom blocker.
     #[inline]
-    pub fn blocks_cell(&self, mesh: &MeshGraph, c: usize, radius_scale: f64, planet_radius_m: f64) -> bool {
-        if self.coords.is_empty() || radius_scale <= 0.0 {
+    pub fn blocks_cell(&self, mesh: &MeshGraph, c: usize, min_dist_m: f64, planet_radius_m: f64) -> bool {
+        if self.coords.is_empty() || min_dist_m <= 0.0 {
             return false;
         }
         self.blocks_lon_lat(
             mesh.cell_lon[c] as f64,
             mesh.cell_lat[c] as f64,
-            radius_scale,
+            min_dist_m,
             planet_radius_m,
         )
     }
 
-    /// True if `(lon, lat)` falls within `radius_scale * self.radius_m` of any off-map phantom blocker.
+    /// True if `(lon, lat)` falls within `min_dist_m` of any off-map phantom blocker.
     #[inline]
-    pub fn blocks_lon_lat(&self, lon: f64, lat: f64, radius_scale: f64, planet_radius_m: f64) -> bool {
-        let min_dist = self.radius_m * radius_scale;
-        if self.coords.is_empty() || min_dist <= 0.0 {
+    pub fn blocks_lon_lat(&self, lon: f64, lat: f64, min_dist_m: f64, planet_radius_m: f64) -> bool {
+        if self.coords.is_empty() || min_dist_m <= 0.0 {
             return false;
         }
         let m_per_deg_lat = DEG_TO_RAD * planet_radius_m;
         for &[glon, glat] in &self.coords {
-            if (lat - glat).abs() * m_per_deg_lat * 0.999 >= min_dist {
+            if (lat - glat).abs() * m_per_deg_lat * 0.999 >= min_dist_m {
                 continue;
             }
-            if haversine_meters(lon, lat, glon, glat, planet_radius_m) < min_dist {
+            if haversine_meters(lon, lat, glon, glat, planet_radius_m) < min_dist_m {
                 return true;
             }
         }
@@ -130,15 +126,16 @@ fn collect_dry_frame_sides(mesh: &MeshGraph, cells: &WorldCells, bounds: &GeoBou
     sides
 }
 
-/// Walks dry cells along one frame side and emits deterministically jittered off-map blockers
-/// spaced by `~0.76 * radius_m` at outward depths `0.06..0.48 * radius_m` beyond the frame.
+/// Walks dry stretches along one frame side at step `d_nn_m` and emits one jittered off-map point
+/// per `d_nn_m x d_nn_m` cell in the first exterior strip `d_out in [0.05, 0.95] * d_nn_m`,
+/// matching exact interior 2D density `1 / d_nn_m^2` with zero shallow picket-fence bias.
 #[allow(clippy::too_many_arguments)]
-fn emit_side_ghosts(
+fn emit_side_continuum_ghosts(
     mesh: &MeshGraph,
     bounds: &GeoBounds,
     cells_on_side: &[usize],
     side_idx: usize,
-    radius_m: f64,
+    d_nn_m: f64,
     m_per_deg_lat: f64,
     rng: &mut crate::core::Prng,
     out: &mut Vec<[f64; 2]>,
@@ -153,8 +150,8 @@ fn emit_side_ghosts(
         .collect();
     ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 
-    let step_m = radius_m * 0.76;
-    let gap_reset_m = radius_m * 0.95;
+    let step_m = d_nn_m;
+    let gap_reset_m = d_nn_m * 1.15;
     let mut last_pos_m = f64::NEG_INFINITY;
     let mut prev_cell_m = f64::NEG_INFINITY;
 
@@ -169,8 +166,8 @@ fn emit_side_ghosts(
         }
         last_pos_m = along_m;
 
-        let jitter_along = (rng.next_unit() - 0.5) * 0.36 * radius_m;
-        let d_out = (0.06 + rng.next_unit() * 0.42) * radius_m;
+        let jitter_along = (rng.next_unit() - 0.5) * 0.84 * d_nn_m;
+        let d_out = (0.05 + rng.next_unit() * 0.90) * d_nn_m;
         let ghost = match side_idx {
             0 => [bounds.min_lon - d_out / m_per_deg_lon, coord + jitter_along / m_per_deg_lat],
             1 => [bounds.max_lon + d_out / m_per_deg_lon, coord + jitter_along / m_per_deg_lat],

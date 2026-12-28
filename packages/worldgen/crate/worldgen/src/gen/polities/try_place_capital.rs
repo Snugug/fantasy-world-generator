@@ -1,6 +1,6 @@
 //! Try place capital (`SettlementsAndPolitiesTryPlaceCapital`, `max_neighbor_elev`, `first_living_culture_id`) for polities.
 
-use super::open_edge::{map_short_span_meters, OpenEdgeField};
+use super::open_edge::OpenEdgeField;
 use super::settlement_anchors::SettlementAnchors;
 use super::found_capitals::{found_capitals, CapitalTools};
 use super::resolve_settlement_anchor::compute_auto_settlement_count;
@@ -107,24 +107,15 @@ fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
     scores
 }
 
-/// The cells a settlement may stand on, most habitable first (with a smooth clipped-hinterland
-/// taper near open dry map borders so interior valleys and real coasts rank ahead of frame cuts).
-fn ranked_candidates(scores: &[f32], open_edge: &OpenEdgeField, edge_taper_m: f64) -> Vec<usize> {
+/// The cells a settlement may stand on, most habitable first.
+fn ranked_candidates(scores: &[f32]) -> Vec<usize> {
     let mut candidates: Vec<usize> = Vec::new();
     for (c, &score) in scores.iter().enumerate() {
         if score as f64 > 0.12 {
             candidates.push(c);
         }
     }
-    if open_edge.has_open_edge() {
-        candidates.sort_by(|&a, &b| {
-            let sa = scores[a] as f64 * open_edge.suitability_factor(a, edge_taper_m, 0.84);
-            let sb = scores[b] as f64 * open_edge.suitability_factor(b, edge_taper_m, 0.84);
-            sb.total_cmp(&sa).then(a.cmp(&b))
-        });
-    } else {
-        candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
-    }
+    candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     candidates
 }
 
@@ -178,9 +169,8 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let meta = &state.meta;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
-    let short_span_m = map_short_span_meters(state);
-    let open_edge = OpenEdgeField::build(state, diag_meters * 0.30, short_span_m * 0.008);
-    let candidates = ranked_candidates(&scores, &open_edge, diag_meters * 0.06);
+    let open_edge = OpenEdgeField::build(state, diag_meters * 0.25, 0.0);
+    let candidates = ranked_candidates(&scores);
     let target_settlement_count = match meta.params.settlement_count {
         SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
         SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
