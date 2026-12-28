@@ -123,4 +123,37 @@ LineEval eval_teleport(vec4 stroke_col, vec4 accent_col, float cat, float abs_y,
   vec3 rgb = mix(accent, rune_tint, core_w);
   return LineEval(vec4(rgb, stroke_col.a), tele_mask * 0.88);
 }
+
+LineEval eval_cased_dash(
+  vec3 casing_col, vec3 core_col, float casing_alpha, float core_alpha,
+  float period_px, float core_len_px, float halo_pad_px,
+  float core_half_ratio, bool continuous_casing,
+  float abs_y, float s_px, float line_half_w, float aa_y,
+  bool pass_casing, bool pass_deck
+) {
+  float half_px = max(line_half_w, 0.75);
+  float y_px = abs_y * half_px;
+  float core_r = clamp(half_px * core_half_ratio, 0.62, max(half_px - 0.45, 0.72));
+  float casing_r = half_px;
+  float u = mod(s_px + period_px * 0.5, period_px) - period_px * 0.5;
+  float core_half_seg = max(core_len_px * 0.5 - core_r, 0.0);
+  float core_dx = max(abs(u) - core_half_seg, 0.0);
+  float core_mask = 1.0 - smoothstep(core_r - 0.35, core_r + 0.35, length(vec2(core_dx, y_px)));
+
+  float casing_mask;
+  if (continuous_casing) {
+    float band = 1.0 - smoothstep(0.92 - aa_y, 1.0, abs_y);
+    casing_mask = band * mix(0.78, 1.0, core_mask);
+  } else {
+    float halo_half_seg = max(core_len_px * 0.5 + halo_pad_px - casing_r, 0.0);
+    float halo_dx = max(abs(u) - halo_half_seg, 0.0);
+    casing_mask = 1.0 - smoothstep(casing_r - 0.38, casing_r + 0.38, length(vec2(halo_dx, y_px)));
+  }
+
+  if (pass_casing) return LineEval(vec4(casing_col, casing_alpha), casing_mask);
+  if (pass_deck) return LineEval(vec4(core_col, core_alpha), core_mask);
+  float out_a = max(casing_alpha * casing_mask, core_alpha * core_mask);
+  vec3 rgb = mix(casing_col, core_col, clamp(core_mask, 0.0, 1.0));
+  return LineEval(vec4(rgb, out_a), out_a > 0.01 ? 1.0 : 0.0);
+}
 "#;

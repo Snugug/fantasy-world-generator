@@ -25,16 +25,18 @@ export type LegendSample =
     }
   | {
       kind: 'line';
-      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
+      pattern: 'solid' | 'dashed' | 'cased' | 'cased-dashed' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
       color: string;
       /** Casing, halo or fill beside the main colour, where the pattern has one. */
       accent?: string;
       /** The casing round a train service's lane (`services`, `express`, `goods`). */
       casing?: string;
+      /** When true on `cased-dashed`, draws a continuous casing band under the dashes (cart road); when false, hugs each dash pill (trail / sea lane). */
+      continuousCasing?: boolean;
       /** Active theme's map-ground fill (land or ocean) behind the line so dark map inks read cleanly on dark UI panels. */
       backdrop?: string;
       widthPx?: number;
-      /** Dash and gap in px, for `dashed`. */
+      /** Dash and gap in px, for `dashed` and `cased-dashed`. */
       dash?: readonly [number, number];
     };
 
@@ -67,12 +69,18 @@ export function uniformOf(style: MapStyleSpec, layerId: string, name: string, fa
   return Array.isArray(v) && v.length >= 3 && (v[3] ?? 1) > 0.001 ? v : fallback;
 }
 
-// The line shader's own constants (renderer/src/default-shaders.ts): what it draws where a style sets no colour.
-export const PAVED_KERB: Rgba = [0.26, 0.13, 0.06, 1];
+// The line shader's own constants (`glsl_line_pull_fs.rs`): what it draws where a style sets no colour.
+export const PAVED_KERB: Rgba = [0.22, 0.10, 0.04, 1];
 
-export const PAVED_FILL: Rgba = [0.94, 0.6, 0.22, 1];
+export const PAVED_FILL: Rgba = [0.92, 0.62, 0.22, 1];
 
-export const SEA_LANE: Rgba = [0.88, 0.94, 1.0, 0.62];
+export const ROAD_CASING: Rgba = [0.98, 0.96, 0.91, 0.94];
+
+export const TRAIL_INK_BASE: Rgba = [0.11, 0.06, 0.03, 1];
+
+export const SEA_LANE: Rgba = [0.95, 0.98, 1.0, 0.92];
+
+export const SEA_DARK_CASING: Rgba = [0.10, 0.21, 0.36, 0.68];
 
 export const LIGHT_CASING: Rgba = [0.98, 0.99, 1.0, 1];
 

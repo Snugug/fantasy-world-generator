@@ -58,7 +58,7 @@ void main() {
   } else if (line_kind == 35) {
     desired_width_px = max(phys_width_px, 3.6);
   } else if (line_kind == 39) {
-    desired_width_px = max(phys_width_px, mix(0.65, 1.5, smoothstep(8.5, 15.0, z)));
+    desired_width_px = max(phys_width_px, mix(1.5, 2.3, smoothstep(8.5, 15.0, z)));
   }
 
   float min_raster_px = 1.15 / max(frame.pixel_ratio, 1.0);
@@ -260,11 +260,12 @@ void main() {
     else if (line_kind == 37) { col = vec3(0.54, 0.51, 0.46); alpha = 0.76; }
     else { col = vec3(0.48, 0.38, 0.27); alpha = 0.74; }
   } else if (line_kind == 39) {
-    if (pass_casing) discard;
-    float edge_fade = 1.0 - smoothstep(0.62 - aa_y, 0.96, abs_y);
+    float core = 1.0 - smoothstep(0.56 - aa_y, 0.56 + aa_y, abs_y);
     float rut = 0.08 * smoothstep(0.18, 0.44, abs_y) * (1.0 - smoothstep(0.44, 0.68, abs_y));
-    col = mix(vec3(0.56, 0.45, 0.34), vec3(0.44, 0.33, 0.23), rut * 3.5);
-    alpha = 0.72 * edge_fade;
+    vec3 track = mix(vec3(0.40, 0.26, 0.15), vec3(0.28, 0.17, 0.09), rut * 3.5);
+    col = street_pass_color(vec3(0.95, 0.92, 0.85), track, core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+    alpha = pass_casing ? 0.86 : 0.92;
   } else if (line_kind == 40) {
     if (rail_pass_ballast || rail_pass_sleepers) discard;
     col = mix(vec3(0.08, 0.09, 0.11), vec3(0.44, 0.16, 0.12), 1.0 - smoothstep(0.48 - aa_y, 0.48 + aa_y, abs_y));

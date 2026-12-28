@@ -10,60 +10,68 @@ import {
   mix,
   PAVED_FILL,
   PAVED_KERB,
+  ROAD_CASING,
+  SEA_DARK_CASING,
   SEA_LANE,
   SERVICE_CASING,
   TELEPORT_CASING,
+  TRAIL_INK_BASE,
   uniformOf,
 } from './legend-sample.js';
 import type { MapLegendArgs } from './map-legend-args.js';
 import { naturalFormationSections, ruralSiteEntries, seismicEntries } from './marker-entries.js';
 import { isLivingCulture } from '@fantasy-maps/core';
 
-function settlementAndRoadSections(style: MapLegendArgs['style']): LegendSection[] {
+function settlementSection(style: MapLegendArgs['style']): LegendSection {
+  return {
+    id: 'settlements',
+    title: 'Points of Interest',
+    entries: [
+      { id: 'settlement-capital', label: 'Capital', description: 'Seat of a realm.', sample: { kind: 'marker', shape: 'star' } },
+      { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
+      { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
+      { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
+      ...ruralSiteEntries(style),
+    ],
+  };
+}
+
+function roadSection(style: MapLegendArgs['style']): LegendSection {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
-  return [
-    {
-      id: 'settlements',
-      title: 'Points of Interest',
-      entries: [
-        { id: 'settlement-capital', label: 'Capital', description: 'Seat of a realm.', sample: { kind: 'marker', shape: 'star' } },
-        { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
-        { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
-        { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
-        ...ruralSiteEntries(style),
-      ],
-    },
-    {
-      id: 'roads',
-      title: 'Roads & sea lanes',
-      entries: [
-        {
-          id: 'paved-road',
-          label: 'Paved road',
-          description: 'A built highway; the fastest way by land.',
-          sample: { kind: 'line', pattern: 'cased', color: css(PAVED_KERB), accent: css(mix(road, PAVED_FILL, 0.72), 1), widthPx: 5 },
-        },
-        {
-          id: 'unpaved-road',
-          label: 'Cart road',
-          description: 'An unpaved road wide enough for carts.',
-          sample: { kind: 'line', pattern: 'dashed', color: css(road), widthPx: 2.2, dash: [6.6, 4.4] },
-        },
-        {
-          id: 'trail',
-          label: 'Trail',
-          description: 'A footpath or pack trail; drawn from closer in.',
-          sample: { kind: 'line', pattern: 'dashed', color: css(road, (road[3] ?? 1) * 0.66), widthPx: 1.4, dash: [2.9, 3.6] },
-        },
-        {
-          id: 'sea-lane',
-          label: 'Sea or river lane',
-          description: 'A shipping route between ports.',
-          sample: { kind: 'line', pattern: 'dashed', color: css(uniformOf(style, 'routes', 'u_seaStrokeColor', SEA_LANE)), widthPx: 1.8, dash: [5.8, 6.2] },
-        },
-      ],
-    },
-  ];
+  const roadCasing = uniformOf(style, 'routes', 'u_accentColor', ROAD_CASING);
+  const sea = uniformOf(style, 'routes', 'u_seaStrokeColor', SEA_LANE);
+  const seaLum = 0.2126 * sea[0]! + 0.7152 * sea[1]! + 0.0722 * sea[2]!;
+  const seaCasing = seaLum > 0.5 ? SEA_DARK_CASING : roadCasing;
+  return {
+    id: 'roads',
+    title: 'Roads & sea lanes',
+    entries: [
+      {
+        id: 'paved-road',
+        label: 'Paved road',
+        description: 'A built highway; the fastest way by land.',
+        sample: { kind: 'line', pattern: 'cased', color: css(PAVED_KERB), accent: css(mix(road, PAVED_FILL, 0.78), 1), widthPx: 5.2 },
+      },
+      {
+        id: 'unpaved-road',
+        label: 'Cart road',
+        description: 'An unpaved road wide enough for carts.',
+        sample: { kind: 'line', pattern: 'cased-dashed', color: css(road), accent: css(roadCasing, 1), continuousCasing: true, widthPx: 4.0, dash: [7.0, 7.0] },
+      },
+      {
+        id: 'trail',
+        label: 'Trail',
+        description: 'A footpath or pack trail.',
+        sample: { kind: 'line', pattern: 'cased-dashed', color: css(mix(road, TRAIL_INK_BASE, 0.50), 0.98), accent: css(roadCasing, 1), continuousCasing: false, widthPx: 3.4, dash: [2.4, 6.6] },
+      },
+      {
+        id: 'sea-lane',
+        label: 'Sea or river lane',
+        description: 'A shipping route between ports.',
+        sample: { kind: 'line', pattern: 'cased-dashed', color: css(sea), accent: css(seaCasing), continuousCasing: false, widthPx: 3.2, dash: [5.6, 8.4] },
+      },
+    ],
+  };
 }
 
 function travelEntries(style: MapLegendArgs['style'], tech: MapLegendArgs['tech']): LegendEntry[] {
@@ -235,7 +243,7 @@ function worldLoreSections(args: MapLegendArgs): LegendSection[] {
 /** Part of `mapLegend`: `road`, `sections`, `travel`, `borderEntries`, `livingLanguages`, `livingCultures` and what goes with them. */
 export function mapLegendSections(args: MapLegendArgs) {
   const { options, style, tech } = args;
-  const sections: LegendSection[] = [...settlementAndRoadSections(style)];
+  const sections: LegendSection[] = [settlementSection(style), roadSection(style)];
   const travel = travelEntries(style, tech);
   if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
   sections.push(

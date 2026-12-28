@@ -1,9 +1,8 @@
 //! Overview-zoom Ramer–Douglas–Peucker line LOD simplification (`OverviewLineLayers`).
 //!
 //! Eliminates 10–30× sub-pixel micro-segment overdraw on `coastlines`, `borders`, `rivers`,
-//! `routes`, and `rails` at overview zoom levels (`z < 5.5`, and `z < 4.1` for `routes` where
-//! minor rural trails `cat < 1.5` are shader-invisible), switching seamlessly to full resolution
-//! as soon as the user zooms into regional/city scales.
+//! `routes`, and `rails` at overview zoom levels (`z < 5.5`, and `z < 4.1` for `routes`),
+//! switching seamlessly to full resolution as soon as the user zooms into regional/city scales.
 
 use super::world_scene::{ChunkedLineLayer, WorldChunkGrid, WORLD_CHUNK_COUNT};
 use super::world_scene_lines::{
@@ -18,7 +17,7 @@ use crate::vector_tile::StaticVectorTileCache;
 
 /// Upper zoom threshold for overview line LOD (`coastlines`, `borders`, `rivers`, `rails`).
 pub const OVERVIEW_LINE_LOD_MAX_ZOOM: f64 = 5.5;
-/// Upper zoom threshold for overview `routes` LOD (matches shader `cat < 1.5` visibility cutoff).
+/// Upper zoom threshold for overview `routes` LOD (switches to full resolution at regional zooms).
 pub const OVERVIEW_ROUTES_LOD_MAX_ZOOM: f64 = 4.1;
 
 /// Sub-pixel Mercator RDP tolerance for `z < 5.5` (`~0.3 px` at `z = 3.25`, `~1.0 px` at `z = 5.0`).
@@ -164,10 +163,6 @@ pub(super) fn build_overview_line_layers(
     }
     let mut b_routes = vec![Vec::new(); WORLD_CHUNK_COUNT];
     for l in routes {
-        // Minor rural trails (`cat < 1.5`) are shader-invisible below `z = 4.1`.
-        if l.cat < 1.5 {
-            continue;
-        }
         pack_simplified_uniform(grid, &mut b_routes, &l.nx, &l.ny, [l.fid, l.cat, l.scalar_a, l.scalar_b], OVERVIEW_ROUTES_EPS_MERC);
     }
     let mut b_rails = vec![Vec::new(); WORLD_CHUNK_COUNT];

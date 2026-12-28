@@ -105,6 +105,33 @@
     {:else if sample.pattern === 'cased'}
       <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 5} />
       <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * 0.52} />
+    {:else if sample.pattern === 'cased-dashed'}
+      {@const outerW = sample.widthPx ?? 3.6}
+      {@const dashStr = (sample.dash ?? [6, 6]).join(' ')}
+      {#if sample.continuousCasing}
+        <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-opacity="0.9" stroke-width={outerW} stroke-linecap="round" />
+      {:else}
+        <line
+          x1={PAD + 1}
+          y1={Y}
+          x2={W - PAD - 1}
+          y2={Y}
+          stroke={sample.accent}
+          stroke-width={outerW}
+          stroke-dasharray={dashStr}
+          stroke-linecap="round"
+        />
+      {/if}
+      <line
+        x1={PAD + 1}
+        y1={Y}
+        x2={W - PAD - 1}
+        y2={Y}
+        stroke={sample.color}
+        stroke-width={outerW * (sample.continuousCasing ? 0.56 : 0.52)}
+        stroke-dasharray={dashStr}
+        stroke-linecap="round"
+      />
     {:else if sample.pattern === 'border'}
       <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-width="6" stroke-linecap="round" />
       <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.color} stroke-width="2.2" stroke-linecap="round" />
