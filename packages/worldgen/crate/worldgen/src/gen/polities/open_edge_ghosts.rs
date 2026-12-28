@@ -20,6 +20,12 @@ pub struct OpenEdgeGhosts {
 }
 
 impl OpenEdgeGhosts {
+    /// Returns an empty zero-allocation ghost set for closed-boundary maps.
+    #[inline]
+    pub const fn empty() -> Self {
+        Self { coords: Vec::new() }
+    }
+
     /// Generates a 2D jittered off-map continuation at characteristic 2D spacing `d_nn_m` outside
     /// every clipped dry stretch of the 4 map-frame sides. Returns empty on closed-boundary maps.
     pub fn build(state: &WorldState, d_nn_m: f64, seed_tag: &str) -> Self {

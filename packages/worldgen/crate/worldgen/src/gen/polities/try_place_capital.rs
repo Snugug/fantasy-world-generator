@@ -122,8 +122,20 @@ fn micro_site_jitter(world_seed: u32, cell_id: usize) -> f32 {
     (unit - 0.5) * 0.07
 }
 
-/// The cells a settlement may stand on, most habitable first (with micro-site tie-breaking).
-fn ranked_candidates(scores: &[f32], world_seed: u32) -> Vec<usize> {
+/// The cells a settlement may stand on, most habitable first. On open-boundary maps with clipped
+/// dry borders, applies micro-site tie-breaking to prevent monotonic-gradient edge lineups while
+/// keeping closed-boundary worlds completely untouched.
+fn ranked_candidates(scores: &[f32], world_seed: u32, use_micro_jitter: bool) -> Vec<usize> {
+    if !use_micro_jitter {
+        let mut candidates: Vec<usize> = Vec::new();
+        for (c, &score) in scores.iter().enumerate() {
+            if score as f64 > 0.12 {
+                candidates.push(c);
+            }
+        }
+        candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
+        return candidates;
+    }
     let mut candidates: Vec<(usize, f32)> = Vec::new();
     for (c, &score) in scores.iter().enumerate() {
         if score as f64 > 0.12 {
@@ -185,7 +197,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
     let open_edge = OpenEdgeField::build(state, diag_meters * 0.25, 0.0);
-    let candidates = ranked_candidates(&scores, meta.world_seed);
+    let candidates = ranked_candidates(&scores, meta.world_seed, open_edge.has_open_edge());
     let target_settlement_count = match meta.params.settlement_count {
         SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
         SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),

@@ -101,10 +101,14 @@ pub(super) fn prepare_site_candidates(
     let min_sett_clear_sq = min_sett_clear_deg * min_sett_clear_deg;
     let settlement_coords: Vec<[f64; 2]> = settlements.iter().map(|s| [s.lon, s.lat]).collect();
     let placed_coords: Vec<[f64; 2]> = pinned.pinned_sites.iter().map(|p| [p.lon, p.lat]).collect();
-    let dry_count = (0..n).filter(|&c| state.cells.waterbody_id[c] == -1 && state.cells.elevation_meters[c] >= 0.0).count();
-    let dry_area_m2 = map_area_sq_meters(state) * (dry_count as f64 / f64::max(1.0, n as f64));
-    let d_nn_rural = (dry_area_m2 / f64::max(1.0, target_site_count)).sqrt().max(min_site_spacing_m * 1.55);
-    let edge_ghosts = OpenEdgeGhosts::build(state, d_nn_rural, "open-edge:rural-ghosts");
+    let edge_ghosts = if cell_state.open_edge.has_open_edge() {
+        let dry_count = (0..n).filter(|&c| state.cells.waterbody_id[c] == -1 && state.cells.elevation_meters[c] >= 0.0).count();
+        let dry_area_m2 = map_area_sq_meters(state) * (dry_count as f64 / f64::max(1.0, n as f64));
+        let d_nn_rural = (dry_area_m2 / f64::max(1.0, target_site_count)).sqrt().max(min_site_spacing_m * 1.55);
+        OpenEdgeGhosts::build(state, d_nn_rural, "open-edge:rural-ghosts")
+    } else {
+        OpenEdgeGhosts::empty()
+    };
     let is_too_close = IsTooClose {
         settlement_coords,
         placed_coords,
