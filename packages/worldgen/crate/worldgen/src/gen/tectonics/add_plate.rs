@@ -3,6 +3,7 @@
 
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{generate_plate_name, ContinentTier, Hotspot, InternalPlate, PlateSeed, RiftAxis};
+use super::mediterranean_plan::MediterraneanPlan;
 use crate::core::TectonicCrustKind;
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
@@ -23,6 +24,7 @@ pub struct RegimePlatesAddPlate {
     pub hotspots: Vec<Hotspot>,
     pub divergent_pairs: FxHashSet<u32>,
     pub rift_axis: Option<RiftAxis>,
+    pub mediterranean_plan: Option<MediterraneanPlan>,
     pub flip_x: bool,
     pub flip_y: bool,
 }
@@ -37,6 +39,7 @@ pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePl
         hotspots: Vec::new(),
         divergent_pairs: FxHashSet::default(),
         rift_axis: None,
+        mediterranean_plan: None,
         flip_x,
         flip_y,
     }

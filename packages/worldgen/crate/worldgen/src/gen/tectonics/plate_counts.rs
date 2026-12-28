@@ -6,6 +6,7 @@ use super::extract_tectonic_boundaries::extract_tectonic_boundaries;
 use super::select_volcanoes::{select_volcanoes, VolcanoFields};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
+use super::sculpt_mediterranean_islands::guard_mediterranean_margins;
 use super::sculpt_old_world::guard_old_world_margins;
 use super::sculpt_shattered::sink_shattered_rim;
 use super::sculpt_volcano::resolve_volcano_anchors;
@@ -127,6 +128,8 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         sink_pangea_rim(ctx);
     } else if tpl == T::OldWorld {
         guard_old_world_margins(ctx);
+    } else if tpl == T::Mediterranean || tpl == T::InlandSea {
+        guard_mediterranean_margins(ctx);
     } else if tpl == T::Shattered {
         sink_shattered_rim(ctx);
     } else if regime.sea_ringed {

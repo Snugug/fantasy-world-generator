@@ -5,8 +5,13 @@ use super::heightmap_generator::HeightmapGenerator;
 use crate::core::{LandmassTemplate as T, MeshGraph};
 use crate::gen::noise::Noise2D;
 
-/// Fills the landlocked water of a continents, continent or pangea heightmap with low land.
+/// Fills the landlocked water of a continents, continent, pangea, or mediterranean heightmap with low land.
 pub(super) fn fill_landlocked_seas(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, tpl: T, micro_noise: &Noise2D) {
+    if tpl == T::Mediterranean || tpl == T::InlandSea {
+        gen.preserve_strait_and_islands();
+        fill_detached_mediterranean_pockets(gen, mesh, micro_noise);
+        return;
+    }
     if !(tpl == T::Continents || tpl == T::Continent || tpl == T::Pangea) {
         return;
     }
@@ -71,6 +76,46 @@ fn fill_small_puddles(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, ocean_
             for cc in comp {
                 raise_to_lowland(gen, micro_noise, cc);
             }
+        }
+    }
+}
+
+/// Keeps the single dominant connected Mediterranean sea body and lifts every disconnected
+/// inland puddle to coastal lowland (preserving both open-strait and landlocked great seas).
+fn fill_detached_mediterranean_pockets(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, micro_noise: &Noise2D) {
+    let n = mesh.cell_count as usize;
+    let mut comp = vec![-1i32; n];
+    let (mut best_id, mut best_sz, mut next_id) = (-1i32, 0usize, 0i32);
+    for c in 0..n {
+        if (gen.h[c] as f64) >= 20.0 || comp[c] != -1 {
+            continue;
+        }
+        let cid = next_id;
+        next_id += 1;
+        let mut q = vec![c];
+        comp[c] = cid;
+        let mut head = 0;
+        while head < q.len() {
+            let u = q[head];
+            head += 1;
+            let s = mesh.cell_neighbor_offsets[u] as usize;
+            let e = mesh.cell_neighbor_offsets[u + 1] as usize;
+            for &nb in &mesh.cell_neighbor_ids[s..e] {
+                let nb = nb as usize;
+                if comp[nb] == -1 && (gen.h[nb] as f64) < 20.0 {
+                    comp[nb] = cid;
+                    q.push(nb);
+                }
+            }
+        }
+        if q.len() > best_sz {
+            best_sz = q.len();
+            best_id = cid;
+        }
+    }
+    for (c, &cid) in comp.iter().enumerate() {
+        if cid >= 0 && cid != best_id {
+            raise_to_lowland(gen, micro_noise, c);
         }
     }
 }
