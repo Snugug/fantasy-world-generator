@@ -6,6 +6,7 @@ use super::plate_counts::tectonic_topology_plate_counts;
 use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
 use super::sculpt_old_world::sculpt_old_world_continent;
 use super::sculpt_pangea::sculpt_pangea_supercontinent;
+use super::sculpt_volcano::sculpt_volcano_island;
 use super::strait_block::tectonic_topology_sculpt_free_hill_strait_block;
 use crate::core::{
     LandmassTemplate as T, TectonicBoundary, TectonicCrustKind, TectonicPlate, Volcano, WorldCells, WorldMeta,
@@ -107,6 +108,8 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
         sculpt_old_world_continent(&mut ctx);
     } else if tpl == T::Shattered {
         sculpt_shattered(&mut ctx);
+    } else if tpl == T::Volcano {
+        sculpt_volcano_island(&mut ctx);
     } else {
         sculpt_fractious(&mut ctx);
     }
