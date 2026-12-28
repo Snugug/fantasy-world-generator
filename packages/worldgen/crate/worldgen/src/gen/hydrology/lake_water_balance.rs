@@ -49,20 +49,39 @@ pub(super) fn find_lake_spill_sills(mesh: &MeshGraph, cells: &WorldCells, mb: &m
 }
 
 /// Steepest-gradient downhill neighbour of every dry cell (`-1` where there is none).
-pub(super) fn steepest_downhill(mesh: &MeshGraph, cells: &WorldCells, mb: &HydrologyMajorBasins) -> Vec<i32> {
+/// On `boundary_open` templates, dry map-frame cells (`cell_boundary_flags == 1`) may still drain
+/// into adjacent ocean/lakes or inward into lower interior land, but never sideways into another
+/// dry map-frame cell (preventing synthetic map-border "gutter rivers").
+pub(super) fn steepest_downhill(
+    mesh: &MeshGraph,
+    cells: &WorldCells,
+    mb: &HydrologyMajorBasins,
+    boundary_open: bool,
+) -> Vec<i32> {
     let mut downhill = vec![-1i32; mb.n];
     for c in 0..mb.n {
         if cells.waterbody_id[c] != -1 {
             continue;
         }
-        downhill[c] = steepest_downhill_neighbor(mesh, &mb.filled, &mb.flood_parent, c) as i32;
+        let block_frame_gutter = boundary_open && mesh.cell_boundary_flags[c] == 1;
+        downhill[c] = steepest_downhill_neighbor(mesh, cells, &mb.filled, &mb.flood_parent, c, block_frame_gutter) as i32;
     }
     downhill
 }
 
 /// The neighbour of `c` down the steepest filled-surface slope, falling back to its flood parent
-/// and then to its lowest neighbour.
-fn steepest_downhill_neighbor(mesh: &MeshGraph, filled: &[f64], flood_parent: &[i32], c: usize) -> i64 {
+/// and then to its lowest neighbour. When `block_frame_gutter` is set (dry map-frame cell on an
+/// open-boundary template) and the true steepest downhill neighbour is another dry map-frame cell,
+/// returns `-1` so runoff exits cleanly off the open map frame instead of turning 90° along the
+/// rectangular border or bouncing back inland.
+fn steepest_downhill_neighbor(
+    mesh: &MeshGraph,
+    cells: &WorldCells,
+    filled: &[f64],
+    flood_parent: &[i32],
+    c: usize,
+    block_frame_gutter: bool,
+) -> i64 {
     let h_c = filled[c];
     let lon_c = mesh.cell_lon[c] as f64;
     let lat_c = mesh.cell_lat[c] as f64;
@@ -96,6 +115,12 @@ fn steepest_downhill_neighbor(mesh: &MeshGraph, filled: &[f64], flood_parent: &[
                     best_nb = nb as i64;
                 }
             }
+        }
+    }
+    if block_frame_gutter && best_nb >= 0 {
+        let nb = best_nb as usize;
+        if mesh.cell_boundary_flags[nb] == 1 && cells.waterbody_id[nb] == -1 {
+            return -1;
         }
     }
     best_nb

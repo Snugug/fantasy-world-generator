@@ -2,6 +2,7 @@
 //! candidate cells.
 
 use super::capital_placer::CapitalPlacer;
+use super::open_edge::OpenEdgeField;
 use super::resolve_settlement_anchor::is_coastal_land_cell;
 use super::settlement_anchors::SettlementAnchors;
 use super::try_place_capital::max_neighbor_elev;
@@ -31,6 +32,7 @@ fn pinned_capital_cultures(state: &WorldState, polities: &[Polity], settlements:
 fn place_capitals(placer: &mut CapitalPlacer<'_>, candidates: &[usize], scores: &[f32], cap_spacing: f64) {
     let state = placer.state;
     let target_capitals = placer.target_capitals;
+    let primary_edge_clear = cap_spacing * 0.32;
     while (placer.polities.len() as f64) < target_capitals {
         let mut placed = false;
         if placer.polities.len() % 3 == 1 {
@@ -39,7 +41,7 @@ fn place_capitals(placer: &mut CapitalPlacer<'_>, candidates: &[usize], scores: 
                     && state.cells.elevation_meters[c] as f64 <= 350.0
                     && max_neighbor_elev(state, c) <= 500.0
                     && scores[c] as f64 >= 0.95
-                    && placer.try_place_capital(c, cap_spacing, true)
+                    && placer.try_place_capital(c, cap_spacing, true, primary_edge_clear)
                 {
                     placed = true;
                     break;
@@ -48,7 +50,7 @@ fn place_capitals(placer: &mut CapitalPlacer<'_>, candidates: &[usize], scores: 
         }
         if !placed {
             for &c in candidates {
-                if placer.try_place_capital(c, cap_spacing, true) {
+                if placer.try_place_capital(c, cap_spacing, true, primary_edge_clear) {
                     placed = true;
                     break;
                 }
@@ -58,20 +60,19 @@ fn place_capitals(placer: &mut CapitalPlacer<'_>, candidates: &[usize], scores: 
             break;
         }
     }
-    if (placer.polities.len() as f64) < target_capitals {
-        for &c in candidates {
-            if placer.polities.len() as f64 >= target_capitals {
-                break;
-            }
-            placer.try_place_capital(c, cap_spacing, false);
+    for (spacing, edge_clear) in [
+        (cap_spacing, primary_edge_clear),
+        (cap_spacing * 0.6, 0.0),
+        (cap_spacing * 0.45, -1.0),
+    ] {
+        if (placer.polities.len() as f64) >= target_capitals {
+            break;
         }
-    }
-    if (placer.polities.len() as f64) < target_capitals {
         for &c in candidates {
             if placer.polities.len() as f64 >= target_capitals {
                 break;
             }
-            placer.try_place_capital(c, cap_spacing * 0.6, false);
+            placer.try_place_capital(c, spacing, false, edge_clear);
         }
     }
 }
@@ -102,6 +103,7 @@ pub(super) struct PlacedCapitals {
 /// The world's own random streams and the anchors capitals are placed with.
 pub(super) struct CapitalTools<'a> {
     pub(super) anchors: &'a SettlementAnchors,
+    pub(super) open_edge: &'a OpenEdgeField,
     pub(super) rng: &'a mut Prng,
     pub(super) toponym_rng: &'a mut Prng,
 }
@@ -127,6 +129,7 @@ pub(super) fn found_capitals(state: &WorldState, tools: CapitalTools<'_>, candid
     let mut placer = CapitalPlacer {
         state,
         anchors: tools.anchors,
+        open_edge: tools.open_edge,
         rng: tools.rng,
         toponym_rng: tools.toponym_rng,
         placed_cells,

@@ -3,7 +3,8 @@
 use super::cell_precompute::{precompute_rural_cells, CellPrecompute};
 use super::classify_land_use::classify_rural_land_use;
 use super::generate_rural_economy::PinnedRuralState;
-use crate::core::{create_prng, derive_seed, GeoBounds, Prng, WorldState};
+use crate::core::{create_prng, derive_seed, haversine_meters, GeoBounds, Prng, WorldState};
+use crate::gen::polities::open_edge::{map_short_span_meters, OpenEdgeField};
 use rustc_hash::FxHashMap;
 
 /// Precomputed cell fields, lookup tables, and RNG state for rural economy generation. Maps keep
@@ -21,6 +22,7 @@ pub struct RuralCellState {
     pub namebase_by_id: FxHashMap<String, usize>,
     pub nearest_sett_id: Vec<i32>,
     pub on_land_route: Vec<u8>,
+    pub open_edge: OpenEdgeField,
     pub rng: Prng,
     pub seed: u32,
     pub slope_grade: Vec<f32>,
@@ -43,6 +45,9 @@ pub(super) fn prepare_rural_cell_state(state: &mut WorldState, pinned: &PinnedRu
         state.namebases.iter().enumerate().map(|(i, nb)| (nb.id.clone(), i)).collect();
     let default_nb = (!state.namebases.is_empty()).then_some(0);
     let b = state.meta.bounds.clone();
+    let diag_meters = haversine_meters(b.min_lon, b.min_lat, b.max_lon, b.max_lat, state.meta.planet_radius_meters);
+    let short_span_m = map_short_span_meters(state);
+    let open_edge = OpenEdgeField::build(state, diag_meters * 0.25, short_span_m * 0.008);
     let pre = precompute_rural_cells(state, n);
     let has_tectonics = !state.tectonic_plates.is_empty();
     let has_seismic = state.cells.seismic_hazard.len() == n;
@@ -76,6 +81,7 @@ pub(super) fn prepare_rural_cell_state(state: &mut WorldState, pinned: &PinnedRu
         namebase_by_id,
         nearest_sett_id,
         on_land_route,
+        open_edge,
         rng,
         seed,
         slope_grade,

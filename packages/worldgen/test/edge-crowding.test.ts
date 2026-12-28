@@ -1,0 +1,208 @@
+// Issue #63: Settlements and rural industry sites must distribute naturally across habitable
+// terrain on open-boundary templates without crowding along clipped rectangular map borders,
+// while preserving authentic coastal cities on genuine water coastlines and closed-boundary parity.
+import { describe, expect, it } from 'vitest';
+import {
+  lonLatToMercatorNormalized,
+  type GeoBounds,
+  type LandmassTemplate,
+  type MapAspectId,
+  type WorldState,
+} from '@fantasy-maps/core';
+import { generateWorld } from '../src/index.js';
+
+const NO_TRANSPORT = { rail: false, airship: false, teleportation: false };
+
+function normUV(world: WorldState, lon: number, lat: number): [number, number] {
+  const b = world.meta.bounds;
+  const [nxMin, nySouth] = lonLatToMercatorNormalized(b.minLon, b.minLat);
+  const [nxMax, nyNorth] = lonLatToMercatorNormalized(b.maxLon, b.maxLat);
+  const [nx, ny] = lonLatToMercatorNormalized(lon, lat);
+  return [(nx - nxMin) / (nxMax - nxMin), (ny - nySouth) / (nyNorth - nySouth)];
+}
+
+function edgeDist(u: number, v: number): number {
+  return Math.min(u, 1 - u, v, 1 - v);
+}
+
+function isCoastalCell(world: WorldState, c: number): boolean {
+  const { mesh, cells } = world;
+  const s = mesh.cellNeighborOffsets[c]!;
+  const e = mesh.cellNeighborOffsets[c + 1]!;
+  for (let i = s; i < e; i++) {
+    if (cells.waterbodyId[mesh.cellNeighborIds[i]!] === 0) return true;
+  }
+  return false;
+}
+
+interface DensitySummary {
+  totDry: number;
+  s5Dry: number;
+  totSett: number;
+  bndSett: number;
+  s2Sett: number;
+  s5Sett: number;
+  coastalSett: number;
+  totRural: number;
+  bndRural: number;
+  s2Rural: number;
+  s5Rural: number;
+  fakeEdgeSaltworks: number;
+}
+
+function measureWorlds(worlds: WorldState[]): DensitySummary {
+  const m: DensitySummary = {
+    totDry: 0,
+    s5Dry: 0,
+    totSett: 0,
+    bndSett: 0,
+    s2Sett: 0,
+    s5Sett: 0,
+    coastalSett: 0,
+    totRural: 0,
+    bndRural: 0,
+    s2Rural: 0,
+    s5Rural: 0,
+    fakeEdgeSaltworks: 0,
+  };
+  for (const w of worlds) {
+    const { mesh, cells } = w;
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+      m.totDry++;
+      const [u, v] = normUV(w, mesh.cellLon[c]!, mesh.cellLat[c]!);
+      if (edgeDist(u, v) <= 0.05) m.s5Dry++;
+    }
+    for (const s of w.settlements) {
+      m.totSett++;
+      if (mesh.cellBoundaryFlags[s.cellId] === 1) m.bndSett++;
+      if (isCoastalCell(w, s.cellId)) m.coastalSett++;
+      const [u, v] = normUV(w, s.lon, s.lat);
+      const d = edgeDist(u, v);
+      if (d <= 0.02) m.s2Sett++;
+      if (d <= 0.05) m.s5Sett++;
+    }
+    for (const r of w.ruralSites ?? []) {
+      m.totRural++;
+      if (mesh.cellBoundaryFlags[r.cellId] === 1) m.bndRural++;
+      const [u, v] = normUV(w, r.lon, r.lat);
+      const d = edgeDist(u, v);
+      if (d <= 0.02) m.s2Rural++;
+      if (d <= 0.05) m.s5Rural++;
+      if (r.kind === 'saltworks' && d < 0.01 && !isCoastalCell(w, r.cellId)) {
+        m.fakeEdgeSaltworks++;
+      }
+    }
+  }
+  return m;
+}
+
+function strip5Ratio(itemsInStrip: number, totalItems: number, dryInStrip: number, totalDry: number): number {
+  const dryFrac = dryInStrip / Math.max(1, totalDry);
+  if (dryFrac < 0.01) return 0;
+  return (itemsInStrip / Math.max(1, totalItems)) / dryFrac;
+}
+
+describe('open-boundary edge crowding prevention (#63)', () => {
+  const openTemplates: Array<{ template: LandmassTemplate; hasOceanCoast: boolean }> = [
+    { template: 'mediterranean', hasOceanCoast: true },
+    { template: 'peninsula', hasOceanCoast: true },
+    { template: 'old-world', hasOceanCoast: true },
+    { template: 'fractious', hasOceanCoast: true },
+    { template: 'isthmus', hasOceanCoast: true },
+    { template: 'taklamakan', hasOceanCoast: false },
+  ];
+
+  it.each(openTemplates)(
+    '$template keeps boundary ring empty and 5% border-strip density balanced across seeds',
+    ({ template, hasOceanCoast }) => {
+      const seeds = [7, 42, 2026];
+      const worlds = seeds.map((worldSeed) =>
+        generateWorld({
+          worldSeed,
+          targetCellCount: 6000,
+          template,
+          aspectPreset: '16:9',
+          transportTech: NO_TRANSPORT,
+        }),
+      );
+      const m = measureWorlds(worlds);
+      const settRatio = strip5Ratio(m.s5Sett, m.totSett, m.s5Dry, m.totDry);
+      const ruralRatio = strip5Ratio(m.s5Rural, m.totRural, m.s5Dry, m.totDry);
+
+      expect(m.bndSett).toBe(0);
+      expect(m.bndRural).toBe(0);
+      expect(m.fakeEdgeSaltworks).toBe(0);
+      expect(m.totSett).toBeGreaterThanOrEqual(seeds.length * 50);
+      expect(m.totRural).toBeGreaterThanOrEqual(seeds.length * 50);
+      if (hasOceanCoast) {
+        expect(m.coastalSett).toBeGreaterThanOrEqual(seeds.length * 8);
+      }
+      expect(settRatio).toBeLessThanOrEqual(1.2);
+      expect(ruralRatio).toBeLessThanOrEqual(1.2);
+      expect(m.s2Sett / Math.max(1, m.totSett)).toBeLessThanOrEqual(0.03);
+      expect(m.s2Rural / Math.max(1, m.totRural)).toBeLessThanOrEqual(0.03);
+    },
+  );
+
+  it('holds across landscape, square, portrait, and rotated/flipped open-edge worlds', () => {
+    const squareBounds: GeoBounds = { minLon: -14, maxLon: 14, minLat: 28, maxLat: 52 };
+    const configs: Array<{
+      template: LandmassTemplate;
+      aspectPreset?: MapAspectId;
+      bounds?: GeoBounds;
+      rotationQuarterTurns?: 0 | 1 | 2 | 3;
+      flipHorizontal?: boolean;
+    }> = [
+      { template: 'mediterranean', aspectPreset: '9:16' },
+      { template: 'mediterranean', bounds: squareBounds },
+      { template: 'peninsula', aspectPreset: '9:16' },
+      { template: 'old-world', aspectPreset: '16:9', rotationQuarterTurns: 1 },
+      { template: 'old-world', aspectPreset: '16:9', flipHorizontal: true },
+      { template: 'isthmus', aspectPreset: '9:16' },
+      { template: 'fractious', bounds: squareBounds },
+    ];
+
+    for (const cfg of configs) {
+      const w = generateWorld({
+        worldSeed: 42,
+        targetCellCount: 5000,
+        ...cfg,
+        transportTech: NO_TRANSPORT,
+      });
+      const m = measureWorlds([w]);
+      expect(m.bndSett).toBe(0);
+      expect(m.bndRural).toBe(0);
+      expect(strip5Ratio(m.s5Sett, m.totSett, m.s5Dry, m.totDry)).toBeLessThanOrEqual(1.3);
+      expect(strip5Ratio(m.s5Rural, m.totRural, m.s5Dry, m.totDry)).toBeLessThanOrEqual(1.3);
+    }
+  });
+
+  it('does not regress closed-boundary templates (continents, pangea) or explicit settlement counts', () => {
+    for (const template of ['continents', 'pangea'] as const) {
+      const w = generateWorld({
+        worldSeed: 2026,
+        targetCellCount: 6000,
+        template,
+        aspectPreset: '16:9',
+        transportTech: NO_TRANSPORT,
+      });
+      const m = measureWorlds([w]);
+      expect(m.bndSett).toBe(0);
+      expect(m.bndRural).toBe(0);
+      expect(m.totSett).toBeGreaterThanOrEqual(80);
+      expect(m.coastalSett).toBeGreaterThanOrEqual(20);
+      expect(m.totRural).toBeGreaterThanOrEqual(80);
+    }
+
+    const exact = generateWorld({
+      worldSeed: 42,
+      targetCellCount: 4000,
+      template: 'mediterranean',
+      settlementCount: 45,
+      transportTech: NO_TRANSPORT,
+    });
+    expect(exact.settlements).toHaveLength(45);
+    expect(exact.settlements.every((s) => exact.mesh.cellBoundaryFlags[s.cellId] === 0)).toBe(true);
+  });
+});

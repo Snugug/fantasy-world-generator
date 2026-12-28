@@ -4,6 +4,7 @@
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
 use super::snap_waterfront::{waterfront_footprint_is_dry, waterward_orientation, WaterfrontFootprint, WaterfrontSnap};
 use crate::core::{RuralSiteKind, WorldState};
+use crate::gen::polities::open_edge::is_edge_on_map_frame;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex, ShoreEdge};
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use std::f64::consts::PI;
@@ -66,6 +67,9 @@ impl SaltShoreSnapper<'_> {
     /// Replaces `best` with a site set back inland of this shore edge, if the edge is nearer than
     /// `best` and some setback is road-clear and dry.
     fn snap_to_edge(&self, edge: ShoreEdge, best: &mut Option<(f64, WaterfrontSnap)>) {
+        if edge.is_ocean && is_edge_on_map_frame(edge.a, edge.b, &self.state.meta.bounds) {
+            return;
+        }
         let (lon, lat, m_lon, m_lat) = (self.lon, self.lat, self.m_lon, self.m_lat);
         let a = edge.a;
         let b = edge.b;

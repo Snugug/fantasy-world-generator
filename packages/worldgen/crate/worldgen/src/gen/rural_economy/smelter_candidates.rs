@@ -45,6 +45,7 @@ impl RuralSitePlacer<'_> {
                     || smelter_seen.contains(&c)
                     || self.used_site_cells.contains(&c)
                     || self.b_part.is_settlement_cell[c as usize] == 1
+                    || self.b_part.open_edge.is_in_clipped_margin(c as usize)
                 {
                     continue;
                 }

@@ -124,7 +124,7 @@ impl<'a> RuralSitePlacer<'a> {
     /// has no valid ground nearby or is too close to a settlement or an earlier site.
     fn try_place_site(&mut self, kind: RuralSiteKind, orig_c: u32, spacing_mult: f64) -> bool {
         let state = self.state;
-        if self.used_site_cells.contains(&orig_c) {
+        if self.used_site_cells.contains(&orig_c) || self.b_part.open_edge.is_in_clipped_margin(orig_c as usize) {
             return false;
         }
         let (raw_lon, raw_lat) =
@@ -133,7 +133,12 @@ impl<'a> RuralSitePlacer<'a> {
             return false;
         };
         let (c, lon, lat) = (resolved.cell, resolved.lon, resolved.lat);
-        if self.used_site_cells.contains(&c) || self.is_too_close.call(lon, lat, spacing_mult) {
+        if self.used_site_cells.contains(&c) || self.b_part.open_edge.is_in_clipped_margin(c as usize) {
+            return false;
+        }
+        let eff_mult = spacing_mult
+            * self.b_part.open_edge.ripley_multiplier(c as usize, self.is_too_close.min_site_spacing_m * spacing_mult);
+        if self.is_too_close.call(lon, lat, eff_mult) {
             return false;
         }
 
