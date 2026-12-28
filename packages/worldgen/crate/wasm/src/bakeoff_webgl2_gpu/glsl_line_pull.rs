@@ -140,19 +140,19 @@ void main() {
   } else if (route_mode > 0.5) {
     float zoom_t = smoothstep(3.0, 7.0, frame.zoom);
     float base_route_px = cat > 3.5
-      ? mix(2.30, 2.85, zoom_t)
+      ? mix(2.25, 2.80, zoom_t)
       : (cat > 2.5
-        ? mix(3.25, 3.80, zoom_t)
-        : (cat > 1.5 ? mix(2.70, 3.45, zoom_t) : mix(2.45, 3.15, zoom_t)));
+        ? mix(4.10, 4.95, zoom_t)
+        : (cat > 1.5 ? mix(2.70, 3.30, zoom_t) : mix(2.20, 2.75, zoom_t)));
     desired_width_px = base_route_px * max(line_width_px, 0.5);
     if (cat < 1.5) visibility = smoothstep(2.6, 3.4, frame.zoom);
     else if (cat < 2.5) visibility = smoothstep(2.2, 3.0, frame.zoom);
     if (cat < 3.5 && frame.px_per_meter > 0.0) {
       float road_meters = cat > 2.5 ? 12.0 : (cat > 1.5 ? 7.5 : 4.5);
       float city_floor_px = cat > 2.5
-        ? mix(3.55, 4.90, smoothstep(7.2, 13.5, frame.zoom))
-        : (cat > 1.5 ? mix(3.20, 4.00, smoothstep(7.2, 14.0, frame.zoom))
-                     : mix(2.95, 3.55, smoothstep(7.2, 15.0, frame.zoom)));
+        ? mix(4.80, 5.80, smoothstep(7.2, 13.5, frame.zoom))
+        : (cat > 1.5 ? mix(3.25, 3.90, smoothstep(7.2, 14.0, frame.zoom))
+                     : mix(2.70, 3.25, smoothstep(7.2, 15.0, frame.zoom)));
       desired_width_px = mix(desired_width_px, max(road_meters * frame.px_per_meter, city_floor_px), smoothstep(7.0, 8.2, frame.zoom));
     }
     if (cat <= 3.5 && pv.fmeta.w > 3.5) {

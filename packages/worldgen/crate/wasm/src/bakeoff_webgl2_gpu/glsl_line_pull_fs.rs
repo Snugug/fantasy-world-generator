@@ -205,8 +205,8 @@ void main() {
       aa = ev.aa;
     } else if (cat > 2.5) {
       if (dash_period > 0.5 && fract(s_px / (dash_period * 1.8)) > 0.78) discard;
-      float core_edge = mix(0.50, 0.58, smoothstep(8.0, 12.0, frame.zoom));
-      float casing_mask = 1.0 - smoothstep(0.88 - aa_y, 1.0, abs_y);
+      float core_edge = mix(0.56, 0.62, smoothstep(8.0, 12.0, frame.zoom));
+      float casing_mask = 1.0 - smoothstep(0.92 - aa_y, 1.0, abs_y);
       float core_mask = 1.0 - smoothstep(core_edge - aa_y, core_edge + aa_y, abs_y);
       vec3 kerb_col = vec3(0.22, 0.10, 0.04);
       vec3 road_fill = mix(stroke.rgb, vec3(0.92, 0.62, 0.22), mix(0.78, 1.0, smoothstep(8.0, 12.0, frame.zoom)));

@@ -224,6 +224,28 @@ describe('the map key', () => {
         expect(contrast(trail.color, trail.accent!)).toBeGreaterThanOrEqual(9.0);
         expect(contrast(sea.color, sea.accent!)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(sea.color, sea.backdrop!)).toBeGreaterThanOrEqual(3.5);
+
+        // Lock clear visual width ladder matching the WebGL2 line shader (paved >= 1.4x cart >= 1.15x trail).
+        expect(paved.widthPx! / cart.widthPx!).toBeGreaterThanOrEqual(1.4);
+        expect(cart.widthPx! / trail.widthPx!).toBeGreaterThanOrEqual(1.15);
+
+        // Lock 1:1 round-cap dash fidelity against `eval_cased_dash` (cart 8.4/5.6, trail 4.14/4.86, sea 7.2/6.8).
+        const drawnOnOff = (s: Extract<typeof cart, { kind: 'line' }>) => {
+          const coreW = s.widthPx! * s.coreRatio!;
+          return [s.dash![0] + coreW, s.dash![1] - coreW] as const;
+        };
+        const [cartOn, cartOff] = drawnOnOff(cart);
+        expect(cartOn).toBeCloseTo(8.4, 1);
+        expect(cartOff).toBeCloseTo(5.6, 1);
+        expect(cart.casingOpacity).toBeCloseTo(0.78, 2);
+
+        const [trailOn, trailOff] = drawnOnOff(trail);
+        expect(trailOn).toBeCloseTo(4.14, 1);
+        expect(trailOff).toBeCloseTo(4.86, 1);
+
+        const [seaOn, seaOff] = drawnOnOff(sea);
+        expect(seaOn).toBeCloseTo(7.2, 1);
+        expect(seaOff).toBeCloseTo(6.8, 1);
       }
     }
   });

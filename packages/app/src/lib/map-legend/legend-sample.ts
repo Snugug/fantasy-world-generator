@@ -33,6 +33,10 @@ export type LegendSample =
       casing?: string;
       /** When true on `cased-dashed`, draws a continuous casing band under the dashes (cart road); when false, hugs each dash pill (trail / sea lane). */
       continuousCasing?: boolean;
+      /** Ratio of inner core stroke width to outer `widthPx`, matching the line shader. */
+      coreRatio?: number;
+      /** Opacity of the continuous casing band on `cased-dashed`, matching the line shader. */
+      casingOpacity?: number;
       /** Active theme's map-ground fill (land or ocean) behind the line so dark map inks read cleanly on dark UI panels. */
       backdrop?: string;
       widthPx?: number;
@@ -69,7 +73,26 @@ export function uniformOf(style: MapStyleSpec, layerId: string, name: string, fa
   return Array.isArray(v) && v.length >= 3 && (v[3] ?? 1) > 0.001 ? v : fallback;
 }
 
-// The line shader's own constants (`glsl_line_pull_fs.rs`): what it draws where a style sets no colour.
+// The line shader's own constants (`glsl_line_pull.rs` & `glsl_line_pull_fs.rs`): single source of
+// truth so the Map Key matches the rendered road hierarchy (width ladder, core ratio, dash cadence) 1:1.
+export const ROAD_STYLE_SPEC = {
+  paved: { widthPx: 5.0, coreRatio: 0.56 },
+  cart: { widthPx: 3.3, coreRatio: 0.58, periodPx: 14.0, duty: 0.6, casingOpacity: 0.78 },
+  trail: { widthPx: 2.75, coreRatio: 0.56, periodPx: 9.0, duty: 0.46 },
+  sea: { widthPx: 2.75, coreRatio: 0.52, periodPx: 14.0, coreLenPx: 7.2 },
+} as const;
+
+/**
+ * Converts a visual dash/period spec (matching `eval_cased_dash` in `glsl_line_pull_modes.rs`)
+ * into an SVG `stroke-dasharray` for `stroke-linecap="round"`, compensating for the `+coreW`
+ * rounded-cap extension so drawn ink/gap lengths match the WebGL2 shader 1:1.
+ */
+export function roundCapDash(periodPx: number, coreLenPx: number, coreWidthPx: number): readonly [number, number] {
+  const on = Math.max(0.2, Math.round((coreLenPx - coreWidthPx) * 100) / 100);
+  const off = Math.round((periodPx - on) * 100) / 100;
+  return [on, off];
+}
+
 export const PAVED_KERB: Rgba = [0.22, 0.10, 0.04, 1];
 
 export const PAVED_FILL: Rgba = [0.92, 0.62, 0.22, 1];

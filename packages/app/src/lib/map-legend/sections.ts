@@ -11,6 +11,8 @@ import {
   PAVED_FILL,
   PAVED_KERB,
   ROAD_CASING,
+  ROAD_STYLE_SPEC,
+  roundCapDash,
   SEA_DARK_CASING,
   SEA_LANE,
   SERVICE_CASING,
@@ -36,12 +38,32 @@ function settlementSection(style: MapLegendArgs['style']): LegendSection {
   };
 }
 
+function casedDashSample(
+  color: string,
+  accent: string,
+  continuousCasing: boolean,
+  spec: { widthPx: number; coreRatio: number; periodPx: number; coreLenPx: number; casingOpacity?: number },
+): LegendEntry['sample'] {
+  return {
+    kind: 'line',
+    pattern: 'cased-dashed',
+    color,
+    accent,
+    continuousCasing,
+    casingOpacity: spec.casingOpacity,
+    widthPx: spec.widthPx,
+    coreRatio: spec.coreRatio,
+    dash: roundCapDash(spec.periodPx, spec.coreLenPx, spec.widthPx * spec.coreRatio),
+  };
+}
+
 function roadSection(style: MapLegendArgs['style']): LegendSection {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const roadCasing = uniformOf(style, 'routes', 'u_accentColor', ROAD_CASING);
   const sea = uniformOf(style, 'routes', 'u_seaStrokeColor', SEA_LANE);
   const seaLum = 0.2126 * sea[0]! + 0.7152 * sea[1]! + 0.0722 * sea[2]!;
   const seaCasing = seaLum > 0.5 ? SEA_DARK_CASING : roadCasing;
+  const { paved, cart, trail, sea: seaSpec } = ROAD_STYLE_SPEC;
   return {
     id: 'roads',
     title: 'Roads & sea lanes',
@@ -50,25 +72,25 @@ function roadSection(style: MapLegendArgs['style']): LegendSection {
         id: 'paved-road',
         label: 'Paved road',
         description: 'A built highway; the fastest way by land.',
-        sample: { kind: 'line', pattern: 'cased', color: css(PAVED_KERB), accent: css(mix(road, PAVED_FILL, 0.78), 1), widthPx: 5.2 },
+        sample: { kind: 'line', pattern: 'cased', color: css(PAVED_KERB), accent: css(mix(road, PAVED_FILL, 0.78), 1), widthPx: paved.widthPx, coreRatio: paved.coreRatio },
       },
       {
         id: 'unpaved-road',
         label: 'Cart road',
         description: 'An unpaved road wide enough for carts.',
-        sample: { kind: 'line', pattern: 'cased-dashed', color: css(road), accent: css(roadCasing, 1), continuousCasing: true, widthPx: 4.0, dash: [7.0, 7.0] },
+        sample: casedDashSample(css(road), css(roadCasing, 1), true, { ...cart, coreLenPx: cart.periodPx * cart.duty }),
       },
       {
         id: 'trail',
         label: 'Trail',
         description: 'A footpath or pack trail.',
-        sample: { kind: 'line', pattern: 'cased-dashed', color: css(mix(road, TRAIL_INK_BASE, 0.50), 0.98), accent: css(roadCasing, 1), continuousCasing: false, widthPx: 3.4, dash: [2.4, 6.6] },
+        sample: casedDashSample(css(mix(road, TRAIL_INK_BASE, 0.50), 0.98), css(roadCasing, 1), false, { ...trail, coreLenPx: trail.periodPx * trail.duty }),
       },
       {
         id: 'sea-lane',
         label: 'Sea or river lane',
         description: 'A shipping route between ports.',
-        sample: { kind: 'line', pattern: 'cased-dashed', color: css(sea), accent: css(seaCasing), continuousCasing: false, widthPx: 3.2, dash: [5.6, 8.4] },
+        sample: casedDashSample(css(sea), css(seaCasing), false, seaSpec),
       },
     ],
   };

@@ -82,6 +82,60 @@ fn line_pull_and_post_use_idiomatic_webgl2_primitives() {
 }
 
 #[test]
+fn road_tier_width_ladder_preserves_hierarchy_across_zooms() {
+    let (lvs, lfs) = shader_sources_for(ProgramId::LinePull, false);
+    for needle in [
+        "mix(4.10, 4.95, zoom_t)",
+        "mix(2.70, 3.30, zoom_t)",
+        "mix(2.20, 2.75, zoom_t)",
+        "mix(4.80, 5.80, smoothstep(7.2, 13.5, frame.zoom))",
+        "mix(3.25, 3.90, smoothstep(7.2, 14.0, frame.zoom))",
+        "mix(2.70, 3.25, smoothstep(7.2, 15.0, frame.zoom))",
+    ] {
+        assert!(lvs.contains(needle), "LINE_PULL_VS missing expected road width ladder term: {needle}");
+    }
+    assert!(lfs.contains("mix(0.56, 0.62, smoothstep(8.0, 12.0, frame.zoom))"));
+    assert!(lfs.contains("eval_cased_dash("));
+
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let route_px = |cat: u8, z: f32| -> f32 {
+        let zt = smoothstep(3.0, 7.0, z);
+        let base = match cat {
+            3 => mix(4.10, 4.95, zt),
+            2 => mix(2.70, 3.30, zt),
+            _ => mix(2.20, 2.75, zt),
+        };
+        let px_per_m = (512.0 * 2.0_f32.powf(z)) / (2.0 * std::f32::consts::PI * 6_371_008.8 * 41.0_f32.to_radians().cos());
+        let (meters, floor_px) = match cat {
+            3 => (12.0, mix(4.80, 5.80, smoothstep(7.2, 13.5, z))),
+            2 => (7.5, mix(3.25, 3.90, smoothstep(7.2, 14.0, z))),
+            _ => (4.5, mix(2.70, 3.25, smoothstep(7.2, 15.0, z))),
+        };
+        mix(base, (meters * px_per_m).max(floor_px), smoothstep(7.0, 8.2, z))
+    };
+
+    for step in 12..=36 {
+        let z = step as f32 * 0.25; // z = 3.00 ..= 9.00
+        let paved = route_px(3, z);
+        let cart = route_px(2, z);
+        let trail = route_px(1, z);
+        assert!(
+            paved >= 1.40 * cart,
+            "z={z:.2}: paved ({paved:.2}px) must be >= 1.40x cart ({cart:.2}px)"
+        );
+        assert!(
+            cart >= 1.15 * trail,
+            "z={z:.2}: cart ({cart:.2}px) must be >= 1.15x trail ({trail:.2}px)"
+        );
+        assert!(trail >= 2.20, "z={z:.2}: trail ({trail:.2}px) must stay >= 2.20px for crisp casing");
+    }
+}
+
+#[test]
 fn ubo_sizes_and_ring_alignment_math() {
     assert_eq!(FRAME_UBO_BYTES, 128);
     assert_eq!(TILE_UBO_BYTES, 192);

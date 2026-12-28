@@ -104,12 +104,22 @@
       />
     {:else if sample.pattern === 'cased'}
       <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 5} />
-      <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * 0.52} />
+      <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * (sample.coreRatio ?? 0.56)} />
     {:else if sample.pattern === 'cased-dashed'}
-      {@const outerW = sample.widthPx ?? 3.6}
+      {@const outerW = sample.widthPx ?? 3.3}
+      {@const coreRatio = sample.coreRatio ?? (sample.continuousCasing ? 0.58 : 0.54)}
       {@const dashStr = (sample.dash ?? [6, 6]).join(' ')}
       {#if sample.continuousCasing}
-        <line x1={PAD} y1={Y} x2={W - PAD} y2={Y} stroke={sample.accent} stroke-opacity="0.9" stroke-width={outerW} stroke-linecap="round" />
+        <line
+          x1={PAD}
+          y1={Y}
+          x2={W - PAD}
+          y2={Y}
+          stroke={sample.accent}
+          stroke-opacity={sample.casingOpacity ?? 0.78}
+          stroke-width={outerW}
+          stroke-linecap="round"
+        />
       {:else}
         <line
           x1={PAD + 1}
@@ -128,7 +138,7 @@
         x2={W - PAD - 1}
         y2={Y}
         stroke={sample.color}
-        stroke-width={outerW * (sample.continuousCasing ? 0.56 : 0.52)}
+        stroke-width={outerW * coreRatio}
         stroke-dasharray={dashStr}
         stroke-linecap="round"
       />
