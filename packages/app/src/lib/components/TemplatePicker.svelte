@@ -1,3 +1,10 @@
+<script module lang="ts">
+  import { generatorFingerprint } from '../saves/generator-version.js';
+  import { createIndexedDbPreviewStore } from '../template-preview-cache.js';
+
+  const browserPreviewStore = createIndexedDbPreviewStore(generatorFingerprint);
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { TemplatePreviewSheetSpec } from '../../worker/protocol.js';
@@ -8,6 +15,7 @@
     loadTemplatePreviewsForSpec,
     previewDimensionsFor,
     previewSpecKey,
+    templatePreviewSpecFor,
     type PreviewLoadHandle,
   } from '../template-previews.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
@@ -31,16 +39,18 @@
     LANDMASS_TEMPLATE_OPTIONS[activeIndex] ?? LANDMASS_TEMPLATE_OPTIONS[0]!,
   );
 
-  let previewSpec = $derived<TemplatePreviewSheetSpec>({
-    seed: store.worldSeed,
-    formatId: store.formatId,
-    orientation: store.orientation,
-    landmassOrientation: store.landmassOrientation,
-    rotationQuarterTurns: store.rotationQuarterTurns,
-    flipHorizontal: store.flipHorizontal,
-    flipVertical: store.flipVertical,
-    targetCellCount: store.targetCellCount,
-  });
+  // Decoupled from `store.worldSeed` and `store.targetCellCount`: thumbnails always use the fixed
+  // canonical preview seed at full production resolution, generated once per worldgen fingerprint.
+  let previewSpec = $derived<TemplatePreviewSheetSpec>(
+    templatePreviewSpecFor({
+      formatId: store.formatId,
+      orientation: store.orientation,
+      landmassOrientation: store.landmassOrientation,
+      rotationQuarterTurns: store.rotationQuarterTurns,
+      flipHorizontal: store.flipHorizontal,
+      flipVertical: store.flipVertical,
+    }),
+  );
 
   let previewDims = $derived(previewDimensionsFor(store.formatId, store.orientation));
   let specKey = $derived(previewSpecKey(previewSpec));
@@ -48,14 +58,17 @@
 
   let previewUrls = $state<Partial<Record<CanonicalLandmassTemplate, string>>>({});
   let loadedSpecKey = '';
-  let lastSeed: number | null = null;
   let activeLoader: PreviewLoadHandle | null = null;
 
   function orderedIds(): CanonicalLandmassTemplate[] {
     return [activeOption.id, ...ALL_TEMPLATE_IDS];
   }
 
-  function startPreviewsFor(spec: TemplatePreviewSheetSpec, key: string, eager: boolean, debounceMs: number) {
+  function allPreviewsReady(): boolean {
+    return ALL_TEMPLATE_IDS.every((id) => previewUrls[id] !== undefined);
+  }
+
+  function startPreviewsFor(spec: TemplatePreviewSheetSpec, key: string, eager: boolean) {
     activeLoader?.cancel();
     activeLoader = loadTemplatePreviewsForSpec(
       orderedIds(),
@@ -66,42 +79,41 @@
       {
         renderBatch: (templates, width, height, s) =>
           store.renderTemplatePreviews(templates, width, height, s),
+        persistentStore: browserPreviewStore,
         priority: eager ? 'eager' : 'idle',
-        debounceMs,
       },
     );
   }
 
-  // Keep thumbnails strictly in sync with active seed, format, orientation, rotation, and flips.
-  // Never compete with active world generation; preload off-thread once the map is visible.
+  // Generate thumbnails once per (worldgen fingerprint, sheet framing) and reuse them across all
+  // seed changes and reloads. Never compete with active world generation.
   $effect(() => {
     const spec = previewSpec;
     const key = specKey;
-    const ready = store.progress === null && store.summary !== null;
     const isOpen = open;
-    const activeId = activeOption.id;
 
     if (loadedSpecKey !== key) {
-      const seedChanged = lastSeed !== null && lastSeed !== spec.seed;
       loadedSpecKey = key;
-      lastSeed = spec.seed;
       previewUrls = getCachedTemplatePreviews(ALL_TEMPLATE_IDS, spec);
-      if (!ready) {
-        activeLoader?.cancel();
-        activeLoader = null;
-        return;
-      }
-      startPreviewsFor(spec, key, isOpen, seedChanged ? (isOpen ? 80 : 120) : 0);
+      activeLoader?.cancel();
+      activeLoader = null;
+    }
+
+    if (allPreviewsReady()) {
+      activeLoader?.cancel();
+      activeLoader = null;
       return;
     }
 
+    const ready = store.progress === null && store.summary !== null;
     if (!ready) {
       activeLoader?.cancel();
       activeLoader = null;
       return;
     }
-    if (!previewUrls[activeId] || !activeLoader) {
-      startPreviewsFor(spec, key, isOpen, 0);
+
+    if (!activeLoader) {
+      startPreviewsFor(spec, key, isOpen);
     } else if (isOpen) {
       activeLoader.promoteToEager();
     }

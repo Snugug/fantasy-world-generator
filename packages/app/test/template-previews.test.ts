@@ -1,5 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_TARGET_CELL_COUNT } from '@fantasy-maps/core';
+import { createIndexedDbPreviewStore } from '../src/lib/template-preview-cache';
 import { encodeRgbaToPngBytes, renderTemplatePreviewUrl } from '../src/lib/template-preview-render';
 import {
   clearTemplatePreviewCache,
@@ -8,6 +10,9 @@ import {
   loadTemplatePreviewsForSpec,
   previewDimensionsFor,
   previewSpecKey,
+  TEMPLATE_PREVIEW_SEED,
+  templatePreviewSpecFor,
+  type PersistentPreviewStore,
   type PreviewLoaderDeps,
 } from '../src/lib/template-previews';
 import type { TemplatePreviewSheetSpec } from '../src/worker/protocol';
@@ -285,5 +290,242 @@ describe('loadTemplatePreviewsForSpec & previewDimensionsFor', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(ready).toEqual([]);
+  });
+});
+
+function makeFakeIdbReq<T>(getResult: () => T) {
+  const req = { result: undefined as T, onsuccess: null as (() => void) | null, onerror: null };
+  queueMicrotask(() => {
+    req.result = getResult();
+    req.onsuccess?.();
+  });
+  return req;
+}
+
+function makeFakeIdbCursor(records: Map<string, unknown>, txDone: () => void) {
+  const entries = [...records.entries()].sort(
+    (a, b) => ((b[1] as { savedAt: number }).savedAt ?? 0) - ((a[1] as { savedAt: number }).savedAt ?? 0),
+  );
+  let idx = 0;
+  const req = { result: null as unknown, onsuccess: null as (() => void) | null };
+  const step = () => {
+    if (idx >= entries.length) {
+      req.result = null;
+      req.onsuccess?.();
+      txDone();
+      return;
+    }
+    const [key, value] = entries[idx++]!;
+    req.result = {
+      value,
+      delete: () => records.delete(key),
+      continue: () => queueMicrotask(step),
+    };
+    req.onsuccess?.();
+  };
+  queueMicrotask(step);
+  return req;
+}
+
+function createFakeIndexedDb(): { factory: IDBFactory; records: Map<string, unknown> } {
+  const records = new Map<string, unknown>();
+  const db = {
+    onversionchange: null as (() => void) | null,
+    close: () => {},
+    createObjectStore: () => ({ createIndex: () => {} }),
+    transaction: (_name: string, mode: string) => {
+      const tx = { oncomplete: null as (() => void) | null, onerror: null, onabort: null };
+      let hasCursor = false;
+      const finish = () => queueMicrotask(() => tx.oncomplete?.());
+      const store = {
+        get: (key: string) => makeFakeIdbReq(() => records.get(key)),
+        put: (val: unknown, key: string) => void records.set(key, val),
+        index: () => ({
+          openCursor: () => {
+            hasCursor = true;
+            return makeFakeIdbCursor(records, finish);
+          },
+        }),
+      };
+      if (mode === 'readonly') queueMicrotask(() => queueMicrotask(() => tx.oncomplete?.()));
+      else queueMicrotask(() => { if (!hasCursor) finish(); });
+      return { ...tx, set oncomplete(fn: (() => void) | null) { tx.oncomplete = fn; }, objectStore: () => store };
+    },
+  };
+  const factory = {
+    open: () => {
+      const req = {
+        result: db,
+        error: null,
+        onupgradeneeded: null as (() => void) | null,
+        onsuccess: null as (() => void) | null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  } as unknown as IDBFactory;
+  return { factory, records };
+}
+
+describe('seed-stable canonical spec & persistent fingerprint cache (#64)', () => {
+  beforeEach(() => clearTemplatePreviewCache());
+
+  it('decouples template previews from worldSeed so rolling seeds triggers 0 regenerations', async () => {
+    const framing = {
+      formatId: '16:9' as const,
+      orientation: 'landscape' as const,
+      landmassOrientation: 'landscape' as const,
+      rotationQuarterTurns: 0 as const,
+      flipHorizontal: false,
+      flipVertical: false,
+    };
+    const templates = ['continents', 'pangea', 'atoll', 'volcano', 'shattered'] as const;
+    let workerCalls = 0;
+    const renderBatch = async (batch: readonly string[], width: number, height: number) => {
+      workerCalls++;
+      return { width, height, rgba: fakeRgbaBatch(batch.length, width, height, 88) };
+    };
+
+    const initialSpec = templatePreviewSpecFor(framing);
+    expect(initialSpec.seed).toBe(TEMPLATE_PREVIEW_SEED);
+    expect(initialSpec.targetCellCount).toBe(DEFAULT_TARGET_CELL_COUNT);
+
+    const readyInitial: string[] = [];
+    loadTemplatePreviewsForSpec(templates, initialSpec, (id) => readyInitial.push(id), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      renderBatch,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(readyInitial).toHaveLength(templates.length);
+    expect(workerCalls).toBe(2); // [active] + [4 remaining]
+
+    // Simulate rolling/typing 5 distinct world seeds: spec and cache stay identical -> 0 worker calls.
+    for (const worldSeed of [1001, 4242, 77777, 999999, 314159]) {
+      const nextSpec = templatePreviewSpecFor({ ...framing });
+      expect(nextSpec.seed).toBe(TEMPLATE_PREVIEW_SEED);
+      expect(nextSpec.seed).not.toBe(worldSeed);
+      expect(previewSpecKey(nextSpec)).toBe(previewSpecKey(initialSpec));
+      const readyAfterRoll: string[] = [];
+      loadTemplatePreviewsForSpec(templates, nextSpec, (id) => readyAfterRoll.push(id), {
+        priority: 'eager',
+        yieldStep: () => Promise.resolve(),
+        renderBatch,
+      });
+      expect(readyAfterRoll).toEqual([...templates]);
+    }
+    expect(workerCalls).toBe(2);
+  });
+
+  it('hydrates from persistent cache across reloads with 0 worker calls and invalidates on code change', async () => {
+    const { factory, records } = createFakeIndexedDb();
+    let fingerprint = 'fp-worldgen-v1';
+    const storeV1 = createIndexedDbPreviewStore(() => Promise.resolve(fingerprint), factory)!;
+    const spec = templatePreviewSpecFor({
+      formatId: '16:9',
+      orientation: 'landscape',
+      landmassOrientation: 'landscape',
+      rotationQuarterTurns: 0,
+      flipHorizontal: false,
+      flipVertical: false,
+    });
+    const templates = ['continents', 'atoll', 'volcano'] as const;
+    let workerCalls = 0;
+    const renderBatch = async (batch: readonly string[], width: number, height: number) => {
+      workerCalls++;
+      return { width, height, rgba: fakeRgbaBatch(batch.length, width, height, 64) };
+    };
+
+    // First run on fp-worldgen-v1: generates via worker and persists.
+    const firstReady: Record<string, string> = {};
+    loadTemplatePreviewsForSpec(templates, spec, (id, url) => (firstReady[id] = url), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      persistentStore: storeV1,
+      renderBatch,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(Object.keys(firstReady)).toHaveLength(3);
+    expect(workerCalls).toBe(2);
+    expect(records.size).toBe(3);
+
+    // Simulated page reload on SAME worldgen fingerprint: clears memory cache -> 0 worker calls!
+    clearTemplatePreviewCache();
+    const reloadReady: Record<string, string> = {};
+    loadTemplatePreviewsForSpec(templates, spec, (id, url) => (reloadReady[id] = url), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      persistentStore: storeV1,
+      renderBatch,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reloadReady).toEqual(firstReady);
+    expect(workerCalls).toBe(2);
+
+    // Worldgen code changes -> new fingerprint invalidates stale entries, regenerates once, and prunes old fp.
+    clearTemplatePreviewCache();
+    fingerprint = 'fp-worldgen-v2';
+    const storeV2 = createIndexedDbPreviewStore(() => Promise.resolve(fingerprint), factory)!;
+    const upgradedReady: Record<string, string> = {};
+    loadTemplatePreviewsForSpec(templates, spec, (id, url) => (upgradedReady[id] = url), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      persistentStore: storeV2,
+      renderBatch,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(Object.keys(upgradedReady)).toHaveLength(3);
+    expect(workerCalls).toBe(4);
+    expect([...records.keys()].every((k) => k.startsWith('fp-worldgen-v2|'))).toBe(true);
+  });
+
+  it('drops late persistent-cache hydration after cancel() and only renders persistent misses', async () => {
+    let resolveLoad!: (v: Partial<Record<'continents' | 'atoll', string>>) => void;
+    const slowStore: PersistentPreviewStore = {
+      load: () => new Promise((r) => (resolveLoad = r)),
+      save: async () => {},
+    };
+    const spec = baseSpec();
+    const cancelledReady: string[] = [];
+    const handle = loadTemplatePreviewsForSpec(['continents', 'atoll'], spec, (id) => cancelledReady.push(id), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      persistentStore: slowStore,
+      renderBatch: async () => {
+        throw new Error('should not invoke worker when cancelled during hydration');
+      },
+    });
+    handle.cancel();
+    resolveLoad({ continents: 'data:image/png;base64,AAA' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(cancelledReady).toEqual([]);
+
+    const saved: string[] = [];
+    const workerTemplates: string[][] = [];
+    const partialStore: PersistentPreviewStore = {
+      load: async () => ({ continents: 'data:image/png;base64,CACHED' }),
+      save: async (entries) => void saved.push(...entries.map((e) => e.id)),
+    };
+    const ready: Record<string, string> = {};
+    loadTemplatePreviewsForSpec(['continents', 'atoll'], spec, (id, url) => (ready[id] = url), {
+      priority: 'eager',
+      yieldStep: () => Promise.resolve(),
+      persistentStore: partialStore,
+      renderBatch: async (batch, width, height) => {
+        workerTemplates.push([...batch]);
+        return { width, height, rgba: fakeRgbaBatch(batch.length, width, height, 99) };
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(ready.continents).toBe('data:image/png;base64,CACHED');
+    expect(ready.atoll?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(workerTemplates).toEqual([['atoll']]);
+    expect(saved).toEqual(['atoll']);
   });
 });
