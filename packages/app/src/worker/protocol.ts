@@ -213,7 +213,14 @@ export type WorkerResponse =
       phase: 'start' | 'end';
       elapsedMs: number;
     }
-  | { type: 'frameRendered'; frameSeq: number; pendingTiles: number; visibleSymbols?: Float32Array }
+  | {
+      type: 'frameRendered';
+      frameSeq: number;
+      pendingTiles: number;
+      /** Remaining terrain RTT tiles (0 once the base map is drawn, even while lazy cities stream). */
+      pendingTerrainTiles?: number;
+      visibleSymbols?: Float32Array;
+    }
   | { type: 'capturedRgba'; requestId: number; width: number; height: number; rgba: Uint8Array }
   | {
       type: 'templatePreviews';

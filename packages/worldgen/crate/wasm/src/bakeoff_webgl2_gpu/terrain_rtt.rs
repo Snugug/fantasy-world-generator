@@ -161,6 +161,9 @@ fn alloc_terrain_r32f_tex(gl: &GL, float_linear: bool) -> Result<WebGlTexture, S
 
 /// Computes the `260×260` `f32` elevation plane for one terrain tile on CPU (parallel-safe).
 pub fn compute_terrain_tile_elev_cpu(world: &LoadedWorld, key: TileKey) -> Result<Vec<f32>, String> {
+    if world.terrain_tile_cache().is_none() {
+        world.ensure_tile_caches();
+    }
     let tc = world.terrain_tile_cache().ok_or("terrain_tile_cache not initialized")?;
     let rgba = build_terrain_field_tile(&world.state, tc, key.z, key.x, key.y);
     Ok(rgba.as_chunks::<4>().0.iter().map(|c| c[0]).collect())

@@ -2,13 +2,17 @@ import { hitTestWasm, renderTemplatePreviewBatchRgba } from '@fantasy-maps/world
 import type { HitTestResult } from '../../lib/renderer/hit-types.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import { editShownWorld, workerEditHost } from './edit-world.js';
-import { buildWorld, openKeptWorld } from './open-kept-world.js';
+import { buildWorld, isWorldBuildActive, openKeptWorld, setOnBuildIdle } from './open-kept-world.js';
 import {
   handleAttachCanvas,
+  handleRenderFrame,
+  isFirstPaintPending,
+  setOnFirstPaintComplete,
+} from './renderer-host.js';
+import {
   handleCaptureRgba,
   handleInvalidateRegion,
   handleInvalidateSettlement,
-  handleRenderFrame,
   handleResize,
   handleSetHighlightRing,
   handleSetLayerOpacity,
@@ -16,7 +20,7 @@ import {
   handleSetPlanetRadiusMeters,
   handleSetStyle,
   handleSetVisibilityMask,
-} from './renderer-host.js';
+} from './renderer-host-controls.js';
 import { handleRequestCityA11y } from './request-city-a11y.js';
 import {
   beginWorldRequest,
@@ -113,7 +117,27 @@ function handlePrewarmSettlement(msg: RequestOf<'prewarmSettlement'>): void {
   resolveSettlementGeometry(state, settlement);
 }
 
-function handleRenderTemplatePreviews(msg: RequestOf<'renderTemplatePreviews'>): void {
+const deferredPreviewQueue: RequestOf<'renderTemplatePreviews'>[] = [];
+let previewDrainScheduled = false;
+
+function scheduleDeferredPreviewDrain(): void {
+  if (previewDrainScheduled || deferredPreviewQueue.length === 0) return;
+  if (isWorldBuildActive() || isFirstPaintPending()) return;
+  previewDrainScheduled = true;
+  setTimeout(() => {
+    previewDrainScheduled = false;
+    if (isWorldBuildActive() || isFirstPaintPending()) return;
+    const next = deferredPreviewQueue.shift();
+    if (!next) return;
+    runRenderTemplatePreviews(next);
+    if (deferredPreviewQueue.length > 0) scheduleDeferredPreviewDrain();
+  }, 0);
+}
+
+setOnFirstPaintComplete(scheduleDeferredPreviewDrain);
+setOnBuildIdle(scheduleDeferredPreviewDrain);
+
+function runRenderTemplatePreviews(msg: RequestOf<'renderTemplatePreviews'>): void {
   try {
     const view = renderTemplatePreviewBatchRgba(
       msg.templates,
@@ -138,4 +162,12 @@ function handleRenderTemplatePreviews(msg: RequestOf<'renderTemplatePreviews'>):
   } catch (err) {
     postError(msg.requestId, err);
   }
+}
+
+function handleRenderTemplatePreviews(msg: RequestOf<'renderTemplatePreviews'>): void {
+  if (isWorldBuildActive() || isFirstPaintPending()) {
+    deferredPreviewQueue.push(msg);
+    return;
+  }
+  runRenderTemplatePreviews(msg);
 }

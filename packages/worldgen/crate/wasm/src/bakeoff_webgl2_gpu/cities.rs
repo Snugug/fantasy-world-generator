@@ -304,6 +304,11 @@ impl CityGpuManager {
         self.in_flight.len() + self.rural.pending_count()
     }
 
+    #[inline]
+    pub fn has_ready(&self) -> bool {
+        self.ready.lock().map(|q| !q.is_empty()).unwrap_or(false) || self.rural.has_ready()
+    }
+
     pub fn dispose(&mut self, gl: &GL) {
         self.in_flight.clear();
         if let Ok(mut q) = self.ready.lock() { q.clear(); }

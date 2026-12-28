@@ -96,7 +96,9 @@ function generateWithProgressAsync(
     deferHeavyGeometry: true,
     warmRenderer: true,
     onIdleWhilePoolBoots: prewarmDefaultGlyphs,
+    isCancelled: () => requestId !== latestWorldRequestId.now,
     onProgress: (e) => {
+      if (requestId !== latestWorldRequestId.now) return;
       const now = performance.now();
       if (e.phase === 'start') starts.set(e.stage, now);
       const response: WorkerResponse = {

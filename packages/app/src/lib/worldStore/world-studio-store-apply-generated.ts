@@ -101,14 +101,16 @@ function afterWorldShown(self: WorldStudioStore, msg: Generated): void {
   if (self.renderer) {
     self.pendingTileCount = 1;
     self.awaitingFirstPaint = true;
+    const targetSeq = self.renderer.renderFirstFrameOfWorld();
+    self.firstTilesTargetSeq = typeof targetSeq === 'number' && targetSeq > 0 ? targetSeq : null;
     self.startFirstTiles();
-    self.renderer.renderFirstFrameOfWorld();
     if (self.renderScheduler) {
       self.renderScheduler();
     }
     self.ensureVisibleCityA11y();
     self.hoverAfterFirstTiles = hoverTarget;
   } else {
+    self.firstTilesTargetSeq = null;
     self.startFirstTiles();
     self.inspectAt(hoverTarget.lon, hoverTarget.lat);
   }

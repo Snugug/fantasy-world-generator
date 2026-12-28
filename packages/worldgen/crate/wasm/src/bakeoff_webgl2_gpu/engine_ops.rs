@@ -34,7 +34,7 @@ impl BakeoffWebGl2GpuEngine {
         } else {
             (max_rtt_tiles as usize).min(self.missing_scratch.len())
         };
-        self.rasterize_missing_batch(budget);
+        let inserted = self.rasterize_missing_batch(budget);
         resolve_slots_into(
             &self.camera,
             &|k| self.terrain_cache.contains(k),
@@ -45,12 +45,14 @@ impl BakeoffWebGl2GpuEngine {
         for slot in &self.slots_scratch {
             let _ = self.terrain_cache.get(slot.data);
         }
-        self.missing_scratch.len()
+        // If no tiles could be created/uploaded (e.g. context loss or allocation failure), report
+        // 0 remaining rather than trapping the host in an infinite zero-progress retry loop.
+        if inserted == 0 { 0 } else { self.missing_scratch.len() }
     }
 
-    fn rasterize_missing_batch(&mut self, budget: usize) {
+    fn rasterize_missing_batch(&mut self, budget: usize) -> usize {
         let (Some(att), Some(empty_vao)) = (self.attached.as_ref(), self.empty_vao.as_ref()) else {
-            return;
+            return 0;
         };
         let (gl, float_linear) = (&self.gl, self.caps.float_linear);
         let cache = &mut self.terrain_cache;
@@ -59,14 +61,16 @@ impl BakeoffWebGl2GpuEngine {
             && !self.caps.is_software_renderer
             && att.terrain_rtt.begin_rtt_batch(gl, &self.programs, empty_vao);
 
+        let mut inserted = 0usize;
         if use_gpu_rtt {
             for &key in keys {
                 if let Ok(tile) = att.terrain_rtt.rasterize_tile_gpu(gl, key, float_linear, next_gpu_tag()) {
                     insert_terrain_tile(gl, cache, key, tile);
+                    inserted += 1;
                 }
             }
             att.terrain_rtt.end_rtt_batch(gl);
-            return;
+            return inserted;
         }
 
         // Software WebGL2 (SwiftShader/llvmpipe) or no EXT_color_buffer_float: rasterize batch in
@@ -80,8 +84,10 @@ impl BakeoffWebGl2GpuEngine {
             let Ok(elev) = plane else { continue };
             if let Ok(tile) = upload_terrain_tile_elev(gl, &elev, float_linear, next_gpu_tag()) {
                 insert_terrain_tile(gl, cache, key, tile);
+                inserted += 1;
             }
         }
+        inserted
     }
 
     pub(super) fn prepare_and_draw_scene(&mut self, allow_sync_cities: bool) -> usize {
@@ -146,13 +152,16 @@ impl BakeoffWebGl2GpuEngine {
 
     pub(super) fn render_frame_inner(&mut self, max_rtt_tiles: u32) -> u32 {
         if self.disposed || self.attached.is_none() {
+            self.last_pending_terrain_tiles = 0;
             return 0;
         }
         let (fb_w, fb_h) = (self.camera.fb_width(), self.camera.fb_height());
         if self.targets.ensure(&self.gl, fb_w, fb_h, !self.caps.is_software_renderer).is_err() {
+            self.last_pending_terrain_tiles = 0;
             return 0;
         }
         let remaining_tiles = self.ensure_visible_terrain_tiles(max_rtt_tiles);
+        self.last_pending_terrain_tiles = remaining_tiles as u32;
         let pending_cities = self.prepare_and_draw_scene(false);
         if let Some(sync) = self.in_flight_sync.take() {
             self.gl.delete_sync(Some(&sync));

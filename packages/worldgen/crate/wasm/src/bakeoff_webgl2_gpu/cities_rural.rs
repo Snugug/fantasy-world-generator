@@ -185,6 +185,11 @@ impl RuralSiteGpuStore {
         self.in_flight.len()
     }
 
+    #[inline]
+    pub fn has_ready(&self) -> bool {
+        self.ready.lock().map(|q| !q.is_empty()).unwrap_or(false)
+    }
+
     pub fn dispose(&mut self, gl: &GL) {
         self.in_flight.clear();
         if let Ok(mut q) = self.ready.lock() { q.clear(); }

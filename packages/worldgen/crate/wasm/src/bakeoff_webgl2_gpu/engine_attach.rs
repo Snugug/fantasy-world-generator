@@ -119,6 +119,10 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     pub(super) fn clear_attached(&mut self) {
+        if let Some(sync) = self.in_flight_sync.take() {
+            self.gl.delete_sync(Some(&sync));
+        }
+        self.last_pending_terrain_tiles = 0;
         self.highlight_ring.clear(&self.gl);
         for (_, tile) in self.terrain_cache.clear() {
             tile.dispose(&self.gl);

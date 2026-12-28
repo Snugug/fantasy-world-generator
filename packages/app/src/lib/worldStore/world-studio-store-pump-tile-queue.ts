@@ -25,6 +25,8 @@ export function worldStudioStorePrewarmVisibleSettlements(self: WorldStudioStore
 /** `WorldStudioStore.preparePipelineTransition`. */
 export function worldStudioStorePreparePipelineTransition(self: WorldStudioStore): void {
   self.awaitingFirstPaint = false;
+  self.firstTilesTargetSeq = null;
+  self.hoverAfterFirstTiles = null;
   self.clearFirstTilesTimer();
   self.hitTestInFlight = false;
   self.minValidHitRequestId = self.nextRequestId;

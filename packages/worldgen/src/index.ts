@@ -43,6 +43,7 @@ export {
   getWasm,
   getWasmThreadPoolSize,
   initWorldgen,
+  isWasmReady,
   waitForWasmThreadPool,
   type InitWorldgenOptions,
 } from './init-wasm.js';
@@ -150,6 +151,16 @@ export interface GenerateWorldOptions {
   warmRenderer?: boolean;
   /** The recipe's edits: paint is applied before biomes are classified, renames to the finished world. */
   edits?: readonly WorldEdit[];
+  /** Optional cancellation probe checked after async awaits before running heavy synchronous stages. */
+  isCancelled?: () => boolean;
+}
+
+/** Thrown by `generateWorldAsync` when `isCancelled()` reports the request was superseded. */
+export class GenerationCancelledError extends Error {
+  constructor() {
+    super('World generation cancelled');
+    this.name = 'GenerationCancelledError';
+  }
 }
 
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
@@ -210,6 +221,10 @@ export async function generateWorldAsync(
   progress?.(0, true);
   hooks?.onIdleWhilePoolBoots?.();
   await waitForWasmThreadPool();
+  if (hooks?.isCancelled?.()) {
+    handle.free();
+    throw new GenerationCancelledError();
+  }
   handle.finish_generate(progress, editsJsb(hooks?.edits));
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
