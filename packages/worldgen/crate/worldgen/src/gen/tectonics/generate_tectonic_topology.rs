@@ -4,6 +4,7 @@ use super::find_nearest_cell::{tectonic_topology_find_nearest_cell, TectonicTopo
 use super::free_hill_bfs::tectonic_topology_sculpt_free_hill_sculpt_free_hill;
 use super::plate_counts::tectonic_topology_plate_counts;
 use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
+use super::sculpt_mediterranean::sculpt_mediterranean_basin;
 use super::sculpt_old_world::sculpt_old_world_continent;
 use super::sculpt_pangea::sculpt_pangea_supercontinent;
 use super::strait_block::tectonic_topology_sculpt_free_hill_strait_block;
@@ -105,6 +106,8 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
         sculpt_pangea_supercontinent(&mut ctx);
     } else if tpl == T::OldWorld {
         sculpt_old_world_continent(&mut ctx);
+    } else if tpl == T::Mediterranean || tpl == T::InlandSea {
+        sculpt_mediterranean_basin(&mut ctx);
     } else if tpl == T::Shattered {
         sculpt_shattered(&mut ctx);
     } else {

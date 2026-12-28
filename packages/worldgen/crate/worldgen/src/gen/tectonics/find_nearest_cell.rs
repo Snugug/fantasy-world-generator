@@ -4,6 +4,7 @@ use super::build_regime_plates::{build_regime_plates, RegimePlates};
 use super::build_warp_grid::{build_warp_grid, tectonic_regime, Hotspot, InternalPlate, TectonicRegimeConfig, WarpGrid};
 use super::extract_tectonic_boundaries::eval_plate_partition;
 use super::generate_tectonic_topology::GenerateTectonicTopologyArgs;
+use super::mediterranean_plan::MediterraneanPlan;
 use super::plate_boundaries::{plate_boundary_fields, BoundaryFields, PlateLayout};
 use crate::core::{create_prng, derive_seed, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
 use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans};
@@ -48,6 +49,8 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
     bfs_run_id: u32,
     /// Mask of cells blocking strait crossings during continental ridge sculpting.
     pub continents_strait_block: Option<Vec<u8>>,
+    /// Planned macro-basin geometry for `mediterranean` / `inland-sea` worlds.
+    pub mediterranean_plan: Option<MediterraneanPlan>,
 }
 
 /// Each cell's canonical position: `(cell_u, cell_v)` in the unit square (flipped as the plates
@@ -132,7 +135,8 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-noise"));
     let detail_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-detail"));
     let warp = build_warp_grid(span_x, span_y, &noise);
-    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, .. } = build_regime_plates(tpl, span_x, span_y, &mut rng);
+    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, mediterranean_plan, .. } =
+        build_regime_plates(tpl, span_x, span_y, &mut rng);
     let frame = cell_frame(&args.gen.raw_nx, &args.gen.raw_ny, n, span_x, span_y, flip_x, flip_y);
     for hs in hotspots.iter_mut() {
         hs.plate_idx = eval_plate_partition(hs.x, hs.y, &plates, &warp).best_idx;
@@ -142,45 +146,16 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let CellFrame { cell_x, cell_y, cell_u, cell_v } = frame;
     // 2–3. Classify plate-boundary edges and propagate geodesic geological fields from them
     let is_cont_tpl = tpl == LandmassTemplate::Continents || tpl == LandmassTemplate::Continent;
-    let (plate_id, divergent_pairs_ref) = (&args.cells.plate_id[..], &divergent_pairs);
-    let layout = PlateLayout { mesh, plates: &plates, plate_id, cell_x: &cell_x, cell_y: &cell_y, divergent_pairs: divergent_pairs_ref, is_cont_tpl };
+    let layout = PlateLayout { mesh, plates: &plates, plate_id: &args.cells.plate_id[..], cell_x: &cell_x, cell_y: &cell_y, divergent_pairs: &divergent_pairs, is_cont_tpl };
     let fields = plate_boundary_fields(&layout, regime, &pa.ocean_plate_mask, &pa.cont_plate_mask);
     // 4. Tectonics-Driven FMG Voronoi-BFS Sculptor
     let [hop_scale, blob_power, cont_blob_power, shelf_blob_power, island_blob_power, line_power] = sculptor_powers(n);
     TectonicTopologyFindNearestCell {
-        args,
-        tpl,
-        regime,
-        mesh,
-        n,
-        span_x,
-        span_y,
-        rng,
-        name_rng,
-        noise,
-        detail_noise,
-        warp,
-        plates,
-        hotspots,
-        flip_x,
-        flip_y,
-        divergent_pairs,
-        cell_x,
-        cell_y,
-        cell_u,
-        cell_v,
-        plate_cells: pa.plate_cells,
-        fields,
-        hop_scale,
-        blob_power,
-        cont_blob_power,
-        shelf_blob_power,
-        island_blob_power,
-        line_power,
-        bfs_stamp: vec![0u32; n],
-        bfs_change: vec![0f32; n],
-        bfs_run_id: 0,
-        continents_strait_block: None,
+        args, tpl, regime, mesh, n, span_x, span_y, rng, name_rng, noise, detail_noise, warp, plates, hotspots,
+        flip_x, flip_y, divergent_pairs, cell_x, cell_y, cell_u, cell_v, plate_cells: pa.plate_cells, fields,
+        hop_scale, blob_power, cont_blob_power, shelf_blob_power, island_blob_power, line_power,
+        bfs_stamp: vec![0u32; n], bfs_change: vec![0f32; n], bfs_run_id: 0, continents_strait_block: None,
+        mediterranean_plan,
     }
 }
 

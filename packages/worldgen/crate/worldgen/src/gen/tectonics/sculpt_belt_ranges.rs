@@ -193,7 +193,7 @@ fn collision_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8>
 /// How many ancient craton interior ranges to build, given the `belt_ranges` already built
 /// along subduction and collision belts (`coll_ranges_built` of them on collisions).
 fn interior_range_target(tpl: T, belt_ranges: u32, coll_ranges_built: u32) -> u32 {
-    if tpl == T::OldWorld || tpl == T::Pangea {
+    if matches!(tpl, T::OldWorld | T::Pangea | T::Mediterranean | T::InlandSea) {
         if coll_ranges_built >= 2 {
             0
         } else {
@@ -265,9 +265,16 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     let mut volcano_candidate_score = vec![0f32; n];
     let mut volcano_candidate_setting = vec![0u8; n];
     let sub_belt_mask = subduction_belt_mask(ctx);
+    let max_sub_ranges = if tpl == T::Pangea {
+        1
+    } else if matches!(tpl, T::Mediterranean | T::InlandSea) {
+        2
+    } else {
+        4
+    };
     let sub_ranges_built = ctx.sculpt_belt_ranges(
         &sub_belt_mask, if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
-        if tpl == T::Pangea { 1 } else { 4 }, 0.09,
+        max_sub_ranges, 0.09,
         VolcanoMarks {
             setting_code: 1, score: &mut volcano_candidate_score, setting: &mut volcano_candidate_setting,
         },
