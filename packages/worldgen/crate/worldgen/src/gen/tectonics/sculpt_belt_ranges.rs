@@ -261,6 +261,13 @@ fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, tar
 pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) -> TectonicTopologySculptBeltRanges {
     let n = ctx.n;
     let tpl = ctx.tpl;
+    if tpl == T::Volcano {
+        return TectonicTopologySculptBeltRanges {
+            arc_scale: 0.0,
+            volcano_candidate_score: vec![0f32; n],
+            volcano_candidate_setting: vec![0u8; n],
+        };
+    }
     // --- 4B. Sculpt sharp branching FMG Mountain Ranges guided by REAL tectonic boundaries! ---
     let mut volcano_candidate_score = vec![0f32; n];
     let mut volcano_candidate_setting = vec![0u8; n];

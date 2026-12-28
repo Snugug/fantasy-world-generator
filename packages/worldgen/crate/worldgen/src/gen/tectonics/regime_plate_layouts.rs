@@ -1,4 +1,4 @@
-//! Plate layouts for the `shattered` and `fractious` tectonic regimes.
+//! Plate layouts for the `fractious` tectonic regime and shared geometry helpers.
 
 use super::add_plate::{pair_key, RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
@@ -15,64 +15,6 @@ pub(super) fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
     } else {
         h
     }
-}
-
-/// The continental fragments of `shattered`, on a jittered grid, all drifting apart from the centre.
-fn add_shattered_fragments(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let (sx, sy) = (args.span_x, args.span_y);
-    let frag_count = args.rng.int(6.0, 7.0) as usize;
-    let cols = if sx >= sy { 3usize } else { 2usize };
-    let rows = (frag_count as f64 / cols as f64).ceil();
-    let mut cont_plates: Vec<usize> = Vec::new();
-    for i in 0..frag_count {
-        let gx = (i % cols) as f64;
-        let gy = (i / cols) as f64;
-        let rng = &mut *args.rng;
-        let px = ((gx + 0.5 + rng.range(-0.18, 0.18)) / cols as f64) * sx * 0.72 + 0.14 * sx;
-        let py = ((gy + 0.5 + rng.range(-0.18, 0.18)) / rows) * sy * 0.68 + 0.16 * sy;
-        let dx = px - 0.5 * sx;
-        let dy = py - 0.5 * sy;
-        let len = hypot_or(dx, dy, 1.0);
-        let vx = (dx / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
-        let vy = (dy / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
-        let w = rng.range(0.84, 1.02);
-        cont_plates.push(ap.add_plate(args, PlateSpec {
-            cx: px, cy: py, crust_kind: Continental, vx, vy, weight: w, sub_seed_spread: 0.12,
-            tier: ContinentTier::Micro, hemisphere: 0,
-        }));
-    }
-    for i in 0..cont_plates.len() {
-        for j in i + 1..cont_plates.len() {
-            let k = pair_key(ap.plates[cont_plates[i]].id, ap.plates[cont_plates[j]].id);
-            ap.divergent_pairs.insert(k);
-        }
-    }
-}
-
-/// `shattered`: six or seven diverging micro-continents hemmed in by four oceanic plates.
-pub(super) fn add_shattered_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let (sx, sy) = (args.span_x, args.span_y);
-    add_shattered_fragments(args, ap);
-    let vy = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, PlateSpec {
-        cx: 0.00 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx: 0.82, vy, weight: 1.06, sub_seed_spread: 0.22,
-        tier: ContinentTier::None, hemisphere: 0,
-    });
-    let vy = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, PlateSpec {
-        cx: 1.00 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx: -0.82, vy, weight: 1.06, sub_seed_spread: 0.22,
-        tier: ContinentTier::None, hemisphere: 0,
-    });
-    let vx = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, PlateSpec {
-        cx: 0.50 * sx, cy: 1.00 * sy, crust_kind: Oceanic, vx, vy: -0.78, weight: 1.04, sub_seed_spread: 0.22,
-        tier: ContinentTier::None, hemisphere: 0,
-    });
-    let vx = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, PlateSpec {
-        cx: 0.50 * sx, cy: 0.00 * sy, crust_kind: Oceanic, vx, vy: 0.78, weight: 1.04, sub_seed_spread: 0.22,
-        tier: ContinentTier::None, hemisphere: 0,
-    });
 }
 
 /// The six continental plates of `fractious`, each drifting its own way; alternate pairs diverge.

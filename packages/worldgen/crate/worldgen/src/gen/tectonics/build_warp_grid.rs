@@ -14,6 +14,7 @@ pub const TECTONIC_TEMPLATES: &[LandmassTemplate] = &[
     LandmassTemplate::InlandSea,
     LandmassTemplate::Shattered,
     LandmassTemplate::Fractious,
+    LandmassTemplate::Volcano,
 ];
 
 /// `TECTONIC_TEMPLATES.has(tpl)`.
@@ -75,12 +76,12 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
             volcano_count: [8.0, 18.0],
         },
         LandmassTemplate::Shattered => &TectonicRegimeConfig {
-            target_land_frac: [0.22, 0.38],
+            target_land_frac: [0.23, 0.37],
             sea_ringed: true,
-            plate_count: [10.0, 13.0],
-            rift_clearance: 0.072,
-            orogeny_scale: 0.96,
-            island_arc_scale: 1.0,
+            plate_count: [10.0, 14.0],
+            rift_clearance: 0.0,
+            orogeny_scale: 0.88,
+            island_arc_scale: 0.88,
             volcano_count: [10.0, 22.0],
         },
         LandmassTemplate::Fractious => &TectonicRegimeConfig {
@@ -91,6 +92,15 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
             orogeny_scale: 1.0,
             island_arc_scale: 1.0,
             volcano_count: [12.0, 24.0],
+        },
+        LandmassTemplate::Volcano => &TectonicRegimeConfig {
+            target_land_frac: [0.12, 0.28],
+            sea_ringed: true,
+            plate_count: [3.0, 4.0],
+            rift_clearance: 0.0,
+            orogeny_scale: 1.0,
+            island_arc_scale: 0.0,
+            volcano_count: [4.0, 7.0],
         },
         other => panic!("not a tectonic template: {}", other.as_str()),
     }

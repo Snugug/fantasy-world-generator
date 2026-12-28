@@ -6,6 +6,8 @@ use super::extract_tectonic_boundaries::eval_plate_partition;
 use super::generate_tectonic_topology::GenerateTectonicTopologyArgs;
 use super::mediterranean_plan::MediterraneanPlan;
 use super::plate_boundaries::{plate_boundary_fields, BoundaryFields, PlateLayout};
+use super::sculpt_volcano::VolcanoAnchor;
+use super::volcano_plates::VolcanoRegime;
 use crate::core::{create_prng, derive_seed, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
 use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans};
 use crate::gen::noise::{create_noise_2d, Noise2D};
@@ -51,6 +53,9 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
     pub continents_strait_block: Option<Vec<u8>>,
     /// Planned macro-basin geometry for `mediterranean` / `inland-sea` worlds.
     pub mediterranean_plan: Option<MediterraneanPlan>,
+    /// Geomorphic regime and sculpted edifice anchors for the `volcano` template.
+    pub volcano_regime: Option<VolcanoRegime>,
+    pub volcano_anchors: Vec<VolcanoAnchor>,
 }
 
 /// Each cell's canonical position: `(cell_u, cell_v)` in the unit square (flipped as the plates
@@ -135,7 +140,7 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-noise"));
     let detail_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-detail"));
     let warp = build_warp_grid(span_x, span_y, &noise);
-    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, mediterranean_plan, .. } =
+    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, mediterranean_plan, volcano_regime, .. } =
         build_regime_plates(tpl, span_x, span_y, &mut rng);
     let frame = cell_frame(&args.gen.raw_nx, &args.gen.raw_ny, n, span_x, span_y, flip_x, flip_y);
     for hs in hotspots.iter_mut() {
@@ -155,7 +160,7 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
         flip_x, flip_y, divergent_pairs, cell_x, cell_y, cell_u, cell_v, plate_cells: pa.plate_cells, fields,
         hop_scale, blob_power, cont_blob_power, shelf_blob_power, island_blob_power, line_power,
         bfs_stamp: vec![0u32; n], bfs_change: vec![0f32; n], bfs_run_id: 0, continents_strait_block: None,
-        mediterranean_plan,
+        mediterranean_plan, volcano_regime, volcano_anchors: Vec::new(),
     }
 }
 

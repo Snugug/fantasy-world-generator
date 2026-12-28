@@ -204,7 +204,7 @@ fn shape_coasts(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, tpl: T, boun
         gen.modify(ModifyTarget::Land, 6.0, 0.78);
     } else if tpl == T::Atoll {
         gen.modify(ModifyTarget::Land, 1.0, 0.48);
-    } else if tpl == T::HighIsland || tpl == T::Volcano {
+    } else if tpl == T::HighIsland {
         gen.modify(ModifyTarget::Land, 6.0, 1.38);
     }
 }
