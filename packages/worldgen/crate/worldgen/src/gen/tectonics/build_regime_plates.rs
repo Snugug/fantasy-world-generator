@@ -1,6 +1,7 @@
 //! Tectonic regime plate layout and mantle hotspot seeding.
 
 use super::add_plate::{regime_plates_add_plate, RegimePlatesAddPlate};
+use super::archipelago_plates::add_archipelago_plates;
 use super::build_warp_grid::{Hotspot, InternalPlate, RiftAxis};
 use super::continents_plates::add_continents_plates;
 use super::mediterranean_plan::MediterraneanPlan;
@@ -49,6 +50,9 @@ fn populate_regime_plates(
         add_pangea_plates(args, ap);
     } else if template == T::OldWorld {
         add_old_world_plates(args, ap);
+    } else if template == T::Archipelago {
+        add_archipelago_plates(args, ap);
+        return (0, None);
     } else if template == T::Mediterranean || template == T::InlandSea {
         add_mediterranean_plates(args, ap);
     } else if template == T::Shattered {

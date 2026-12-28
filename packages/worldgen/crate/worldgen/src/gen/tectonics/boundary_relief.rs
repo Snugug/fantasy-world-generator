@@ -208,6 +208,7 @@ pub(super) fn sculpt_boundary_relief(
     volcano_candidate_setting: &mut [u8],
 ) {
     let is_cont = ctx.tpl == T::Continents || ctx.tpl == T::Continent;
+    let is_archipelago = ctx.tpl == T::Archipelago;
     let is_volcano = ctx.tpl == T::Volcano;
     let hotspot_dirs: Vec<[f64; 2]> = ctx
         .hotspots
@@ -222,12 +223,14 @@ pub(super) fn sculpt_boundary_relief(
         if !is_volcano {
             cell.continental_arc(ctx);
             let arc_rim_ok = cell.arc_rim_ok(ctx);
-            cell.island_arc(ctx, arc_rim_ok, arc_scale);
+            if !is_archipelago {
+                cell.island_arc(ctx, arc_rim_ok, arc_scale);
+            }
             cell.collision_seismicity(ctx);
             cell.rift_valley(ctx);
             cell.transform_scarp(ctx);
-            // Mantle hotspot volcanic chains
-            if arc_rim_ok {
+            // Mantle hotspot volcanic chains (archipelago sculpts its own non-fusing hotspot islands)
+            if arc_rim_ok && !is_archipelago {
                 for (hi, hs) in ctx.hotspots.iter().enumerate() {
                     cell.hotspot_chain(hi, hs, hotspot_dirs[hi]);
                 }
