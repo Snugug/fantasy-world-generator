@@ -102,7 +102,12 @@ pub(super) fn candidate_splices(base_s: f64, f: &Frame) -> Vec<f64> {
         }
     }
     if let Some(shore) = f.shore_s {
-        add(shore);
+        // Keep the exact dry bridge abutment even when it lies closer than 240 m to the station
+        // origin (clamping up to 240 m would push the splice back out into the sea/lake).
+        let s = shore.clamp(0.0, f.max_s);
+        if !cand_ss.iter().any(|&x| (x - s).abs() < 40.0) {
+            cand_ss.push(s);
+        }
     }
     cand_ss
 }

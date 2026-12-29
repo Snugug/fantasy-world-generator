@@ -13,22 +13,13 @@ import {
   findDrawnNameBoxFromSnapshot,
   queryVisibleSymbolFromSnapshot,
 } from './layer-mask.js';
+import {
+  cloneMapStyle,
+  type StudioRendererClientOptions,
+  type StudioRendererTransport,
+} from './studio-renderer-types.js';
 
-export interface StudioRendererTransport {
-  post(message: unknown, transfer?: Transferable[]): void;
-  captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }>;
-}
-
-export interface StudioRendererClientOptions {
-  /** Canvas transferred to `world.worker.ts` as an `OffscreenCanvas` for pure-Rust WebGL2 rendering. */
-  renderCanvas: HTMLCanvasElement;
-  /** Optional transparent `<canvas content="drawable">` overlay for native Chrome 157+ HTML-in-Canvas. */
-  htmlOverlayCanvas?: HTMLCanvasElement | null;
-  initialStyle: MapStyleSpec;
-  transport: StudioRendererTransport;
-  /** Invoked whenever in-flight frame or RTT tile pending count changes. */
-  onPendingTilesChange?: (pendingCount: number) => void;
-}
+export type { StudioRendererClientOptions, StudioRendererTransport };
 
 /**
  * Main-thread thin proxy for the pure-Rust/WASM GPU-First WebGL2 engine running inside
@@ -61,7 +52,7 @@ export class StudioRendererClient implements MapRendererLike {
   private disposed = false;
 
   constructor(opts: StudioRendererClientOptions) {
-    this.style = cloneStyle(opts.initialStyle);
+    this.style = cloneMapStyle(opts.initialStyle);
     this.transport = opts.transport;
     this.onPendingTilesChange = opts.onPendingTilesChange ?? null;
     const cssW = Math.max(1, opts.renderCanvas.clientWidth || opts.renderCanvas.width || 800);
@@ -104,7 +95,7 @@ export class StudioRendererClient implements MapRendererLike {
   }
 
   setStyle(nextStyle: MapStyleSpec): void {
-    this.style = cloneStyle(nextStyle);
+    this.style = cloneMapStyle(nextStyle);
     this.sceneDirty = true;
     const mask = encodeStyleVisibilityMask(this.style);
     const frameSeq = this.allocateFrameSeq();
@@ -337,14 +328,4 @@ export class StudioRendererClient implements MapRendererLike {
     });
     return frameSeq;
   }
-}
-
-function cloneStyle(style: MapStyleSpec): MapStyleSpec {
-  return {
-    ...style,
-    backgroundColor: [...style.backgroundColor] as [number, number, number, number],
-    globals: style.globals ? { ...style.globals } : undefined,
-    layers: style.layers.map((l) => ({ ...l, uniforms: l.uniforms ? { ...l.uniforms } : undefined })),
-    postProcess: style.postProcess?.map((p) => ({ ...p, uniforms: p.uniforms ? { ...p.uniforms } : undefined })),
-  };
 }

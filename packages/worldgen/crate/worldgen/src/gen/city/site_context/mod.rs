@@ -46,6 +46,7 @@ mod site_build;
 mod site_frame;
 mod site_hub;
 mod site_hub_corridor;
+mod site_hub_terminus;
 mod site_queries;
 pub mod spring_sanctuary;
 mod station_layout_eval;

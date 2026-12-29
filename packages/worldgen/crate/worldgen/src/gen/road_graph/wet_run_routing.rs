@@ -153,6 +153,17 @@ impl WetRunRouter<'_> {
                 }
                 push_pt_dedup(clean, b0);
                 push_pt_dedup(clean, b1);
+                // When the tightest crossing lies upstream of `run.end`, continue along the far
+                // bank (`b1` -> `exit_dry`) instead of jumping straight across the river to `exit_dry`.
+                let after_start = run.start + cut_k + 1;
+                if after_start <= run.end {
+                    let mut after_pts: Vec<Point2D> = Vec::new();
+                    self.deflect_onto_bank(after_start..=run.end, b1, &mut after_pts);
+                    smooth_deflected_bank_run(self.state, self.idx, &mut after_pts, self.min_bridge_w);
+                    for pt in after_pts {
+                        push_pt_dedup(clean, pt);
+                    }
+                }
             } else {
                 for pt in deflected_pts {
                     push_pt_dedup(clean, pt);

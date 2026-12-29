@@ -54,7 +54,7 @@ impl Solver<'_, '_> {
 }
 
 /// A way round from one heading to another: a turn on one circle, a straight, a turn on another.
-struct WayRound {
+pub(super) struct WayRound {
     /// For each turn: its centre, whether it is to the left, and the headings it runs between.
     turns: [(Pt, bool, f64, f64); 2],
     r: f64,
@@ -71,6 +71,29 @@ impl WayRound {
         let mut pts = turn_points(t0, self.r).chain(along).chain(turn_points(t1, self.r));
         !pts.any(|p| obs.point_blocked(p[0], p[1], SOFT_MARGIN_M))
     }
+
+    /// Samples this Dubins curve uniformly from `p0` to `p1` at approximately `step_m` spacing.
+    pub(super) fn sample(&self, p0: Pt, p1: Pt, step_m: f64) -> Vec<Pt> {
+        let [t0, t1] = self.turns;
+        let (a, b) = (on_circle(t0.0, t0.1, t0.3, self.r), on_circle(t1.0, t1.1, t1.2, self.r));
+        let straight = crate::math::len2(b[0] - a[0], b[1] - a[1]);
+        let n_str = ((straight / step_m).ceil() as usize).max(1);
+        let along = (0..=n_str).map(|k| k as f64 / n_str as f64).map(|t| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        let mut out: Vec<Pt> = Vec::new();
+        let mut push = |p: Pt| {
+            if out.last().is_none_or(|&q| crate::math::len2(p[0] - q[0], p[1] - q[1]) >= 1.5) {
+                out.push(p);
+            }
+        };
+        push(p0);
+        for p in turn_points_step(t0, self.r, step_m).chain(along).chain(turn_points_step(t1, self.r, step_m)) {
+            push(p);
+        }
+        if out.last().is_some_and(|&q| crate::math::len2(p1[0] - q[0], p1[1] - q[1]) >= 1e-3) {
+            out.push(p1);
+        }
+        out
+    }
 }
 
 /// The point on the circle round `c` (of radius `r`, turned round to the left or not) where the
@@ -86,9 +109,14 @@ fn turned(left: bool, h0: f64, h1: f64) -> f64 {
 }
 
 /// Points along the turn `(c, left, h0, h1)`.
-fn turn_points((c, left, h0, h1): (Pt, bool, f64, f64), r: f64) -> impl Iterator<Item = Pt> {
+fn turn_points(turn: (Pt, bool, f64, f64), r: f64) -> impl Iterator<Item = Pt> {
+    turn_points_step(turn, r, STEP_M)
+}
+
+/// Points along the turn `(c, left, h0, h1)` spaced by `step_m`.
+fn turn_points_step((c, left, h0, h1): (Pt, bool, f64, f64), r: f64, step_m: f64) -> impl Iterator<Item = Pt> {
     let sweep = turned(left, h0, h1);
-    let n = ((sweep * r / STEP_M).ceil() as usize).max(1);
+    let n = ((sweep * r / step_m).ceil() as usize).max(1);
     let sign = if left { 1.0 } else { -1.0 };
     (0..=n).map(move |k| on_circle(c, left, h0 + sign * sweep * k as f64 / n as f64, r))
 }
@@ -102,7 +130,7 @@ fn centre(p: Pt, h: f64, left: bool, r: f64) -> Pt {
 
 /// The four ways round from `(p0, h0)` to `(p1, h1)` at radius `r` (left or right, straight, left
 /// or right) that exist and turn no more than half round on either circle.
-fn ways_round((p0, h0): (Pt, f64), (p1, h1): (Pt, f64), r: f64) -> [Option<WayRound>; 4] {
+pub(super) fn ways_round((p0, h0): (Pt, f64), (p1, h1): (Pt, f64), r: f64) -> [Option<WayRound>; 4] {
     [(true, true), (false, false), (true, false), (false, true)].map(|(l0, l1)| {
         let (c0, c1) = (centre(p0, h0, l0, r), centre(p1, h1, l1, r));
         let d = [c1[0] - c0[0], c1[1] - c0[1]];

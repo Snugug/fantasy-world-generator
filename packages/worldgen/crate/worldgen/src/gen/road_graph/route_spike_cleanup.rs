@@ -61,7 +61,10 @@ impl SpikeCleanup<'_> {
             for j in (i + 2..=max_j).rev() {
                 if j + 1 < cur.len() && segs_properly_cross(cur[i], cur[i + 1], cur[j], cur[j + 1]) {
                     let d_span = haversine_meters(cur[i][0], cur[i][1], cur[j + 1][0], cur[j + 1][1], self.r);
-                    if d_span <= 900.0 && !self.lake_idx.segment_crosses_any_lake(cur[i], cur[j + 1]) {
+                    if d_span <= 900.0
+                        && !self.lake_idx.segment_crosses_any_lake(cur[i], cur[j + 1])
+                        && (d_span <= 180.0 || !seg_has_river_water(self.idx, cur[i], cur[j + 1], self.r, self.min_bridge_w))
+                    {
                         return Some(j + 1);
                     }
                 }
@@ -89,9 +92,11 @@ impl SpikeCleanup<'_> {
                 let ang = turn_angle_deg(prev, cur[i], cur[i + 1]);
                 let leg1 = haversine_meters(prev[0], prev[1], cur[i][0], cur[i][1], r);
                 let leg2 = haversine_meters(cur[i][0], cur[i][1], cur[i + 1][0], cur[i + 1][1], r);
+                let shortcut_m = haversine_meters(prev[0], prev[1], cur[i + 1][0], cur[i + 1][1], r);
                 if ang > 128.0
                     && leg1.min(leg2) <= 450.0
                     && !lake_idx.segment_crosses_any_lake(prev, cur[i + 1])
+                    && (shortcut_m <= 180.0 || !seg_has_river_water(self.idx, prev, cur[i + 1], r, self.min_bridge_w))
                 {
                     i += 1;
                     changed = true;

@@ -3,6 +3,8 @@
 
 use super::rail_approach_curve::{eval_with_end_tangents, ApproachObstacles, CurveMetrics};
 use super::rail_approach_grid::eval_hermite;
+use super::rail_approach_helpers::ACCEPTABLE_RADIUS_M;
+use super::rail_approach_reach::ways_round;
 use crate::gen::city::geom_helpers::Pt;
 
 /// The best curve found so far, by `CurveMetrics::cost`.
@@ -111,6 +113,21 @@ fn plaza_detour(leg: &Leg, c: &ChordFrame, obs: &ApproachObstacles, margin: f64,
     }
 }
 
+/// Constant-radius Dubins candidates (turn + straight + turn) for wide-angle S-curves and
+/// reverse-heading approaches that pinch single/1-waypoint cubic Hermites.
+fn dubins_sweep(leg: &Leg, obs: &ApproachObstacles, margin: f64, best: &mut Best) {
+    let h0 = f64::atan2(leg.t0[1], leg.t0[0]);
+    let h1 = f64::atan2(leg.t1[1], leg.t1[0]);
+    for &r in &[260.0_f64, 220.0, 185.0, 160.0, ACCEPTABLE_RADIUS_M] {
+        for way in ways_round((leg.p0, h0), (leg.p1, h1), r).into_iter().flatten() {
+            leg.offer(way.sample(leg.p0, leg.p1, 20.0), obs, margin, best);
+        }
+        if best.m.is_ideal() {
+            return;
+        }
+    }
+}
+
 pub(super) fn search_hermite_and_waypoint(
     p0: Pt,
     t0: Pt,
@@ -128,6 +145,9 @@ pub(super) fn search_hermite_and_waypoint(
         waypoint_sweep(&leg, &c, obs, margin, &mut best);
         if obs.check_plaza && !best.m.is_acceptable() {
             plaza_detour(&leg, &c, obs, margin, &mut best);
+        }
+        if !best.m.is_acceptable() {
+            dubins_sweep(&leg, obs, margin, &mut best);
         }
     }
     (best.pts, best.m, best.cost)

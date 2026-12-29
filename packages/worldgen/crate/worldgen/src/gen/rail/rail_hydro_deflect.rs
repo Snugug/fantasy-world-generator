@@ -99,23 +99,52 @@ fn in_ocean_or_lake(w: &Waters, p: Point2D) -> bool {
         || (!w.dry.is_dry_land(p[0], p[1]) && (!w.rivers.bbox_has_hydro(p, p, 14.0) || w.river_at(p, 14.0).is_none()))
 }
 
-/// Moves each open-air interior point in the sea or a lake onto dry land, then eases the moved
-/// points toward their neighbours where that stays dry.
+/// Moves each contiguous open-air run in sea or lake water onto dry land, **only** when every
+/// point in that run can be projected ashore (a coastal/cove graze). Genuine open-sea or wide-lake
+/// bridge crossings (where mid-crossing points have no shore within reach) are left untouched on
+/// their smooth bridge alignment so shore-adjacent bridge vertices are never torn sideways into
+/// sharp abutment kinks.
 fn pull_points_ashore(w: &Waters, line: &mut TrackLine) {
     let (pts, tun) = (&mut line.pts, &line.tun);
-    let mut moved = vec![false; pts.len()];
-    for i in 1..pts.len().saturating_sub(1) {
+    let n = pts.len();
+    let mut moved = vec![false; n];
+    let mut i = 1usize;
+    while i < n.saturating_sub(1) {
         if tun[i - 1] || tun[i] || !in_ocean_or_lake(w, pts[i]) {
+            i += 1;
             continue;
         }
-        if let Some(p) = w.project_out_of_ocean_or_lake(pts[i], pts[i - 1], pts[i + 1]) {
-            pts[i] = p;
-            moved[i] = true;
+        let run_start = i;
+        while i < n.saturating_sub(1) && !tun[i - 1] && !tun[i] && in_ocean_or_lake(w, pts[i]) {
+            i += 1;
+        }
+        let run_end = i;
+        let mut projected: Vec<Point2D> = Vec::with_capacity(run_end - run_start);
+        let mut all_ashore = true;
+        for k in run_start..run_end {
+            match w.project_out_of_ocean_or_lake(pts[k], pts[k - 1], pts[k + 1]) {
+                Some(p) => projected.push(p),
+                None => {
+                    all_ashore = false;
+                    break;
+                }
+            }
+        }
+        if all_ashore {
+            for (offset, p) in projected.into_iter().enumerate() {
+                pts[run_start + offset] = p;
+                moved[run_start + offset] = true;
+            }
         }
     }
     if !moved.iter().any(|&m| m) {
         return;
     }
+    smooth_pulled_points(w, pts, tun, &moved);
+}
+
+/// Eases points moved ashore toward their neighbours where that stays dry.
+fn smooth_pulled_points(w: &Waters, pts: &mut [Point2D], tun: &[bool], moved: &[bool]) {
     for _ in 0..3 {
         let prev = pts.to_vec();
         for i in 1..pts.len() - 1 {
@@ -144,7 +173,7 @@ fn bend_round_coves(w: &Waters, line: &TrackLine) -> (TrackLine, bool) {
     out.push(line.pts[0], false);
     for (k, &tun) in line.tun.iter().enumerate() {
         let (a, b) = (line.pts[k], line.pts[k + 1]);
-        if tun || !w.dry.bbox_may_have_water(a, b) {
+        if tun || !w.dry.bbox_may_have_water(a, b) || in_ocean_or_lake(w, a) || in_ocean_or_lake(w, b) {
             out.push(b, tun);
             continue;
         }

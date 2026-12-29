@@ -144,54 +144,84 @@ fn unit_resolve_agrarian_regime_climate_and_river_gates() {
     );
 }
 
-#[test]
-fn seed_2026_lindoromen_has_no_rice_paddies() {
-    let state = seed_2026_world();
-    let lindoromen = state
-        .settlements
-        .iter()
-        .find(|s| s.name == "Lindoromen")
-        .expect("default seed 2026 world must contain Lindoromen");
-    let cell = lindoromen.cell_id as usize;
-    let biome = BIOMES[state.cells.biome_id[cell] as usize];
-    let precip = state.cells.precip_mm[cell] as f64;
-    let temp = state.cells.temp_mean_c[cell] as f64;
-    eprintln!(
-        "Lindoromen (#{} cell={}): biome={biome:?}, temp={temp:.2}C, precip={precip:.1}mm, flux={:.2}",
-        lindoromen.id, cell, state.cells.runoff_flux[cell]
-    );
-
-    let land_use = state.cells.rural_land_use.as_ref().expect("rural_land_use");
+fn assert_dry_asian_settlement_has_no_paddy(
+    state: &WorldState,
+    land_use: &[u8],
+    caches: &CityCaches,
+    sett: &fmg_worldgen::core::Settlement,
+) -> bool {
+    let cell = sett.cell_id as usize;
     assert_ne!(
         land_use[cell],
         RuralLandUseKind::ArablePaddy as u8,
-        "Lindoromen's cell must not be classified as ArablePaddy"
+        "Dry riverless temperate-forest settlement {}#{} must not be classified as ArablePaddy",
+        sett.name,
+        sett.id
     );
-
-    let caches = CityCaches::new();
-    let geom = synthesize_settlement_geometry(state, lindoromen, &caches);
-    let belt = geom.peri_urban.as_ref().expect("Lindoromen must have a peri-urban belt");
+    let geom = synthesize_settlement_geometry(state, sett, caches);
+    let Some(belt) = geom.peri_urban.as_ref() else { return false };
     assert_ne!(
         belt.regime,
         AgrarianRegime::RicePaddy,
-        "Lindoromen (dry riverless TemperateDeciduousForest) must not get RicePaddy regime"
+        "Dry riverless TemperateDeciduousForest settlement {}#{} must not get RicePaddy regime",
+        sett.name,
+        sett.id
     );
-
     for area in &belt.ground_areas {
         assert_ne!(
             area.kind,
             CityGroundKind::Paddy,
-            "Lindoromen must have zero Paddy peri-urban parcels (found {:?})",
+            "Dry riverless settlement {}#{} must have zero Paddy peri-urban parcels (found {:?})",
+            sett.name,
+            sett.id,
             area.detail_label
         );
         if let Some(Some(ref label)) = area.detail_label {
             let lower = label.to_ascii_lowercase();
             assert!(
                 !lower.contains("wet rice") && !lower.contains("glutinous rice") && !lower.contains("paddy"),
-                "Lindoromen must not emit wet-rice/paddy label, found {label:?}"
+                "Dry riverless settlement {}#{} must not emit wet-rice/paddy label, found {label:?}",
+                sett.name,
+                sett.id
             );
         }
     }
+    true
+}
+
+#[test]
+fn seed_2026_dry_temperate_asian_settlements_have_no_rice_paddies() {
+    let state = seed_2026_world();
+    let river_idx = get_river_crossing_index(state);
+    let land_use = state.cells.rural_land_use.as_ref().expect("rural_land_use");
+    let caches = CityCaches::new();
+
+    let dry_temperate_asian: Vec<_> = state
+        .settlements
+        .iter()
+        .filter(|s| {
+            let cell = s.cell_id as usize;
+            let biome = BIOMES[state.cells.biome_id[cell] as usize];
+            let precip = state.cells.precip_mm[cell] as f64;
+            let cid = state.cells.culture_id[cell] as u32;
+            let style = state.cultures.iter().find(|cu| cu.id == cid).map(|cu| cu.architectural_style);
+            let is_asian = matches!(style, Some(S::EastAsian | S::SouthAsian | S::SoutheastAsian));
+            let has_river = river_idx.query_river_water(s.lon, s.lat, 1200.0, 0.0).is_some();
+            is_asian && biome == B::TemperateDeciduousForest && precip < RICE_PADDY_MONSOON_MIN_PRECIP_MM && !has_river
+        })
+        .collect();
+
+    assert!(
+        dry_temperate_asian.len() >= 5,
+        "seed 2026 must contain dry riverless temperate-forest East/South/Southeast Asian settlements to audit, found {}",
+        dry_temperate_asian.len()
+    );
+
+    let checked_belts = dry_temperate_asian
+        .into_iter()
+        .filter(|sett| assert_dry_asian_settlement_has_no_paddy(state, land_use, &caches, sett))
+        .count();
+    assert!(checked_belts >= 5, "expected at least 5 dry temperate-forest Asian settlements with peri-urban belts, got {checked_belts}");
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub(crate) mod open_edge_super_domain;
 pub mod place_candidate_burg;
 pub mod promote_inland_seats;
 pub mod rendered_dry_land;
+mod rendered_dry_land_build;
 pub mod rendered_dry_land_index;
 pub mod resolve_settlement_anchor;
 pub mod settlement_anchors;

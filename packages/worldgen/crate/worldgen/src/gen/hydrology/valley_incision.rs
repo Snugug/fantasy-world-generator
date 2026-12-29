@@ -29,7 +29,7 @@ pub fn incise_all_river_valleys(
     let mut active = vec![true; polylines.len()];
     let mut uphill = vec![0.0_f64; polylines.len()];
     let mut near_dirty = vec![false; n_cells];
-    for _ in 0..34 {
+    for _ in 0..128 {
         let fixes = ground_fixes(state, tg.get(state), (&polylines, &poly_cells), &active, &mut uphill);
         if fixes.max_uphill <= 0.70 || (fixes.caps.is_empty() && fixes.floors.is_empty()) {
             break;

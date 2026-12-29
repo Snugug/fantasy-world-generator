@@ -1,7 +1,7 @@
 //! Stretch-level rerouting onto existing roads (`LinkLine`) split out of `reroute_onto_existing_road.rs`.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::{surface_rank, REDUNDANT_DETOUR_RATIO};
+use super::{surface_rank, REDUNDANT_DETOUR_RATIO, UPGRADE_SEARCH_BOUND_RATIO};
 use super::find_upgrade_line::{move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
 use super::reroute_onto_existing_road::{with_reroute_scratch, Reroute};
 use super::run_paved_step::without_loops;
@@ -221,6 +221,37 @@ impl LinkLine<'_> {
         })
     }
 
+    /// Extended `(REDUNDANT_DETOUR_RATIO, UPGRADE_SEARCH_BOUND_RATIO]` trail reroutes are only
+    /// accepted when the trail remnant sits between two consecutive settlements already directly
+    /// connected by a paved highway (no intermediate towns on either branch), matching
+    /// `find_upgrade_line`'s `UPGRADE_SEARCH_BOUND_RATIO` reuse bound.
+    fn allows_extended_trail_bypass(&self, net: &LandNetwork, start: usize, e: usize, alt: &[usize]) -> bool {
+        let is_paved = |u: usize, v: usize| {
+            net.surface_of_edge.surface(&road_edge_key(u, v)) == Some(RoadSurface::PavedRoad)
+        };
+        if !alt.windows(2).all(|w| is_paved(w[0], w[1]))
+            || self.cells[start + 1..=e].iter().any(|&c| self.pass.sett.mask[c] != 0)
+            || alt[1..alt.len() - 1].iter().any(|&c| self.pass.sett.mask[c] != 0)
+        {
+            return false;
+        }
+        let mut s_lo = start;
+        while s_lo > 0 && self.pass.sett.mask[self.cells[s_lo]] == 0 {
+            if !is_paved(self.cells[s_lo - 1], self.cells[s_lo]) {
+                return false;
+            }
+            s_lo -= 1;
+        }
+        let mut s_hi = e + 1;
+        while s_hi + 1 < self.cells.len() && self.pass.sett.mask[self.cells[s_hi]] == 0 {
+            if !is_paved(self.cells[s_hi], self.cells[s_hi + 1]) {
+                return false;
+            }
+            s_hi += 1;
+        }
+        true
+    }
+
     /// tryStretch(start, e): give up edges start..=e of the line for other road, if allowed.
     pub(super) fn try_stretch(&self, net: &mut LandNetwork, users: &mut EdgeUsers, start: usize, e: usize, tracked_box: &mut [f64; 4]) -> bool {
         let (cells, keys) = (self.cells, self.keys);
@@ -238,7 +269,8 @@ impl LinkLine<'_> {
                 min_tier = sf;
             }
         }
-        let alt_limit = [REDUNDANT_DETOUR_RATIO * run_km, self.pass.small_loop_km - run_km, 0.0]
+        let detour_ratio = if stretch_is_all_trail { UPGRADE_SEARCH_BOUND_RATIO } else { REDUNDANT_DETOUR_RATIO };
+        let alt_limit = [detour_ratio * run_km, self.pass.small_loop_km - run_km, 0.0]
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
@@ -247,26 +279,24 @@ impl LinkLine<'_> {
             return false;
         }
         let Some(alt) = self.alternative_road(net, run_keys, min_tier, (from, to), limit, tracked_box) else { return false };
-        let mut alt_km = 0.0;
-        for q in 0..alt.len() - 1 {
-            alt_km += self.pass.km(alt[q], alt[q + 1]);
+        let alt_km: f64 = alt.windows(2).map(|w| self.pass.km(w[0], w[1])).sum();
+        let base_alt_limit = f64::max(REDUNDANT_DETOUR_RATIO * run_km, self.pass.small_loop_km - run_km);
+        if alt_km > base_alt_limit * (1.0 + 1e-12) && !self.allows_extended_trail_bypass(net, start, e, &alt) {
+            return false;
         }
         let mut joined: Vec<usize> = cells[..start].to_vec();
         joined.extend_from_slice(&alt);
         joined.extend_from_slice(&cells[e + 2..]);
         let next = without_loops(&joined);
-        let mut next_km = 0.0;
-        for q in 0..next.len() - 1 {
-            next_km += self.pass.km(next[q], next[q + 1]);
-        }
-        let is_small_trail_loop = stretch_is_all_trail && run_km + alt_km <= self.pass.small_loop_km * (1.0 + 1e-12);
-        let max_line_ratio = if is_small_trail_loop { 1.75 } else { REDUNDANT_DETOUR_RATIO };
-        if next_km > max_line_ratio * self.line_km * (1.0 + 1e-12) {
+        let next_km: f64 = next.windows(2).map(|w| self.pass.km(w[0], w[1])).sum();
+        if next_km > REDUNDANT_DETOUR_RATIO * self.line_km * (1.0 + 1e-12) {
             return false;
         }
         let kept: FxHashSet<usize> = next.iter().copied().collect();
-        let stranded = self.strands_a_town(net, users, run_keys, &kept, (start, e));
-        if stranded || next[0] != cells[0] || next[next.len() - 1] != cells[cells.len() - 1] {
+        if self.strands_a_town(net, users, run_keys, &kept, (start, e))
+            || next[0] != cells[0]
+            || next[next.len() - 1] != cells[cells.len() - 1]
+        {
             return false;
         }
         move_link(users, net, self.li, next);
