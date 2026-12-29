@@ -27,9 +27,11 @@ void main() {
     return;
   }
 
-  float px_per_unit = tile.extra.w > 0.0
-    ? (512.0 * exp2(frame.zoom) * tile.extra.w)
-    : ((512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0);
+  float z_oct = floor(frame.zoom);
+  float px_per_unit_oct = tile.extra.w > 0.0
+    ? (512.0 * exp2(z_oct) * tile.extra.w)
+    : ((512.0 * exp2(z_oct - tile.tile_coord.z)) / 4096.0);
+  float px_per_unit = px_per_unit_oct * exp2(frame.zoom - z_oct);
   float phys_width_px = max(0.05, pv.fmeta.z * px_per_unit);
   int line_kind = int(floor(pv.fmeta.w + 0.5));
   float z = frame.zoom;
@@ -85,7 +87,7 @@ void main() {
 
   v_uv = pv.uv;
   v_fmeta = vec4(pv.fmeta.x, pv.fmeta.y, pv.fmeta.w, subpixel_alpha);
-  v_lineMetrics = vec2(pv.uv.x * px_per_unit, geom_width_px * 0.5);
+  v_lineMetrics = vec2(pv.uv.x * px_per_unit_oct, geom_width_px * 0.5);
   gl_Position = tile.tile_matrix * vec4(offset_pos, 0.0, 1.0);
 }
 "#;
@@ -103,9 +105,9 @@ vec3 street_pass_color(vec3 kerb, vec3 road, float core, bool pass_casing, bool 
   return mix(kerb, road, core);
 }
 
-vec3 wall_core_color(int line_kind, int idx, float s_px, float half_w) {
+vec3 wall_core_color(int line_kind, int idx, float s_oct) {
   if (line_kind == 10) {
-    float merlon = 1.0 - smoothstep(0.45, 0.65, fract(s_px / max(8.0, half_w * 2.4)));
+    float merlon = eval_octave_dash(s_oct, 17.0, 8.0, 0.55, 0.45);
     return mix(vec3(0.62, 0.58, 0.53), vec3(0.78, 0.74, 0.68), merlon * 0.35);
   }
   if (line_kind == 11) return vec3(0.55, 0.53, 0.49);
@@ -136,7 +138,7 @@ void main() {
   if (pass_over && (line_kind != 3 && line_kind != 7)) discard;
 
   float abs_y = abs(v_uv.y);
-  float s_px = v_lineMetrics.x;
+  float s_oct = v_lineMetrics.x;
   float half_w = max(v_lineMetrics.y, 1.0);
   float aa_y = clamp(0.65 / half_w, 0.015, 0.22);
 
@@ -148,7 +150,7 @@ void main() {
     vec3 rail_dark = vec3(0.07, 0.09, 0.12);
     vec3 rail_sleeper = mix(rail_dark, vec3(0.32, 0.29, 0.26), 0.34);
     vec3 rail_light = vec3(0.98, 0.99, 1.0);
-    vec3 d = eval_rail_detail(abs_y, v_lineMetrics.y, s_px);
+    vec3 d = eval_rail_detail(abs_y, v_lineMetrics.y, s_oct);
     float tie = line_kind == 41 ? 0.0 : d.y;
     float base_a = mask * v_fmeta.w * tile.tile_coord.w;
     vec4 out_c = vec4(mix(mix(rail_light, rail_sleeper, tie), rail_dark, d.z), 0.98 * base_a);
@@ -177,8 +179,7 @@ void main() {
     float core = 1.0 - smoothstep(0.56 - aa_y, 0.56 + aa_y, abs_y);
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 road = vec3(0.85, 0.53, 0.20);
-    float dash_period = max(16.0, half_w * 1.4);
-    float center_dash = (1.0 - smoothstep(0.08, 0.15, abs_y)) * step(0.45, fract(s_px / dash_period)) * smoothstep(3.5, 5.0, half_w);
+    float center_dash = (1.0 - smoothstep(0.08, 0.15, abs_y)) * eval_octave_dash(s_oct, 16.0, 16.0, 0.55, 0.45) * smoothstep(3.5, 5.0, half_w);
     road = mix(road, kerb, center_dash * 0.22);
     col = street_pass_color(kerb, road, core, pass_casing, pass_deck);
     if (pass_deck) mask = core;
@@ -195,9 +196,10 @@ void main() {
     float deck = 1.0 - smoothstep(0.56 - aa_y, 0.56 + aa_y, abs_y);
     vec3 parapet = vec3(0.20, 0.11, 0.06);
     vec3 deck_col = vec3(0.86, 0.56, 0.23);
-    float jp = max(14.0, half_w * 1.2);
-    float jh = max(0.8, jp * 0.055);
-    float joint = (1.0 - smoothstep(jh, jh + 0.8, abs(mod(s_px, jp) - jp * 0.5))) * smoothstep(3.0, 4.5, half_w);
+    vec3 jst = line_octave_state(s_oct, 16.0);
+    float jp_eff = frame.zoom >= 16.0 ? (14.0 * jst.y) : 14.0;
+    float jh = max(0.8, jp_eff * 0.055);
+    float joint = eval_octave_tick(s_oct, 16.0, 14.0, jh, jh + 0.8) * smoothstep(3.0, 4.5, half_w);
     col = mix(parapet, mix(deck_col, parapet, joint * 0.18), deck);
   } else if (line_kind == 4) {
     alpha = 0.95;
@@ -205,8 +207,8 @@ void main() {
     col = street_pass_color(CITY_PALETTES[idx].roof_b * 0.55, CITY_PALETTES[idx].roof_a, core, pass_casing, pass_deck);
     if (pass_deck) mask = core;
   } else if (line_kind == 5) {
-    alpha = 0.88;
-    if (fract(s_px / max(10.0, half_w * 3.2)) > 0.56) discard;
+    alpha = 0.88 * eval_octave_dash(s_oct, 17.0, 10.0, 0.56, 0.40);
+    if (alpha < 0.02) discard;
     col = mix(vec3(0.18, 0.14, 0.12), CITY_PALETTES[idx].accent, 1.0 - smoothstep(0.60 - aa_y, 0.60 + aa_y, abs_y));
   } else if (line_kind == 6) {
     float core = 1.0 - smoothstep(0.58 - aa_y, 0.58 + aa_y, abs_y);
@@ -278,15 +280,15 @@ void main() {
     vec3 edge_ink = vec3(0.16, 0.14, 0.12);
     vec3 core_col = vec3(0.56, 0.52, 0.47);
     if (line_kind == 19) {
-      float period = max(14.0, half_w * 3.8);
-      float phase = fract(s_px / period);
-      float gap_roll = fract(sin(floor(s_px / period) * 91.7 + v_fmeta.x * 13.1) * 43758.5453);
+      float s_ruin = s_oct * exp2(15.0 - floor(frame.zoom));
+      float phase = fract(s_ruin / 14.0);
+      float gap_roll = fract(sin(floor(s_ruin / 14.0) * 91.7 + v_fmeta.x * 13.1) * 43758.5453);
       if (phase > 0.72 || (gap_roll > 0.74 && phase > 0.44)) discard;
       core_col = mix(vec3(0.82, 0.79, 0.72), CITY_PALETTES[idx].flora * 0.70, gap_roll * 0.14);
       edge_ink = vec3(0.18, 0.17, 0.15);
       alpha = 0.96;
     } else {
-      core_col = wall_core_color(line_kind, idx, s_px, half_w);
+      core_col = wall_core_color(line_kind, idx, s_oct);
     }
     col = mix(edge_ink, core_col, core);
   } else if (line_kind == 20) {
@@ -299,8 +301,8 @@ void main() {
     alpha = 0.65;
     col = frame.theme_mode == 1u ? vec3(0.26, 0.19, 0.13) : vec3(0.24, 0.23, 0.25);
   } else {
-    alpha = 0.82;
-    if (fract(s_px / 8.0) > 0.55) discard;
+    alpha = 0.82 * eval_octave_dash(s_oct, 30.0, 8.0, 0.55, 0.35);
+    if (alpha < 0.02) discard;
     col = mix(CITY_PALETTES[idx].accent, vec3(0.22, 0.18, 0.15), 0.45);
   }
 

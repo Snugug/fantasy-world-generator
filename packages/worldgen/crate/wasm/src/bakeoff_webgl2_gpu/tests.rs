@@ -420,3 +420,131 @@ fn label_index_stream_uploads_only_when_the_buffer_would_change() {
     assert!(stream.needs_upload(7, &[0, 1, 5]), "changed indices must be sent");
     assert!(stream.needs_upload(8, &[0, 1, 5]), "a new buffer holds nothing yet");
 }
+
+fn test_smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn test_octave_state(d_merc: f64, z: f64, z_phys: f64) -> (f64, f64, f64) {
+    let z_oct = z.floor();
+    let s_oct = d_merc * 512.0 * 2.0_f64.powf(z_oct);
+    let lock_oct = z_oct.min(z_phys);
+    let s_lock = s_oct * 2.0_f64.powf(lock_oct - z_oct);
+    let scale_lock = 2.0_f64.powf(z - lock_oct);
+    let frac_lock = if z < z_phys { z - z_oct } else { 0.0 };
+    (s_lock, scale_lock, frac_lock)
+}
+
+fn test_octave_offsets(s_lock: f64, scale_lock: f64, period: f64) -> (f64, f64) {
+    let glsl_mod = |x: f64, y: f64| x - y * (x / y).floor();
+    let half_p = period * 0.5;
+    let u0 = (glsl_mod(s_lock + half_p, period) - half_p) * scale_lock;
+    let u1 = (glsl_mod(s_lock, period) - half_p) * scale_lock;
+    (u0, u1)
+}
+
+fn eval_cased_core_cpu(d_merc: f64, z: f64, period: f64, core_len: f64, core_r: f64) -> f64 {
+    let (s_lock, scale_lock, frac_lock) = test_octave_state(d_merc, z, 30.0);
+    let (u0, u1) = test_octave_offsets(s_lock, scale_lock, period);
+    let odd_t = test_smoothstep(0.28, 0.92, frac_lock);
+    let seg0 = (core_len * 0.5 - core_r).max(0.0);
+    let c0 = 1.0 - test_smoothstep(core_r - 0.35, core_r + 0.35, (u0.abs() - seg0).max(0.0));
+    let odd_len = core_len * 0.35 + (core_len - core_len * 0.35) * odd_t;
+    let seg1 = (odd_len * 0.5 - core_r).max(0.0);
+    let c1 = (1.0 - test_smoothstep(core_r - 0.35, core_r + 0.35, (u1.abs() - seg1).max(0.0))) * odd_t;
+    c0.max(c1)
+}
+
+fn eval_tick_cpu(d_merc: f64, z: f64, z_phys: f64, period: f64, inner: f64, outer: f64) -> f64 {
+    let (s_lock, scale_lock, frac_lock) = test_octave_state(d_merc, z, z_phys);
+    let (u0, u1) = test_octave_offsets(s_lock, scale_lock, period);
+    let m0 = 1.0 - test_smoothstep(inner, outer, u0.abs());
+    let odd_w = test_smoothstep(0.25, 0.92, frac_lock);
+    let m1 = (1.0 - test_smoothstep(inner, outer, u1.abs())) * odd_w;
+    m0.max(m1)
+}
+
+#[test]
+fn line_shaders_use_octave_anchored_patterns() {
+    let (lvs, lfs) = shader_sources_for(ProgramId::LinePull, false);
+    let (clvs, clfs) = shader_sources_for(ProgramId::CityLinePull, false);
+
+    assert!(lvs.contains("v_lineMetrics = vec2(pv.uv.x * px_per_unit_oct"));
+    assert!(clvs.contains("v_lineMetrics = vec2(pv.uv.x * px_per_unit_oct"));
+
+    for (name, fs) in [("LinePull", &lfs), ("CityLinePull", &clfs)] {
+        assert!(fs.contains("line_octave_state("), "{name} FS missing line_octave_state");
+        assert!(fs.contains("octave_offsets_px("), "{name} FS missing octave_offsets_px");
+        assert!(fs.contains("eval_octave_tick("), "{name} FS missing eval_octave_tick");
+        assert!(fs.contains("eval_octave_dash("), "{name} FS missing eval_octave_dash");
+        assert!(!fs.contains("mod(s_px"), "{name} FS must not wrap s_px with mod()");
+        assert!(!fs.contains("fract(s_px"), "{name} FS must not wrap s_px with fract()");
+    }
+}
+
+#[test]
+fn cased_dashes_stay_anchored_without_marching_across_zooms() {
+    for &(label, period, core_len, core_r) in &[
+        ("cart", 14.0, 14.0 * 0.60, 0.95),
+        ("trail", 9.0, 9.0 * 0.46, 0.72),
+        ("sea-lane", 14.0, 7.2, 0.72),
+    ] {
+        let w5 = period / (512.0 * 32.0);
+        let dash_center = 137.0 * w5;
+        for step in 0..=40 {
+            let z = 5.0 + step as f64 * 0.05;
+            let v = eval_cased_core_cpu(dash_center, z, period, core_len, core_r);
+            assert!(v > 0.99, "{label}: dash center drifted at z={z:.2} (val={v:.3})");
+        }
+        let mut prev_mid = 0.0_f64;
+        for step in 1..20 {
+            let z = 5.0 + step as f64 * 0.05;
+            let gap = eval_cased_core_cpu(137.32 * w5, z, period, core_len, core_r);
+            assert!(gap < 0.05, "{label}: open gap oscillated at z={z:.2} (val={gap:.3})");
+            let mid = eval_cased_core_cpu(137.50 * w5, z, period, core_len, core_r);
+            assert!(mid + 1e-6 >= prev_mid, "{label}: midpoint oscillated at z={z:.2}");
+            prev_mid = mid;
+        }
+        assert!(prev_mid > 0.99, "{label}: midpoint did not reach 1.0 before next octave");
+        for boundary in [6.0_f64, 7.0_f64] {
+            for sample in 0..200 {
+                let d = (100.0 + sample as f64 * 0.013) * w5;
+                let lo = eval_cased_core_cpu(d, boundary - 1e-4, period, core_len, core_r);
+                let hi = eval_cased_core_cpu(d, boundary + 1e-4, period, core_len, core_r);
+                assert!((lo - hi).abs() < 0.02, "{label}: pop at z={boundary}: {lo:.4} vs {hi:.4}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rail_ties_stay_anchored_across_macro_and_physical_zooms() {
+    let w5_rail = 10.5 / (512.0 * 32.0);
+    for step in 0..=40 {
+        let z = 5.0 + step as f64 * 0.05;
+        let v = eval_tick_cpu(211.0 * w5_rail, z, 30.0, 10.5, 0.70, 1.50);
+        assert!(v > 0.99, "macro rail tie drifted at z={z:.2} (val={v:.3})");
+    }
+    for sample in 0..200 {
+        let d = (200.0 + sample as f64 * 0.017) * w5_rail;
+        let lo = eval_tick_cpu(d, 5.9999, 30.0, 10.5, 0.70, 1.50);
+        let hi = eval_tick_cpu(d, 6.0001, 30.0, 10.5, 0.70, 1.50);
+        assert!((lo - hi).abs() < 0.02, "macro rail tie pop at z=6: {lo:.4} vs {hi:.4}");
+    }
+
+    let w17_detail = 4.5 / (512.0 * 2.0_f64.powf(17.0));
+    for step in 0..=60 {
+        let z = 15.0 + step as f64 * 0.075;
+        let eff_p = if z >= 17.0 { 4.5 * 2.0_f64.powf(z - 17.0) } else { 4.5 };
+        let half = (eff_p * 0.16).max(0.85);
+        let v = eval_tick_cpu(96.0 * w17_detail, z, 17.0, 4.5, half - 0.45, half + 0.45);
+        assert!(v > 0.99, "detail rail tie drifted at z={z:.2} (val={v:.3})");
+    }
+    for sample in 0..200 {
+        let d = (80.0 + sample as f64 * 0.019) * w17_detail;
+        let lo = eval_tick_cpu(d, 16.9999, 17.0, 4.5, 0.40, 1.30);
+        let hi = eval_tick_cpu(d, 17.0001, 17.0, 4.5, 0.40, 1.30);
+        assert!((lo - hi).abs() < 0.02, "detail rail tie pop at z=17: {lo:.4} vs {hi:.4}");
+    }
+}

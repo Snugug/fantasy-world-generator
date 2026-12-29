@@ -37,7 +37,8 @@ void main() {
   vec4 stroke = tile.color_a;
   float abs_y = abs(v_uv.y);
   float cat = v_fmeta.y;
-  float s_px = v_lineMetrics.x;
+  float s_oct = v_lineMetrics.x;
+  float s_px = s_oct * exp2(frame.zoom - floor(frame.zoom));
   float half_w = max(v_lineMetrics.y, 1.5);
   float aa_y = clamp(0.70 / half_w, 0.003, 0.12);
 
@@ -55,17 +56,17 @@ void main() {
   }
 
   if (is_border) {
-    LineEval ev = eval_border_line(border_mode, tile.color_a, tile.color_c, abs_y, s_px, v_lineMetrics.y, aa_y);
+    LineEval ev = eval_border_line(border_mode, tile.color_a, tile.color_c, abs_y, s_oct, v_lineMetrics.y, aa_y);
     if (ev.aa < 0.5) discard;
     stroke = ev.stroke;
     aa = 1.0;
   } else if (is_service) {
-    LineEval ev = eval_rail_service(v_fmeta.z, cat, v_tunnel.x, abs_y, s_px, v_lineMetrics.y, aa_y);
+    LineEval ev = eval_rail_service(v_fmeta.z, cat, v_tunnel.x, abs_y, s_oct, v_lineMetrics.y, aa_y);
     stroke = ev.stroke;
     aa = ev.aa;
   } else if (is_rail && v_tunnel.x > 0.5 && v_tunnel.x < 4.5) {
     if (road_pass > 3.5 && road_pass < 5.5) discard;
-    LineEval ev = eval_rail_tunnel(stroke, tile.color_c, v_tunnel, abs_y, s_px, aa_y);
+    LineEval ev = eval_rail_tunnel(stroke, tile.color_c, v_tunnel, abs_y, s_oct, aa_y);
     if (ev.aa < 0.02) discard;
     stroke = ev.stroke;
     aa = ev.aa;
@@ -87,16 +88,15 @@ void main() {
     float spine_mask = 1.0 - smoothstep(0.62 - track_aa_y, 0.62 + track_aa_y, track_abs_y);
     float inner_bed = 1.0 - smoothstep(0.22 - track_aa_y, 0.22 + track_aa_y, track_abs_y);
     float twin_rail = (1.0 - inner_bed) * (1.0 - smoothstep(0.48 - track_aa_y, 0.48 + track_aa_y, track_abs_y));
-    float tie_dist_px = abs(mod(s_px, 10.5) - 5.25);
-    float crosstie = (1.0 - smoothstep(0.70, 1.50, tie_dist_px)) * (1.0 - smoothstep(0.90 - track_aa_y, 0.90 + track_aa_y, track_abs_y));
-    float tie_mask = (1.0 - smoothstep(1.30, 2.10, tie_dist_px)) * (1.0 - smoothstep(0.96 - track_aa_y, 0.96 + track_aa_y, track_abs_y));
+    float crosstie = eval_octave_tick(s_oct, 30.0, 10.5, 0.70, 1.50) * (1.0 - smoothstep(0.90 - track_aa_y, 0.90 + track_aa_y, track_abs_y));
+    float tie_mask = eval_octave_tick(s_oct, 30.0, 10.5, 1.30, 2.10) * (1.0 - smoothstep(0.96 - track_aa_y, 0.96 + track_aa_y, track_abs_y));
     float bed_mask = max(spine_mask, tie_mask);
     float tie_val = crosstie;
     float rail_val = twin_rail * spine_mask;
     float two_tracks = v_tunnel.y;
 
     if (is_passing_loop || is_single_open) {
-      vec3 d = eval_rail_detail(track_abs_y, track_half_w, s_px);
+      vec3 d = eval_rail_detail(track_abs_y, track_half_w, s_oct);
       if (is_passing_loop && frame.px_per_meter > 0.0) {
         d.y *= smoothstep(12.0 * frame.px_per_meter, 20.0 * frame.px_per_meter, v_tunnel.y);
       }
@@ -109,7 +109,7 @@ void main() {
       if (split_blend > 0.001) {
         float half_m = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
         float t = abs(track_abs_y * half_m - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
-        vec3 d = eval_rail_detail(t, track_half_w * (OPEN_TRACK_HALF_M / half_m), s_px);
+        vec3 d = eval_rail_detail(t, track_half_w * (OPEN_TRACK_HALF_M / half_m), s_oct);
         bed_mask = mix(bed_mask, d.x, split_blend);
         tie_val = mix(tie_val, d.y, split_blend);
         rail_val = mix(rail_val, d.z, split_blend);
@@ -135,17 +135,17 @@ void main() {
     }
     if (aa < 0.02) discard;
   } else if (is_waterfall) {
-    LineEval ev = eval_waterfall(cat, v_tunnel.x, v_uv.y, abs_y, s_px, aa_y, tile.color_c);
+    LineEval ev = eval_waterfall(cat, v_tunnel.x, v_uv.y, abs_y, s_oct, aa_y, tile.color_c);
     if (ev.aa < 0.02) discard;
     stroke = ev.stroke;
     aa = ev.aa;
   } else if (is_airship) {
-    LineEval ev = eval_airship(stroke, tile.color_c, abs_y, s_px, aa_y);
+    LineEval ev = eval_airship(stroke, tile.color_c, abs_y, s_oct, aa_y);
     if (ev.aa < 0.02) discard;
     stroke = ev.stroke;
     aa = ev.aa;
   } else if (is_teleport) {
-    LineEval ev = eval_teleport(stroke, tile.color_c, cat, abs_y, s_px, aa_y);
+    LineEval ev = eval_teleport(stroke, tile.color_c, cat, abs_y, s_oct, aa_y);
     if (ev.aa < 0.02) discard;
     stroke = ev.stroke;
     aa = ev.aa;
@@ -164,7 +164,7 @@ void main() {
       LineEval ev = eval_cased_dash(
         sea_casing, sea_col.rgb, sea_casing_a, max(sea_col.a, 0.90),
         14.0, 7.2, 0.75, 0.52, false,
-        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+        abs_y, s_oct, v_lineMetrics.y, aa_y, pass_casing, pass_deck
       );
       if (ev.aa < 0.02) discard;
       stroke = ev.stroke;
@@ -177,7 +177,7 @@ void main() {
       LineEval ev = eval_cased_dash(
         ferry_casing, ferry_col, sea_lum > 0.5 ? 0.72 : 0.86, 0.94,
         9.5, 5.0, 0.65, 0.52, false,
-        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+        abs_y, s_oct, v_lineMetrics.y, aa_y, pass_casing, pass_deck
       );
       if (ev.aa < 0.02) discard;
       stroke = ev.stroke;
@@ -189,14 +189,14 @@ void main() {
       vec3 parapet = vec3(0.14, 0.08, 0.05);
       vec3 coping = cat > 2.5 ? vec3(0.92, 0.88, 0.80) : vec3(0.84, 0.78, 0.68);
       vec3 deck_col = cat > 2.5 ? vec3(0.92, 0.62, 0.22) : vec3(0.78, 0.65, 0.46);
-      float plank_period = max(9.0, half_w * 0.85);
-      float plank_half = max(0.75, plank_period * 0.085);
-      float plank = (1.0 - smoothstep(plank_half, plank_half + 0.70, abs(mod(s_px, plank_period) - plank_period * 0.5))) * smoothstep(2.0, 3.6, half_w);
+      vec3 bst = line_octave_state(s_oct, 16.0);
+      float p_eff = frame.zoom >= 16.0 ? (9.0 * bst.y) : 9.0;
+      float plank_half = max(0.75, p_eff * 0.085);
+      float plank = eval_octave_tick(s_oct, 16.0, 9.0, plank_half, plank_half + 0.70) * smoothstep(2.0, 3.6, half_w);
       deck_col = mix(deck_col, parapet, plank * 0.24);
       float abutment_tick = (1.0 - smoothstep(2.4, 3.8, s_px)) * (1.0 - deck_mask);
-      float pier_period = plank_period * 2.0;
-      float pier_half = max(0.9, pier_period * 0.055);
-      float pier_notch = (1.0 - smoothstep(pier_half, pier_half + 0.70, abs(mod(s_px, pier_period) - pier_period * 0.5))) * (1.0 - coping_mask);
+      float pier_half = max(0.9, p_eff * 2.0 * 0.055);
+      float pier_notch = eval_octave_tick(s_oct, 16.0, 18.0, pier_half, pier_half + 0.70) * (1.0 - coping_mask);
       vec3 wall_col = mix(parapet, coping, clamp(coping_mask * (1.0 - abutment_tick * 0.85), 0.0, 1.0));
       wall_col = mix(wall_col, parapet * 0.75, pier_notch * 0.5);
       LineEval ev = eval_two_pass_road(wall_col, deck_col, casing_mask, deck_mask, 1.0, pass_casing, pass_deck);
@@ -204,7 +204,7 @@ void main() {
       stroke = ev.stroke;
       aa = ev.aa;
     } else if (cat > 2.5) {
-      if (dash_period > 0.5 && fract(s_px / (dash_period * 1.8)) > 0.78) discard;
+      if (dash_period > 0.5 && eval_octave_dash(s_oct, 30.0, dash_period * 1.8, 0.78, 0.35) < 0.5) discard;
       float core_edge = mix(0.56, 0.62, smoothstep(8.0, 12.0, frame.zoom));
       float casing_mask = 1.0 - smoothstep(0.92 - aa_y, 1.0, abs_y);
       float core_mask = 1.0 - smoothstep(core_edge - aa_y, core_edge + aa_y, abs_y);
@@ -219,7 +219,7 @@ void main() {
       LineEval ev = eval_cased_dash(
         road_casing, stroke.rgb, road_casing_a, max(stroke.a, 0.96),
         period, period * 0.60, 0.0, 0.58, true,
-        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+        abs_y, s_oct, v_lineMetrics.y, aa_y, pass_casing, pass_deck
       );
       if (ev.aa < 0.02) discard;
       stroke = ev.stroke;
@@ -230,7 +230,7 @@ void main() {
       LineEval ev = eval_cased_dash(
         road_casing, trail_ink, max(road_casing_a, 0.94), 0.98,
         period, period * 0.46, 0.72, 0.56, false,
-        abs_y, s_px, v_lineMetrics.y, aa_y, pass_casing, pass_deck
+        abs_y, s_oct, v_lineMetrics.y, aa_y, pass_casing, pass_deck
       );
       if (ev.aa < 0.02) discard;
       stroke = ev.stroke;
@@ -249,14 +249,18 @@ void main() {
     float flow_vis = smoothstep(7.5, 16.0, px_half_w) * (1.0 - mouth_blend * 0.85);
     if (flow_vis > 0.01) {
       float y_norm = clamp((abs_y * v_lineMetrics.y) / max(px_half_w, 0.5), 0.0, 1.0);
-      float w1 = sin(s_px * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + s_px * 0.02);
-      float w2 = sin(s_px * 0.19 - v_uv.y * 17.0) * 0.5;
-      float ripple = clamp((w1 * 0.65 + w2 * 0.35) * (1.0 - smoothstep(0.75, 0.96, y_norm)), -1.0, 1.0);
+      vec3 rst = line_octave_state(s_oct, 14.0);
+      float w1a = sin(rst.x * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + rst.x * 0.02);
+      float w2a = sin(rst.x * 0.19 - v_uv.y * 17.0) * 0.5;
+      float w1b = sin(rst.x * 0.17 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + rst.x * 0.04);
+      float w2b = sin(rst.x * 0.38 - v_uv.y * 17.0) * 0.5;
+      float w_blend = mix(w1a * 0.65 + w2a * 0.35, w1b * 0.65 + w2b * 0.35, rst.z);
+      float ripple = clamp(w_blend * (1.0 - smoothstep(0.75, 0.96, y_norm)), -1.0, 1.0);
       stroke = vec4(stroke.rgb * (1.0 + ripple * 0.042 * flow_vis), stroke.a);
     }
   } else {
     if (protect_coast_aux > 0.5 && cat > 2.5 && tile.color_b.a > 0.01) stroke = tile.color_b;
-    if (dash_period > 0.5 && fract(s_px / (dash_period * 0.5)) > 0.58) discard;
+    if (dash_period > 0.5 && eval_octave_dash(s_oct, 30.0, dash_period * 0.5, 0.58, 0.35) < 0.5) discard;
   }
 
   float alpha = stroke.a * tile.tile_coord.w * aa * v_aaBand.z;
