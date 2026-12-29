@@ -98,21 +98,29 @@ fn pack_simplified_uniform(
     if idx.len() < 2 {
         return;
     }
+    // Preserve full-resolution cumulative Mercator arc-length at every kept vertex so
+    // overview-to-full LOD switches never jump dash/tie phase along simplified polylines.
+    let n = nx.len().min(ny.len());
+    let mut cum_merc = Vec::with_capacity(n);
+    cum_merc.push(0.0);
+    let mut acc = 0.0;
+    for i in 1..n {
+        acc += len2(nx[i] - nx[i - 1], ny[i] - ny[i - 1]);
+        cum_merc.push(acc);
+    }
     let miter = DEFAULT_MAX_MITER as f32;
     let last = idx.len() - 2;
-    let mut cum = 0.0;
     for k in 0..=last {
         let (i0, i1) = (idx[k], idx[k + 1]);
         let p0 = [nx[i0], ny[i0]];
         let p1 = [nx[i1], ny[i1]];
-        let seg_len = len2(p1[0] - p0[0], p1[1] - p0[1]);
         let prev = (k > 0).then(|| [nx[idx[k - 1]], ny[idx[k - 1]]]);
         let next = (k < last).then(|| [nx[idx[k + 2]], ny[idx[k + 2]]]);
         push_segment(
-            grid, buckets, LineSegment { p0, p1, prev, next, dist0_merc: cum, dist1_merc: cum + seg_len }, attrs,
-            miter,
+            grid, buckets,
+            LineSegment { p0, p1, prev, next, dist0_merc: cum_merc[i0], dist1_merc: cum_merc[i1] },
+            attrs, miter,
         );
-        cum += seg_len;
     }
 }
 

@@ -174,9 +174,11 @@ void main() {
   bool use_aa_skirt = !is_border && !is_service && !is_rail && !is_airship && !is_teleport && !is_waterfall && route_mode < 0.5;
   float aa_pad_px = use_aa_skirt ? (1.0 / dpr) : 0.0;
   float geom_width_px = core_width_px + 2.0 * aa_pad_px;
-  float px_per_unit = tile.extra.w > 0.0
-    ? (512.0 * exp2(frame.zoom) * tile.extra.w)
-    : ((512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0);
+  float z_oct = floor(frame.zoom);
+  float px_per_unit_oct = tile.extra.w > 0.0
+    ? (512.0 * exp2(z_oct) * tile.extra.w)
+    : ((512.0 * exp2(z_oct - tile.tile_coord.z)) / 4096.0);
+  float px_per_unit = px_per_unit_oct * exp2(frame.zoom - z_oct);
   float unit_per_px = 1.0 / max(px_per_unit, 1e-6);
   vec2 tunnel = vec2(pv.fmeta.w, pv.fmeta.z * px_per_unit);
   if (is_rail && !(pv.fmeta.w > -2.5 && pv.fmeta.w < -1.5) && (pv.fmeta.w < 0.5 || pv.fmeta.w > 4.5) && frame.px_per_meter > 0.0) {
@@ -210,7 +212,7 @@ void main() {
   v_uv = pv.uv;
   v_fmeta = vec4(pv.fmeta.xyz, 0.0);
   v_aaBand = vec3(core_width_px * 0.5, aa_pad_px, subpixel_alpha);
-  v_lineMetrics = vec2(pv.uv.x * px_per_unit, geom_width_px * 0.5);
+  v_lineMetrics = vec2(pv.uv.x * px_per_unit_oct, geom_width_px * 0.5);
   v_tunnel = tunnel;
   gl_Position = tile.tile_matrix * vec4(offset_pos, 0.0, 1.0);
 }

@@ -133,17 +133,53 @@ vec3 resolve_water_target_rgb(vec3 base_rgb, bool is_salt, bool is_fresh) {
   return frame.ocean_color.a > 0.01 ? frame.ocean_color.rgb : base_rgb;
 }
 
-vec3 eval_rail_detail(float t, float tr_half_px, float s_px) {
+vec3 line_octave_state(float s_oct, float z_phys) {
+  float z_oct = floor(frame.zoom);
+  float lock_oct = min(z_oct, z_phys);
+  float s_lock = s_oct * exp2(lock_oct - z_oct);
+  float scale_lock = exp2(frame.zoom - lock_oct);
+  float frac_lock = frame.zoom < z_phys ? (frame.zoom - z_oct) : 0.0;
+  return vec3(s_lock, scale_lock, frac_lock);
+}
+
+vec2 octave_offsets_px(float s_lock, float scale_lock, float period) {
+  float half_p = period * 0.5;
+  float u0 = (mod(s_lock + half_p, period) - half_p) * scale_lock;
+  float u1 = (mod(s_lock, period) - half_p) * scale_lock;
+  return vec2(u0, u1);
+}
+
+float eval_octave_tick(float s_oct, float z_phys, float period, float inner_px, float outer_px) {
+  vec3 st = line_octave_state(s_oct, z_phys);
+  vec2 u = octave_offsets_px(st.x, st.y, period);
+  float m0 = 1.0 - smoothstep(inner_px, outer_px, abs(u.x));
+  float odd_w = smoothstep(0.25, 0.92, st.z);
+  float m1 = (1.0 - smoothstep(inner_px, outer_px, abs(u.y))) * odd_w;
+  return max(m0, m1);
+}
+
+float eval_octave_dash(float s_oct, float z_phys, float period, float duty, float aa_px) {
+  vec3 st = line_octave_state(s_oct, z_phys);
+  vec2 u = octave_offsets_px(st.x, st.y, period);
+  float half_len = period * duty * 0.5;
+  float m0 = 1.0 - smoothstep(half_len - aa_px, half_len + aa_px, abs(u.x));
+  float odd_w = smoothstep(0.25, 0.92, st.z);
+  float odd_half = mix(half_len * 0.35, half_len, odd_w);
+  float m1 = (1.0 - smoothstep(odd_half - aa_px, odd_half + aa_px, abs(u.y))) * odd_w;
+  return max(m0, m1);
+}
+
+vec3 eval_rail_detail(float t, float tr_half_px, float s_oct) {
   float detail = smoothstep(1.1, 1.8, tr_half_px);
   float aa_r = clamp(0.6 / max(tr_half_px, 0.5), 0.02, 0.4);
   float rail_half = max(0.13, 0.6 / max(tr_half_px, 0.5));
   float twin = 1.0 - smoothstep(rail_half - aa_r, rail_half + aa_r, abs(t - 0.53));
   float core_t = 1.0 - smoothstep(0.7 - aa_r, 0.7 + aa_r, t);
   float rails = mix(core_t, twin, detail);
-  float tie_period = max(4.5, 1.20 * tr_half_px);
-  float tie_half = max(0.85, tie_period * 0.16);
-  float tie_d = abs(mod(s_px, tie_period) - tie_period * 0.5);
-  float tie = (1.0 - smoothstep(tie_half - 0.45, tie_half + 0.45, tie_d)) *
+  vec3 st = line_octave_state(s_oct, 17.0);
+  float eff_period = frame.zoom >= 17.0 ? (4.5 * st.y) : 4.5;
+  float tie_half = max(0.85, eff_period * 0.16);
+  float tie = eval_octave_tick(s_oct, 17.0, 4.5, tie_half - 0.45, tie_half + 0.45) *
               (1.0 - smoothstep(0.86 - aa_r, 0.86 + aa_r, t));
   float bed = 1.0 - smoothstep(1.0 - aa_r, 1.0 + aa_r, t);
   return vec3(bed, tie, rails);
@@ -154,9 +190,18 @@ struct LineEval {
   float aa;
 };
 
+float eval_muni_border_oct(float s_local, float scale_local, float y_px, float bar_half_y, float dot_r) {
+  float u_oct = mod(s_local + 12.0, 24.0) - 12.0;
+  float dash_dx = max(abs(u_oct * scale_local) - max(3.2 - bar_half_y, 0.0), 0.0);
+  float dash_core = 1.0 - smoothstep(bar_half_y - 0.42, bar_half_y + 0.42, length(vec2(dash_dx, y_px)));
+  float dot_dx = (abs(u_oct) - 9.0) * scale_local;
+  float dot_core = 1.0 - smoothstep(dot_r - 0.42, dot_r + 0.42, length(vec2(dot_dx, y_px)));
+  return max(dash_core, dot_core);
+}
+
 LineEval eval_border_line(
   float border_mode, vec4 stroke_col, vec4 accent_col,
-  float abs_y, float s_px, float line_half_w, float aa_y
+  float abs_y, float s_oct, float line_half_w, float aa_y
 ) {
   vec3 halo_rgb = accent_col.a > 0.001 ? accent_col.rgb : vec3(0.97, 0.96, 0.93);
   float halo_base_a = accent_col.a > 0.001 ? accent_col.a : 0.48;
@@ -168,23 +213,26 @@ LineEval eval_border_line(
     float y_px = abs_y * half_px;
     float bar_half_y = clamp(half_px * 0.38, 0.55, 1.05);
     float dot_r = clamp(bar_half_y * 1.28, 0.85, 1.45);
-    float u = mod(s_px + 3.2, 24.0);
-    float dash_dx = max(abs(u - 3.2) - max(3.2 - bar_half_y, 0.0), 0.0);
-    float dash_core = 1.0 - smoothstep(bar_half_y - 0.42, bar_half_y + 0.42, length(vec2(dash_dx, y_px)));
-    float dot1 = 1.0 - smoothstep(dot_r - 0.42, dot_r + 0.42, length(vec2(u - 12.2, y_px)));
-    float dot2 = 1.0 - smoothstep(dot_r - 0.42, dot_r + 0.42, length(vec2(u - 18.2, y_px)));
-    core_mask = max(dash_core, max(dot1, dot2));
+    vec3 st = line_octave_state(s_oct, 30.0);
+    float m0 = eval_muni_border_oct(st.x, st.y, y_px, bar_half_y, dot_r);
+    float m1 = eval_muni_border_oct(st.x * 2.0, st.y * 0.5, y_px, bar_half_y, dot_r);
+    core_mask = mix(m0, m1, smoothstep(0.18, 0.88, st.z));
     halo_falloff = pow(max(1.0 - smoothstep(0.28, 1.0, abs_y), 0.0), 1.55) * (0.60 + 0.40 * core_mask);
   } else if (border_mode > 1.5) {
     float half_px = max(line_half_w, 0.75);
     float y_px = abs_y * half_px;
     float bar_half_y = clamp(half_px * 0.42, 0.65, 1.35);
     float dot_r = clamp(bar_half_y * 1.25, 0.95, 1.75);
-    float u = mod(s_px + 4.5, 20.0);
-    float dash_dx = max(abs(u - 4.5) - max(4.5 - bar_half_y, 0.0), 0.0);
-    float dash_core = 1.0 - smoothstep(bar_half_y - 0.45, bar_half_y + 0.45, length(vec2(dash_dx, y_px)));
-    float dot_core = 1.0 - smoothstep(dot_r - 0.45, dot_r + 0.45, length(vec2(u - 14.5, y_px)));
-    core_mask = max(dash_core, dot_core);
+    vec3 st = line_octave_state(s_oct, 30.0);
+    vec2 u0 = octave_offsets_px(st.x, st.y, 20.0);
+    float u_q = (mod(st.x * 2.0, 20.0) - 10.0) * (st.y * 0.5);
+    float t_sub = smoothstep(0.25, 0.92, st.z);
+    float dash0 = 1.0 - smoothstep(bar_half_y - 0.45, bar_half_y + 0.45, length(vec2(max(abs(u0.x) - max(4.5 - bar_half_y, 0.0), 0.0), y_px)));
+    float mid_seg = mix(0.0, max(4.5 - bar_half_y, 0.0), t_sub);
+    float mid_r = mix(dot_r, bar_half_y, t_sub);
+    float mid_m = 1.0 - smoothstep(mid_r - 0.45, mid_r + 0.45, length(vec2(max(abs(u0.y) - mid_seg, 0.0), y_px)));
+    float q_dot = (1.0 - smoothstep(dot_r - 0.45, dot_r + 0.45, length(vec2(u_q, y_px)))) * t_sub;
+    core_mask = max(dash0, max(mid_m, q_dot));
     halo_falloff = pow(max(1.0 - smoothstep(0.30, 1.0, abs_y), 0.0), 1.45) * (0.65 + 0.35 * core_mask);
   } else {
     core_mask = 1.0 - smoothstep(0.38 - aa_y, 0.38 + aa_y, abs_y);
@@ -198,9 +246,10 @@ LineEval eval_border_line(
   return LineEval(vec4(rgb, out_a), out_a >= 0.01 ? 1.0 : 0.0);
 }
 
-LineEval eval_rail_tunnel(vec4 stroke_col, vec4 accent_col, vec2 tunnel, float abs_y, float s_px, float aa_y) {
+LineEval eval_rail_tunnel(vec4 stroke_col, vec4 accent_col, vec2 tunnel, float abs_y, float s_oct, float aa_y) {
   vec3 rail_dark = stroke_col.rgb;
   vec3 rail_light = accent_col.a > 0.001 ? accent_col.rgb : vec3(0.98, 0.99, 1.0);
+  float s_px = s_oct * exp2(frame.zoom - floor(frame.zoom));
   float code = floor(tunnel.x + 0.5) - 1.0;
   float has_start = mod(code, 2.0);
   float has_end = step(1.5, code);
@@ -208,10 +257,9 @@ LineEval eval_rail_tunnel(vec4 stroke_col, vec4 accent_col, vec2 tunnel, float a
   float start_tick = has_start * (1.0 - smoothstep(tick_len_px - 0.45, tick_len_px + 0.45, s_px));
   float end_tick = has_end * (1.0 - smoothstep(tick_len_px - 0.45, tick_len_px + 0.45, tunnel.y));
   float portal_tick = max(start_tick, end_tick) * (1.0 - smoothstep(0.92 - aa_y, 0.92 + aa_y, abs_y));
-  float dash_px = 9.0;
-  float dash_phase = mod(s_px - tick_len_px - 2.0, dash_px);
-  float tunnel_dash = (1.0 - smoothstep(dash_px * 0.58 - 0.5, dash_px * 0.58 + 0.5, dash_phase)) *
-                      smoothstep(0.0, 0.5, dash_phase);
+  float clear_start = mix(1.0, smoothstep(tick_len_px + 0.5, tick_len_px + 1.5, s_px), has_start);
+  float clear_end = mix(1.0, smoothstep(tick_len_px + 0.5, tick_len_px + 1.5, tunnel.y), has_end);
+  float tunnel_dash = eval_octave_dash(s_oct, 30.0, 9.0, 0.58, 0.45) * clear_start * clear_end;
   float dash_casing = tunnel_dash * (1.0 - smoothstep(0.38 - aa_y, 0.38 + aa_y, abs_y));
   float dash_core = tunnel_dash * (1.0 - smoothstep(0.25 - aa_y, 0.25 + aa_y, abs_y));
   float tunnel_mask = max(dash_casing, portal_tick);
