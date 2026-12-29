@@ -10,11 +10,13 @@ use crate::gen::spline::Point2D;
 /// move the wet part alone.
 pub(super) fn subdivide_wet_neighborhoods(w: &Waters, line: &TrackLine) -> TrackLine {
     let mut out = TrackLine::with_capacity(line.pts.len() + 32);
+    let mut wet_buf: Vec<bool> = Vec::new();
+    let mut parts_buf: Vec<(f64, f64)> = Vec::new();
     out.push(line.pts[0], false);
     for (k, &tun) in line.tun.iter().enumerate() {
         let (a, b) = (line.pts[k], line.pts[k + 1]);
         if !tun {
-            densify_wet_stretch(w, a, b, &mut out);
+            densify_wet_stretch(w, a, b, &mut wet_buf, &mut parts_buf, &mut out);
         }
         out.push(b, tun);
     }
@@ -23,7 +25,14 @@ pub(super) fn subdivide_wet_neighborhoods(w: &Waters, line: &TrackLine) -> Track
 
 /// Pushes points every ~32 m over each wet part of `a -> b` (with 140 m either side; parts whose
 /// margins meet are one part).
-fn densify_wet_stretch(w: &Waters, a: Point2D, b: Point2D, out: &mut TrackLine) {
+fn densify_wet_stretch(
+    w: &Waters,
+    a: Point2D,
+    b: Point2D,
+    wet: &mut Vec<bool>,
+    parts: &mut Vec<(f64, f64)>,
+    out: &mut TrackLine,
+) {
     let mut near = w.water_near(a, b);
     if !near.rivers && !near.sea {
         return;
@@ -34,12 +43,14 @@ fn densify_wet_stretch(w: &Waters, a: Point2D, b: Point2D, out: &mut TrackLine) 
     }
     near.lakes = near.sea && w.lakes.bbox_hits_any_lake(a, b);
     let probes = near.probes(len_m, 4);
-    let mut wet = vec![false; probes];
+    wet.clear();
+    wet.resize(probes, false);
     for (s, p) in probe_points(a, b, probes) {
         wet[s] = w.water_at(p, near);
     }
     let pad_t = (140.0 / len_m).min(0.45);
-    for (t_lo, t_hi) in padded_wet_parts(&wet, pad_t) {
+    padded_wet_parts_into(wet, pad_t, parts);
+    for &(t_lo, t_hi) in parts.iter() {
         let sub_steps = ((((t_hi - t_lo) * len_m) / 32.0).ceil() as usize).clamp(2, 96);
         if t_lo > 0.02 {
             out.push(lerp(a, b, t_lo), false);
@@ -55,9 +66,9 @@ fn densify_wet_stretch(w: &Waters, a: Point2D, b: Point2D, out: &mut TrackLine) 
 
 /// The wet parts of a segment probed at `wet` (probe `s` at `s / wet.len()` of the way), as
 /// fractions of it, each `pad_t` wider either side; parts that then meet are merged.
-fn padded_wet_parts(wet: &[bool], pad_t: f64) -> Vec<(f64, f64)> {
+fn padded_wet_parts_into(wet: &[bool], pad_t: f64, parts: &mut Vec<(f64, f64)>) {
     let probes = wet.len() as f64;
-    let mut parts: Vec<(f64, f64)> = Vec::new();
+    parts.clear();
     for (first, end) in flag_runs(wet) {
         let t_lo = (first as f64 / probes - pad_t).clamp(0.0, 1.0);
         let t_hi = ((end - 1) as f64 / probes + pad_t).clamp(0.0, 1.0);
@@ -66,7 +77,6 @@ fn padded_wet_parts(wet: &[bool], pad_t: f64) -> Vec<(f64, f64)> {
             _ => parts.push((t_lo, t_hi)),
         }
     }
-    parts
 }
 
 /// `line` with its points in the sea or a lake moved onto dry land, and its chords across coastal

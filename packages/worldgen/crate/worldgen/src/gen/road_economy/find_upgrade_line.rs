@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{
-    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank, StepCosts,
+    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_change, surface_rank, StepCosts,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
 use super::settlement_cells_cache::settlement_cells_for;
@@ -122,14 +122,18 @@ impl LineUpgrade<'_> {
         let ends = end_polities(state, link);
         let mut built_edges: Vec<[u32; 2]> = Vec::new();
         let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
-        let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(path.len());
+        let mut prev_surface: Option<RoadSurface> = None;
+        let mut surface_change_cost = 0.0;
         let mut travel = 0.0;
         for k in 0..path.len() - 1 {
             let u = path[k];
             let v = path[k + 1];
             let e = on_line(state, net, tier, self.river_threshold, u, v, half_edge_index(state, u, v));
             travel += w * e.per_tonne;
-            surfaces.push(e.surface);
+            if let Some(prev) = prev_surface {
+                surface_change_cost += surface_change(prev, e.surface);
+            }
+            prev_surface = Some(e.surface);
             if let Some(existing) = net.surface_of_edge.surface(&road_edge_key(u, v)) {
                 if surface_rank(existing) >= surface_rank(tier) {
                     continue;
@@ -138,7 +142,7 @@ impl LineUpgrade<'_> {
             built_edges.push([u as u32, v as u32]);
             charge_build_cost(&mut build_cost_by_polity, state.cells.polity_id[v] as u32, ends, e.build);
         }
-        travel += w * surface_changes_per_tonne(&surfaces);
+        travel += w * surface_change_cost;
 
         // `[...new Set(ends.filter((p) => p !== 0))].sort((x, y) => x - y)`.
         let mut end_polity_ids: Vec<u32> = Vec::with_capacity(2);

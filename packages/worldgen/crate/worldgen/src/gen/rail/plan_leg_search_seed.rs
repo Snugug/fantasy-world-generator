@@ -73,9 +73,11 @@ impl LegSearch<'_, '_> {
         self.legs.scratch.he_dir[he as usize] = self.world.dir_of(u, v);
     }
 
-    /// The cells along the track from `station` through its neighbour `t`, up to the first station or junction.
-    fn track_out(&mut self, station: u32, t: u32) -> Vec<u32> {
-        let mut out = Vec::with_capacity(JUNCTION_MAX_SHARED_CELLS);
+    /// The cells along the track from `station` through its neighbour `t`, up to the first station
+    /// or junction (fixed-size stack buffer of length `<= JUNCTION_MAX_SHARED_CELLS`).
+    fn track_out(&mut self, station: u32, t: u32) -> ([u32; JUNCTION_MAX_SHARED_CELLS], usize) {
+        let mut out = [0u32; JUNCTION_MAX_SHARED_CELLS];
+        let mut len = 0usize;
         let (mut prev, mut cur) = (station, t);
         for _ in 0..JUNCTION_MAX_SHARED_CELLS {
             self.legs.touch(cur);
@@ -83,11 +85,12 @@ impl LegSearch<'_, '_> {
                 break;
             }
             let Some(nbs) = self.world.rail_graph.node_neighbors.get(&cur).filter(|n| n.len() == 2) else { break };
-            out.push(cur);
+            out[len] = cur;
+            len += 1;
             let Some(&nx) = nbs.iter().find(|&&x| x != prev) else { break };
             (prev, cur) = (cur, nx);
         }
-        out
+        (out, len)
     }
 
     /// Whether a train can run through `station` onto the track to `t`.
@@ -200,7 +203,8 @@ impl LegSearch<'_, '_> {
                 None if !self.through_onto(from, t) => continue,
                 _ => {}
             }
-            let along = self.track_out(from, t);
+            let (along_buf, along_len) = self.track_out(from, t);
+            let along = &along_buf[..along_len];
             let (mut shared_m, mut prev) = (0.0, from);
             for k in 0..along.len() {
                 let j = along[k];
@@ -253,7 +257,8 @@ impl LegSearch<'_, '_> {
                 if !self.through_onto(goal, t) {
                     continue;
                 }
-                let along = self.track_out(goal, t);
+                let (along_buf, along_len) = self.track_out(goal, t);
+                let along = &along_buf[..along_len];
                 let (mut shared_m, mut prev) = (0.0, goal);
                 for k in 0..along.len() {
                     let j = along[k];

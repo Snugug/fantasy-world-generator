@@ -48,8 +48,11 @@ enum SeaRescale {
     Lift { shift: f64 },
     /// A very low sea: land rises by `shift`, water stretches by `ocean_scale`.
     LiftAndStretch { sea_h: f64, shift: f64, ocean_scale: f64 },
-    /// Heights up to 1.5× the sea scale by `scale`; higher ones rise by part of the gap.
-    Scale { sea_h: f64, scale: f64 },
+    /// Heights up to `sea_h` map linearly onto `[0, 20]` (ocean); heights above `sea_h` ramp
+    /// continuously onto the alpine shift line `v + (20 - sea_h) * 0.55` across `[sea_h, join_v]`,
+    /// eliminating the discontinuous cliff jump on every template (open and closed) while
+    /// preserving all mountain and foothill relief above `join_v`.
+    Scale { sea_h: f64, ocean_scale: f64, join_v: f64, ramp_slope: f64, land_shift: f64 },
 }
 
 impl SeaRescale {
@@ -61,7 +64,17 @@ impl SeaRescale {
             return Self::LiftAndStretch { sea_h: raw_sea_h, shift: 20.0 - raw_sea_h, ocean_scale: 18.0 / raw_sea_h };
         }
         let sea_h = f64::max(2.0, raw_sea_h);
-        Self::Scale { sea_h, scale: 20.0 / sea_h }
+        let ocean_scale = 20.0 / sea_h;
+        let land_shift = (20.0 - sea_h) * 0.55;
+        let (join_v, ramp_slope) = if sea_h <= 20.0 {
+            let top_h = clamp(100.0 + land_shift, 50.0, 99.0);
+            (100.0, (top_h - 20.0) / f64::max(1.0, 100.0 - sea_h))
+        } else {
+            let join_v = clamp(sea_h + 24.0, sea_h + 12.0, 92.0);
+            let join_h = clamp(join_v + land_shift, 20.0, 99.0);
+            (join_v, (join_h - 20.0) / f64::max(1.0, join_v - sea_h))
+        };
+        Self::Scale { sea_h, ocean_scale, join_v, ramp_slope, land_shift }
     }
 
     fn apply(&self, v: f64) -> f64 {
@@ -80,11 +93,13 @@ impl SeaRescale {
                     clamp(v * ocean_scale, 0.0, 18.0)
                 }
             }
-            Self::Scale { sea_h, scale } => {
-                if v < sea_h * 1.5 {
-                    clamp(v * scale, 0.0, 99.0)
+            Self::Scale { sea_h, ocean_scale, join_v, ramp_slope, land_shift } => {
+                if v <= sea_h {
+                    clamp(v * ocean_scale, 0.0, 20.0)
+                } else if v < join_v {
+                    clamp(20.0 + (v - sea_h) * ramp_slope, 20.0, 99.0)
                 } else {
-                    clamp(v + (20.0 - sea_h) * 0.55, 0.0, 99.0)
+                    clamp(v + land_shift, 20.0, 99.0)
                 }
             }
         }

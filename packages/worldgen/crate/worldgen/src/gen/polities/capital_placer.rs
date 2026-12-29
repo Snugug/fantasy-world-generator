@@ -50,7 +50,7 @@ impl CapitalPlacer<'_> {
             return false;
         }
         let cell_culture = cells.culture_id[c] as u32;
-        let [lon, lat] = resolve_settlement_anchor(state, c, self.anchors);
+        let [lon, lat] = resolve_settlement_anchor(state, c, self.anchors, self.open_edge);
         let sid = self.next_settlement_id;
         self.next_settlement_id += 1;
         let pid = self.next_polity_id;

@@ -6,12 +6,12 @@ use crate::core::geo::haversine_meters;
 use crate::gen::rail::lay_rules::ARC_STEP_RAD;
 use crate::math::{clamp_acos, dot};
 
-/// A curve round a bend: where it leaves the chord before (`fa` of it) and meets the one after
-/// (`fb` of it), and its inner points.
-pub(crate) struct Curve {
+/// Where a curve round a bend leaves the chord before (`fa`) and meets the one after (`fb`);
+/// its inner points live in `Draw::cand_pts` to avoid per-trial heap allocations.
+#[derive(Clone, Copy)]
+pub(crate) struct CurveSpan {
     pub(crate) fa: f64,
     pub(crate) fb: f64,
-    pub(crate) pts: Vec<[f64; 2]>,
 }
 
 /// Tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
@@ -43,8 +43,9 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
     best
 }
 
-/// Inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
-pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec<[f64; 2]> {
+/// Inner points of the quadratic Bézier p0–ctrl–p2 written into `out` (cleared first), placed so
+/// the heading turns at most ARC_STEP_RAD between them.
+pub(crate) fn bezier_by_angle_into(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2], out: &mut Vec<[f64; 2]>) {
     let cos_lat = f64::cos((ctrl[1] * PI) / 180.0);
     let at = |t: f64| -> [f64; 2] {
         let u = 1.0 - t;
@@ -60,7 +61,7 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
             [0.0, 0.0]
         }
     };
-    let mut out: Vec<[f64; 2]> = Vec::new();
+    out.clear();
     const FINE: usize = 256;
     let cos_arc = f64::cos(ARC_STEP_RAD);
     let mut last = dir_at(0.0);
@@ -85,5 +86,4 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
         }
     }
     out.push(at((prev_t + 1.0) / 2.0));
-    out
 }

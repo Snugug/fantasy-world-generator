@@ -104,27 +104,28 @@ fn signed_hash(seed: u32, key: u32, salt: u64) -> f64 {
     u * 2.0 - 1.0
 }
 
-/// Target anchor for `tract`: its geometric mean for interior tracts, or a spread-jittered point
-/// inside the tract when `tract` is cut by the rectangular map frame (preventing clipped border
-/// forest centroids from lining up at a uniform half-tract-radius distance from the frame).
+/// Target anchor for `tract`: its geometric mean for interior tracts, or a uniformly sampled
+/// interior cell of `tract` when `tract` is clipped by the rectangular map frame (preventing
+/// clipped border forest centroids from piling up at a uniform half-tract-width distance from the
+/// frame while leaving closed-boundary tracts bit-exact).
 fn tract_anchor_target(ctx: &LandmarkContext, tract: &[u32], mean_lon: f64, mean_lat: f64) -> (f64, f64) {
     let bflags = &ctx.state.mesh.cell_boundary_flags;
     if !tract.iter().any(|&c| bflags[c as usize] == 1) {
         return (mean_lon, mean_lat);
     }
-    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
-    for &c in tract {
-        let (x, y) = ctx.cell_lon_lat(c as usize);
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
+    let interior_count = tract.iter().filter(|&&c| bflags[c as usize] == 0).count();
+    if interior_count == 0 {
+        return (mean_lon, mean_lat);
     }
-    let seed = ctx.state.meta.world_seed;
-    let key = tract[0];
-    let jx = signed_hash(seed, key, 0xbf58_476d_1ce4_e5b9) * 0.42 * (max_x - min_x);
-    let jy = signed_hash(seed, key, 0x94d0_49bb_1331_11eb) * 0.42 * (max_y - min_y);
-    (mean_lon + jx, mean_lat + jy)
+    let u = (signed_hash(ctx.state.meta.world_seed, tract[0], 0xbf58_476d_1ce4_e5b9) + 1.0) * 0.5;
+    let pick = ((u * interior_count as f64).floor() as usize).min(interior_count - 1);
+    let chosen = tract
+        .iter()
+        .copied()
+        .filter(|&c| bflags[c as usize] == 0)
+        .nth(pick)
+        .unwrap_or(tract[0]);
+    ctx.cell_lon_lat(chosen as usize)
 }
 
 /// Places, outlines and words the forest `tract`, and offers it as a sacred candidate.

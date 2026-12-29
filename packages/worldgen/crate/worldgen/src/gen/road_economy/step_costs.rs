@@ -1,6 +1,6 @@
 //! What a step over the land network costs a tonne of goods (`StepCosts`, `link_current_cost`).
 
-use super::{mode_of_surface, surface_changes_per_tonne, surface_of};
+use super::{mode_of_surface, surface_change, surface_of};
 use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, TransportMode};
 use crate::gen::land_network::{
@@ -57,16 +57,19 @@ pub fn link_current_cost(costs: &StepCosts<'_>, link: &LandLink) -> (f64, f64) {
     let goal = link.cells[link.cells.len() - 1];
     let mut length_km = 0.0;
     let mut per_tonne = 0.0;
-    let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(link.cells.len());
+    let mut prev_surface: Option<RoadSurface> = None;
     for k in 0..link.cells.len() - 1 {
         let u = link.cells[k];
         let v = link.cells[k + 1];
         let i = half_edge_index(costs.state, u, v);
         let km = dist[i] as f64 / 1000.0;
         let surface = surface_of(costs.net, u, v);
-        surfaces.push(surface);
+        if let Some(prev) = prev_surface {
+            per_tonne += surface_change(prev, surface);
+        }
+        prev_surface = Some(surface);
         length_km += km;
         per_tonne += costs.per_tonne([u, v], i, surface, goal);
     }
-    (length_km, per_tonne + surface_changes_per_tonne(&surfaces))
+    (length_km, per_tonne)
 }

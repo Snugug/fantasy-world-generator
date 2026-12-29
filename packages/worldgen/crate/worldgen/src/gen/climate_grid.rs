@@ -168,9 +168,8 @@ impl MoistureGrid {
 
     /// Humidity carried into bin (`gx`, `gy`) by eddies and by the prevailing wind, and the mean
     /// elevation upwind; off the grid, oceanic boundaries use maritime `inflow`, while clipped dry
-    /// continental borders use zero-gradient Neumann on outflow/lateral/diagonal crossings (so
-    /// diagonal neighbors never leak maritime moisture onto outflow borders) and continental-capped
-    /// inflow on true upwind crossings.
+    /// continental borders use zero-gradient Neumann (`self_hum`) so rectangular frame cuts never
+    /// inject an artificial moisture curtain into dry continental edges.
     fn bin_flow(&self, grid_hum: &[f32], inflow: f64, gx: i64, gy: i64) -> BinFlow {
         let g = (gy * GRID_X as i64 + gx) as usize;
         let [wx, wy] = prevailing_wind_vector(self.lat[g] as f64);
@@ -187,16 +186,7 @@ impl MoistureGrid {
                     let off_hum = if !self.dry_frame[g] {
                         inflow
                     } else {
-                        let crosses_x = gx + ox < 0 || gx + ox >= GRID_X as i64;
-                        let crosses_y = gy + oy < 0 || gy + oy >= GRID_Y as i64;
-                        let upwind_x = !crosses_x || -(ox as f64) * wx > 0.02;
-                        let upwind_y = !crosses_y || -(oy as f64) * wy > 0.02;
-                        if align > 0.02 && upwind_x && upwind_y {
-                            let cont_inflow = f64::min(inflow * 0.90, f64::max(self_hum, inflow * 0.78));
-                            o_frac * inflow + (1.0 - o_frac) * cont_inflow
-                        } else {
-                            o_frac * inflow + (1.0 - o_frac) * self_hum
-                        }
+                        o_frac * inflow + (1.0 - o_frac) * self_hum
                     };
                     (off_hum, self_elev)
                 }

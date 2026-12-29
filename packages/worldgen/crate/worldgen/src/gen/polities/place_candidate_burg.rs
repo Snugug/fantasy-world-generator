@@ -3,8 +3,7 @@
 use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
 use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
-use super::open_edge::map_area_sq_meters;
-use super::open_edge_ghosts::OpenEdgeGhosts;
+use super::open_edge_super_domain::{is_market_cell, SuperDomainPlacer};
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
 use super::try_place_capital::{first_living_culture_id, SettlementsAndPolitiesTryPlaceCapital};
 use crate::core::{haversine_meters, AdministrativeTier, WorldState, PIN_POLITY};
@@ -209,7 +208,7 @@ impl<'a> BurgPlacer<'a> {
     fn place(&mut self, tp: &mut SettlementsAndPolitiesTryPlaceCapital, c: usize) {
         let state = self.state;
         let cells = &state.cells;
-        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.anchors);
+        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.anchors, &tp.open_edge);
         let pid = cells.polity_id[c] as u32;
         let score = tp.scores[c] as f64;
         let tier = self.claim_tier(pid, c, score);
@@ -225,45 +224,76 @@ impl<'a> BurgPlacer<'a> {
         ));
     }
 
-    /// Places burgs on the unused `candidates` (best first) that keep `spacing` from both placed
-    /// in-map settlements and the 2D continuum off-map phantom halo `ghosts` (giving near-edge
-    /// cells exact 360-degree packing competition with zero displaced wall spikes), until `cap`.
-    #[allow(clippy::too_many_arguments)]
-    fn place_spaced(
+    /// Places burgs on closed-boundary maps (zero open-edge overhead, bit-exact original path).
+    fn place_spaced_closed(
         &mut self,
         tp: &mut SettlementsAndPolitiesTryPlaceCapital,
         candidates: &[usize],
         spacing: f64,
         cap: f64,
-        ghosts: &OpenEdgeGhosts,
-        check_ghosts: bool,
-        allow_clipped_frame: bool,
         eligible: impl Fn(&SettlementsAndPolitiesTryPlaceCapital, usize) -> bool,
     ) {
-        let state = self.state;
-        let mesh = &state.mesh;
-        let planet_radius = state.meta.planet_radius_meters;
+        let mesh = &self.state.mesh;
+        let planet_radius = self.state.meta.planet_radius_meters;
         for &c in candidates {
             if tp.settlements.len() as f64 >= cap {
                 break;
             }
-            if tp.placed_cell_set.contains(&c) {
+            if tp.placed_cell_set.contains(&c) || !eligible(tp, c) {
                 continue;
             }
-            if !allow_clipped_frame && tp.open_edge.is_in_clipped_margin(c) {
-                continue;
-            }
-            if !eligible(tp, c) {
-                continue;
-            }
-            if check_ghosts && ghosts.blocks_cell(mesh, c, spacing, planet_radius) {
-                continue;
-            }
-            if is_cell_too_close(mesh, c, &tp.placed_cells, spacing, planet_radius) {
+            if spacing > 0.0 && is_cell_too_close(mesh, c, &tp.placed_cells, spacing, planet_radius) {
                 continue;
             }
             self.place(tp, c);
         }
+    }
+}
+
+/// Runs all secondary-settlement passes (`3A`, `Market`, `3B`, fallback) using joint super-domain
+/// competition on open-boundary maps and the exact zero-overhead path on closed-boundary maps.
+fn run_secondary_passes(
+    placer: &mut BurgPlacer<'_>,
+    state: &WorldState,
+    tp: &mut SettlementsAndPolitiesTryPlaceCapital,
+    base_town_spacing: f64,
+) {
+    let target = tp.target_settlement_count;
+    let hinterland_cap = (target * 0.78).floor();
+    let candidates = tp.candidates.clone();
+    if !tp.open_edge.has_open_edge() {
+        if (tp.settlements.len() as f64) < target {
+            placer.place_spaced_closed(tp, &candidates, base_town_spacing * 0.95, target, |_, _| true);
+        }
+        if (tp.settlements.len() as f64) < hinterland_cap {
+            placer.place_spaced_closed(tp, &candidates, base_town_spacing * 0.74, hinterland_cap, |tp, c| {
+                is_market_cell(state, &tp.scores, c)
+            });
+        }
+        for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06, 0.0] {
+            if tp.settlements.len() as f64 >= target {
+                break;
+            }
+            placer.place_spaced_closed(tp, &candidates, base_town_spacing * factor, target, |_, _| true);
+        }
+        return;
+    }
+    let spacing0 = base_town_spacing * 0.95;
+    let mut super_domain = SuperDomainPlacer::build(state, tp, &candidates, spacing0);
+    if (tp.settlements.len() as f64) < target {
+        super_domain.run_pass(state, tp, spacing0, target, false, |tp, c| placer.place(tp, c));
+    }
+    if (tp.settlements.len() as f64) < hinterland_cap {
+        super_domain.run_pass(state, tp, base_town_spacing * 0.74, hinterland_cap, true, |tp, c| placer.place(tp, c));
+    }
+    for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06] {
+        if tp.settlements.len() as f64 >= target {
+            break;
+        }
+        super_domain.run_pass(state, tp, base_town_spacing * factor, target, false, |tp, c| placer.place(tp, c));
+    }
+    if (tp.settlements.len() as f64) < target {
+        placer.place_spaced_closed(tp, &candidates, 0.0, target, |_, _| true);
     }
 }
 
@@ -300,39 +330,7 @@ pub fn settlements_and_polities_place_candidate_burg(
     let base_town_spacing =
         (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
     let mut placer = BurgPlacer::new(state, tp);
-    let candidates = tp.candidates.clone();
-    let ghosts = if tp.open_edge.has_open_edge() {
-        let hab_area_m2 = map_area_sq_meters(state) * (candidates.len() as f64 / f64::max(1.0, n as f64));
-        let d_nn = (hab_area_m2 / f64::max(1.0, target_settlement_count)).sqrt();
-        OpenEdgeGhosts::build_with_inset(state, d_nn, 0.35, "open-edge:settlement-ghosts")
-    } else {
-        OpenEdgeGhosts::empty()
-    };
-    // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
-    if (tp.settlements.len() as f64) < target_settlement_count {
-        let spacing0 = base_town_spacing * 0.95;
-        placer.place_spaced(tp, &candidates, spacing0, target_settlement_count, &ghosts, true, false, |_, _| true);
-    }
-    let hinterland_cap = (target_settlement_count * 0.78).floor();
-    if (tp.settlements.len() as f64) < hinterland_cap {
-        let market_spacing = base_town_spacing * 0.74;
-        placer.place_spaced(tp, &candidates, market_spacing, hinterland_cap, &ghosts, true, false, |tp, c| {
-            !((tp.scores[c] as f64) < 0.58
-                || state.cells.runoff_flux[c] as f64 >= 8.0
-                || is_coastal_land_cell(state, c))
-        });
-    }
-    // Stage 3B: Relax spacing coherently for both in-map settlements and off-map continuum ghosts.
-    for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06] {
-        if tp.settlements.len() as f64 >= target_settlement_count {
-            break;
-        }
-        let spacing = base_town_spacing * factor;
-        placer.place_spaced(tp, &candidates, spacing, target_settlement_count, &ghosts, true, false, |_, _| true);
-    }
-    if (tp.settlements.len() as f64) < target_settlement_count {
-        placer.place_spaced(tp, &candidates, 0.0, target_settlement_count, &ghosts, false, true, |_, _| true);
-    }
+    run_secondary_passes(&mut placer, state, tp, base_town_spacing);
     // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
     // so kingdoms aren't governed exclusively from coastal ports.
     let settlements_by_polity_id = settlements_by_polity(tp);

@@ -1,6 +1,6 @@
 //! Resolve settlement anchor helpers (`is_coastal_land_cell`, `resolve_settlement_anchor`, `compute_auto_settlement_count`) for polities.
 
-use super::open_edge::is_point_on_map_frame;
+use super::open_edge::{hash_unit, is_point_on_map_frame, OpenEdgeField};
 use super::settlement_anchors::{AnchorIndex, SettlementAnchors};
 use super::rendered_dry_land::{bisect_inland_from_shore, near_any_waterfall};
 pub use super::rendered_dry_land::is_on_rendered_dry_land;
@@ -215,18 +215,50 @@ fn nearest_shore_point(state: &WorldState, index: &AnchorIndex, f: &AnchorFrame,
     shore_target
 }
 
+/// Organic intra-cell anchor jitter for inland non-river settlements near clipped dry map borders:
+/// breaks the 1-pass Lloyd Voronoi `hop = 1..2` grid-row alignment without deleting cells or
+/// carving an empty border moat. Always stays strictly inside cell `c` on rendered dry land.
+fn jitter_inland_edge_anchor(state: &WorldState, c: usize, open_edge: &OpenEdgeField, cx: f64, cy: f64) -> [f64; 2] {
+    if !open_edge.has_open_edge() || open_edge.edge_dist_meters(c) >= open_edge.cell_span_m() * 3.5 {
+        return [cx, cy];
+    }
+    let mesh = &state.mesh;
+    let vs = mesh.cell_vertex_offsets[c] as usize;
+    let ve = mesh.cell_vertex_offsets[c + 1] as usize;
+    let deg = ve.saturating_sub(vs);
+    if deg == 0 {
+        return [cx, cy];
+    }
+    let seed = state.meta.world_seed;
+    let v_idx = ((hash_unit(seed, 0x7a1c_3d95_2e41_8b0f, c as u64) * deg as f64).floor() as usize).min(deg - 1);
+    let vid = mesh.cell_vertex_ids[vs + v_idx] as usize;
+    let (vx, vy) = (mesh.vertex_lon[vid] as f64, mesh.vertex_lat[vid] as f64);
+    let t = 0.35 + 0.50 * hash_unit(seed, 0x3f2e_1d4c_5b6a_7890, c as u64);
+    let lx = (cx + (vx - cx) * t) as f32 as f64;
+    let ly = (cy + (vy - cy) * t) as f32 as f64;
+    if !is_point_on_map_frame([lx, ly], &state.meta.bounds)
+        && mesh.nearest_cell(lx, ly, c) == c
+        && is_on_rendered_dry_land(state, lx, ly)
+    {
+        [lx, ly]
+    } else {
+        [cx, cy]
+    }
+}
+
 /// `resolveSettlementAnchor`.
 pub fn resolve_settlement_anchor(
     state: &WorldState,
     c: usize,
     anchors: &SettlementAnchors,
+    open_edge: &OpenEdgeField,
 ) -> [f64; 2] {
     let index = &anchors.index;
     let f = AnchorFrame::new(state, c);
     let (cx, cy) = (f.cx, f.cy);
     if !is_coastal_land_cell(state, c) {
         let bank = nearest_river_vertex(state, index, &f).and_then(|rv| riverbank_anchor(state, &f, &rv));
-        return bank.unwrap_or([cx, cy]);
+        return bank.unwrap_or_else(|| jitter_inland_edge_anchor(state, c, open_edge, cx, cy));
     }
     let bisect = |target: [f64; 2], setback_m: f64| bisect_inland_from_shore(state, cx, cy, target, setback_m, f.m_per_deg_lon, f.m_per_deg_lat);
     // 1. Coastal river-mouth port: place 120–240 m inland from the exact rendered dry bank/coastline!

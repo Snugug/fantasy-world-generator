@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use crate::core::geo::haversine_meters;
 use crate::core::WorldState;
 use crate::gen::rail::lay_cand_key::{turn_at, Cand, Layers};
-use crate::gen::rail::lay_draw_curve::{bezier_by_angle, tightest_radius, Curve};
+use crate::gen::rail::lay_draw_curve::{bezier_by_angle_into, tightest_radius, CurveSpan};
 use crate::gen::rail::lay_layers::JunctionEnds;
 use crate::gen::rail::lay_rules::{Chord, LaidStretch, LayRules, ThroatStem, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS};
 use crate::gen::rail::rail_water::{lerp, round_f32};
@@ -39,6 +39,7 @@ struct Draw<'d> {
     spans: Vec<[u32; 2]>,
     /// Whether the last tunnel drawn runs to the end of its chord.
     open_tunnel: bool,
+    cand_pts: Vec<[f64; 2]>,
     curve_buf: Vec<[f64; 2]>,
 }
 
@@ -61,7 +62,8 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
         out: Vec::with_capacity(n * 4),
         spans: Vec::new(),
         open_tunnel: false,
-        curve_buf: Vec::new(),
+        cand_pts: Vec::with_capacity(16),
+        curve_buf: Vec::with_capacity(18),
     };
     d.push(pts[0].ll(), false);
     let mut start_frac = 0.0;
@@ -70,7 +72,7 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
     for i in 0..n - 1 {
         let (a, b) = (&pts[i], &pts[i + 1]);
         let curve = if i + 2 < n { d.bend_curve(i) } else { None };
-        let (end_frac, next_start) = curve.as_ref().map_or((1.0, 0.0), |c| (c.fa, c.fb));
+        let (end_frac, next_start) = curve.map_or((1.0, 0.0), |c| (c.fa, c.fb));
         d.tunnel_part(i, start_frac, end_frac);
         if i + 1 == n - 1 {
             // The ends are the stations exactly.
@@ -78,8 +80,11 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
         } else if end_frac < 1.0 {
             d.push(lerp(a.ll(), b.ll(), end_frac), false);
             first_off = first_off.or(Some(d.out.len()));
-            for &q in curve.iter().flat_map(|c| &c.pts) {
-                d.push(q, false);
+            if curve.is_some() {
+                for idx in 0..d.cand_pts.len() {
+                    let q = d.cand_pts[idx];
+                    d.push(q, false);
+                }
             }
             d.push(lerp(b.ll(), pts[i + 2].ll(), next_start), false);
         } else {
@@ -97,7 +102,11 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
         (layers.throat_start && !je.start && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[1]), pts: first_off.unwrap_or(1) }),
         (layers.throat_end && !je.end && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[n - 2]), pts: d.out.len() - last_on.unwrap_or(0) }),
     ];
-    let coords: Vec<f32> = d.out.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
+    let mut coords = Vec::with_capacity(d.out.len() * 2);
+    for p in &d.out {
+        coords.push(p[0] as f32);
+        coords.push(p[1] as f32);
+    }
     LaidStretch { coords: crate::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds, stems }
 }
 
@@ -148,21 +157,23 @@ impl Draw<'_> {
     }
 
     /// The curve from `ta0` before point i + 1 to `tb0` after it: a quadratic Bézier tangent to both
-    /// chords, split by angle. A lopsided curve is tight at its short end: the arms differ by at most 3 to 1.
-    fn curve_for(&self, i: usize, ta0: f64, tb0: f64) -> Curve {
+    /// chords, split by angle into `self.cand_pts`. A lopsided curve is tight at its short end: the
+    /// arms differ by at most 3 to 1.
+    fn curve_for(&mut self, i: usize, ta0: f64, tb0: f64) -> CurveSpan {
         let (a, b, c) = (&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
         let ta = f64::min(ta0, 3.0 * tb0);
         let tb = f64::min(tb0, 3.0 * ta0);
         let fa = 1.0 - ta / self.line.chords[i].length_meters;
         let fb = tb / self.line.chords[i + 1].length_meters;
-        Curve { fa, fb, pts: bezier_by_angle(lerp(a.ll(), b.ll(), fa), b.ll(), lerp(b.ll(), c.ll(), fb)) }
+        bezier_by_angle_into(lerp(a.ll(), b.ll(), fa), b.ll(), lerp(b.ll(), c.ll(), fb), &mut self.cand_pts);
+        CurveSpan { fa, fb }
     }
 
     /// The curve the bend at point i + 1 is drawn on, broadest first: inside the two cells either side
     /// of the bend, then allowed to clip a neighbouring cell's corner (a junction's throat runs beside
     /// the track it leaves, out of its own cell). A bend is never left as a corner: failing all, the
     /// track takes the tightest curve a line may, or as much as the chords allow. None: no bend.
-    fn bend_curve(&mut self, i: usize) -> Option<Curve> {
+    fn bend_curve(&mut self, i: usize) -> Option<CurveSpan> {
         let (ch, next) = (&self.line.chords[i], &self.line.chords[i + 1]);
         let theta = turn_at(&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
         if theta.partial_cmp(&((0.5 * PI) / 180.0)) != Some(Ordering::Greater) {
@@ -186,7 +197,7 @@ impl Draw<'_> {
                 (t_a, t_b) = (t_a0, t_b0);
             }
             let cand = self.curve_for(i, t_a, t_b);
-            if self.curve_fits(i, &cand, tries < 5) {
+            if self.curve_fits(i, cand, tries < 5) {
                 return Some(cand);
             }
             tries += 1;
@@ -200,7 +211,7 @@ impl Draw<'_> {
 
     /// Whether curve `cand` at point i + 1 keeps (`strict`) inside the two cells either side of the
     /// bend, to the minimum radius, and to the ground of the corner it cuts.
-    fn curve_fits(&mut self, i: usize, cand: &Curve, strict: bool) -> bool {
+    fn curve_fits(&mut self, i: usize, cand: CurveSpan, strict: bool) -> bool {
         let (a, b, c) = (&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
         let cell_of = &self.line.layers.cell_of;
         let mesh = &self.state.mesh;
@@ -208,13 +219,13 @@ impl Draw<'_> {
             let cell = find_nearest_cell(mesh, lon, lat, cell_of[i + 1] as f64) as u32;
             cell != cell_of[i] && cell != cell_of[i + 1]
         };
-        if strict && cand.pts.iter().any(outside) {
+        if strict && self.cand_pts.iter().any(outside) {
             return false;
         }
         let mut buf = std::mem::take(&mut self.curve_buf);
         buf.clear();
         buf.push(lerp(a.ll(), b.ll(), cand.fa));
-        buf.extend_from_slice(&cand.pts);
+        buf.extend_from_slice(&self.cand_pts);
         buf.push(lerp(b.ll(), c.ll(), cand.fb));
         let fits = tightest_radius(self.state.meta.planet_radius_meters, &buf).partial_cmp(&MIN_RADIUS_METERS) != Some(Ordering::Less) && self.keeps_to_corner(b.ll(), &buf);
         self.curve_buf = buf;
