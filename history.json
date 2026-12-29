@@ -83,6 +83,20 @@
         "unitSec": 97.7,
         "e2eSec": 243.49
       }
+    },
+    {
+      "sha": "ac18fe90fd86026a3a06c3de7db7f139e46174f0",
+      "timestamp": "2026-12-29T18:27:49.817Z",
+      "coverage": {
+        "lines": 68.57,
+        "statements": 68.57,
+        "functions": 73.18,
+        "branches": 81.05
+      },
+      "timings": {
+        "unitSec": 150.88,
+        "e2eSec": 241.95
+      }
     }
   ]
 }
