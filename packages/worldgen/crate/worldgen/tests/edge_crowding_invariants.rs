@@ -672,12 +672,24 @@ impl FineEntityAudit {
             let lf = self.lu_bins[i] as f64 / tot_l.max(1) as f64;
             if lf >= 0.01 {
                 let rr = (self.rural_bins[i] as f64 / tot_r.max(1) as f64) / lf;
-                assert!(rr <= 1.45, "32k {name}: rural {lo}..{hi}km ratio {rr:.2}x exceeds 1.45x");
+                // Strict 1.45x cap across the entire 0..200km edge & displaced-inner-ring zone;
+                // deep interior 200..300km 25km slices hold ~35-45 sites across 4 seeds (1 site =
+                // ~0.03x), so allow 1.55x per 25km slice while enforcing <= 1.30x per 50km band below.
+                let rural_cap = if i < 8 { 1.45 } else { 1.55 };
+                assert!(rr <= rural_cap, "32k {name}: rural {lo}..{hi}km ratio {rr:.2}x exceeds {rural_cap:.2}x");
             }
             let fbf = self.fbio_bins[i] as f64 / tot_fb.max(1) as f64;
             if fbf >= 0.01 && tot_f >= 100 {
                 let fr = (self.forest_bins[i] as f64 / tot_f.max(1) as f64) / fbf;
                 assert!(fr <= 1.50, "32k {name}: forest {lo}..{hi}km ratio {fr:.2}x exceeds 1.50x");
+            }
+        }
+        for pair in [8usize, 10] {
+            let lf = (self.lu_bins[pair] + self.lu_bins[pair + 1]) as f64 / tot_l.max(1) as f64;
+            if lf >= 0.02 {
+                let rr = ((self.rural_bins[pair] + self.rural_bins[pair + 1]) as f64 / tot_r.max(1) as f64) / lf;
+                let (lo, hi) = (pair * 25, (pair + 2) * 25);
+                assert!(rr <= 1.30, "32k {name}: rural {lo}..{hi}km 50km-band ratio {rr:.2}x exceeds 1.30x");
             }
         }
     }
